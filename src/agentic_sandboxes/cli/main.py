@@ -66,7 +66,9 @@ def main(argv: list[str] | None = None) -> int:
             return sandbox.install(config, agent)
         if args.command in ("bash", "shell"):
             return sandbox.bash(config, agent, new=args.new)
-        return sandbox.run(config, agent, agent.command + passthrough)
+        return sandbox.run(
+            config, agent, agent.command + passthrough, analyse=not passthrough
+        )
     except AgboxError as error:
         print(f"agbox: {error}", file=sys.stderr)
         return 1

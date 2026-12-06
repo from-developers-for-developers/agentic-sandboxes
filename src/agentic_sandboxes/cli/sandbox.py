@@ -7,7 +7,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .. import approval, buildguard, docker, generate, gitguard, hiddenguard, outbound
+from .. import (
+    approval,
+    buildguard,
+    docker,
+    generate,
+    gitguard,
+    hiddenguard,
+    outbound,
+    selfanalysis,
+)
 from .. import config as cfg
 from ..agents import AGENTS, Agent
 from ..errors import AgboxError
@@ -126,8 +135,23 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     return compose
 
 
-def run(config: cfg.Config, agent: Agent, command: list[str]) -> int:
+def run(
+    config: cfg.Config, agent: Agent, command: list[str], analyse: bool = False
+) -> int:
+    """Start `command` in the sandbox. With analyse (the agent itself, no
+    arguments of yours), its first message may be the self-analysis."""
     compose = prepare(config, agent)
+    why = selfanalysis.reason(config) if analyse and agent.skills_dir else None
+    if why:
+        print(
+            "agbox: the agent starts by checking this sandbox ("
+            + ("first start" if why.startswith("first") else "settings changed")
+            + "); `self_analysis: false` in agbox.yaml turns it off",
+            file=sys.stderr,
+            flush=True,
+        )
+        command = [*command, selfanalysis.prompt(why)]
+        selfanalysis.record(config)
     try:
         return _compose(config, compose, ["run", "--rm", agent.name] + command)
     finally:

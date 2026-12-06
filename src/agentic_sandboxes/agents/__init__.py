@@ -27,6 +27,10 @@ class Agent:
     default_settings: dict[str, Any] = field(default_factory=dict)
     # Files or folders in a project that show it is used there (for `agbox init`).
     markers: list[str] = field(default_factory=list)
+    # Relative to /home/agent: where the agent reads its personal skills.
+    # agbox puts its own there at every start (agbox-self-analysis), and
+    # starts the agent with `command + ["/<skill> <why>"]` to run one.
+    skills_dir: str | None = None
 
 
 from .claude import CLAUDE  # noqa: E402

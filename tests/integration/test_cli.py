@@ -30,6 +30,8 @@ def test_agbox_alone_starts_the_default_agent_with_passthrough(root: Path) -> No
         assert agbox(root, "agent", "--", "--resume") == 0
     assert run.call_args_list[0].args[2] == CLAUDE.command
     assert run.call_args_list[1].args[2] == [*CLAUDE.command, "--resume"]
+    # Only the agent alone may start with the self-analysis, not your command.
+    assert [call.kwargs["analyse"] for call in run.call_args_list] == [True, False]
 
 
 def test_the_agents_exit_code_is_agboxs(root: Path) -> None:

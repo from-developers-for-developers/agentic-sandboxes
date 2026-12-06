@@ -376,6 +376,19 @@ write utilities that work in both places. Copy it into your project and
 point your agent to it: `@AGBOX.md` in `CLAUDE.md`, or a line in
 `AGENTS.md`.
 
+### The agent checks its own sandbox
+
+On a folder's first start, the agent begins with `/agbox-self-analysis`, a
+skill agbox puts in the sandbox: it checks that the tools, versions, domains,
+services and files the project needs are there, without changing anything,
+and ends with what is missing: a block to paste into `agbox.yaml`, with the
+reason for each line, and the `agbox allow` commands to run on your machine.
+After you change `agbox.yaml` or `agbox.local.yaml`, the next start runs it
+again, told which settings changed, so it checks only what they affect.
+Run it yourself any time with `/agbox-self-analysis`; `self_analysis: false`
+turns the automatic runs off. It never runs when you start the agent with
+arguments of your own (`agbox agent -- …`).
+
 ## Releases and branches
 
 Every push to `main` that changes the package publishes the next release to

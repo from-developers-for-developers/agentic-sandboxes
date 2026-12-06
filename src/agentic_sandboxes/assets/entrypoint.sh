@@ -190,6 +190,15 @@ if [ -n "${AGBOX_SSH_PUBLIC_KEYS:-}" ]; then
   done
   printf 'Host *\n  IdentitiesOnly yes\n' >> "$HOME/.ssh/config"
 fi
+if [ -n "${AGBOX_SKILLS_DIR:-}" ] && [ -d @SKILLS_TARGET@ ]; then
+  # agbox's own skills, fresh at every start, where the agent reads skills.
+  for skill in @SKILLS_TARGET@/*/; do
+    name=$(basename "$skill")
+    rm -rf "${AGBOX_SKILLS_DIR:?}/$name"
+    mkdir -p "$AGBOX_SKILLS_DIR/$name"
+    cp -R "$skill." "$AGBOX_SKILLS_DIR/$name/"
+  done
+fi
 if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
   # git over SSH goes through the proxy too, to listed hosts only.
   printf 'Host *\n  ProxyCommand /usr/local/bin/agbox-proxy connect %%h %%p\n' >> "$HOME/.ssh/config"

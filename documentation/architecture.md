@@ -38,6 +38,7 @@ All under `src/agentic_sandboxes/`:
 | `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`), finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
 | `errors.py` | `AgboxError`, the base of every error reported to the user, and `ConfigError`. |
 | `hidden.py` | Resolving `hidden` patterns (`.gitignore`-like) to the files and folders they match; installed code (node_modules, vendor, Python and conda environments) is not searched. |
+| `selfanalysis.py` | When the agent starts with the agbox-self-analysis skill (`assets/skills/`): on a folder's first start, and after its settings changed, naming the changes; what was analysed is kept in the folder's state. |
 | `hiddenguard.py` | Hidden files stay hidden when moved: the device and inode of everything covered, kept in the approval store per folder; one moved where nothing covers it stops the next start. |
 | `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |

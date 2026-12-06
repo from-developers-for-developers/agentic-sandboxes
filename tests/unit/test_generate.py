@@ -103,6 +103,23 @@ def test_blocks_host_by_default_and_never_gains_privileges(root: Path) -> None:
     assert service["environment"]["AGBOX"] == "1"
 
 
+def test_agboxs_skills_are_mounted_read_only_and_copied_for_the_agent(
+    root: Path,
+) -> None:
+    config, doc = compose(root)
+    service = doc["services"]["claude"]
+    assert service["environment"]["AGBOX_SKILLS_DIR"] == "/home/agent/.claude/skills"
+    mount = next(v for v in service["volumes"] if v["target"] == generate.SKILLS_TARGET)
+    assert mount["read_only"] is True
+    skill = Path(mount["source"]) / "agbox-self-analysis" / "SKILL.md"
+    assert skill.read_text().startswith("---\nname: agbox-self-analysis\n")
+    assert config.state_dir in skill.parents  # outside the folder
+    assert "$ARGUMENTS" in skill.read_text()  # why it runs reaches the agent
+    entrypoint = generate.ENTRYPOINT_SH
+    assert '"$AGBOX_SKILLS_DIR/$name"' in entrypoint
+    assert "@SKILLS_TARGET@" not in entrypoint
+
+
 def test_host_access_skips_the_block(root: Path) -> None:
     _, doc = compose(root, host_access=True, outbound="open")
     service = doc["services"]["claude"]

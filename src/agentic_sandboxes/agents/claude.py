@@ -28,4 +28,5 @@ CLAUDE = Agent(
     # the sandbox. Permission prompts stay as they are unless agbox.yaml says otherwise.
     default_settings={"sandbox": {"enabled": False}},
     markers=[".claude", "CLAUDE.md", ".mcp.json"],
+    skills_dir=".claude/skills",
 )

@@ -40,6 +40,7 @@ KEYS = (
     "host_values",
     "agent_settings",
     "install",
+    "self_analysis",
 )
 
 TEMPLATE = """\
@@ -150,6 +151,12 @@ host_values: {{}}
 # Shell commands run as root while building the image, after the agent's CLI.
 # The image is rebuilt by itself when these, `image` or the base image change.
 install: []
+
+# On the sandbox's first start, and after a change to these settings, the
+# agent begins by checking the sandbox has what this project needs (tools,
+# versions, domains, services) and tells you what to add here, and why.
+# Run it yourself any time with /agbox-self-analysis.
+self_analysis: true
 """
 
 
@@ -172,6 +179,7 @@ class Config:
     host_values: dict[str, str] = field(default_factory=dict)
     agent_settings: dict[str, dict] = field(default_factory=dict)
     install: list[str] = field(default_factory=list)
+    self_analysis: bool = True
     # Where agbox.yaml lives when it is not in the folder: your global settings.
     settings: Path | None = None
     # The settings files exactly as they were read, by name (None: no such
@@ -368,6 +376,7 @@ def load(root: Path, settings: Path | None = None) -> Config:
         host_values=_host_values(data, path),
         agent_settings=_agent_settings(data, path),
         install=_str_list(data, "install", path),
+        self_analysis=_bool(data, "self_analysis", path, default=True),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
     )
 
@@ -578,10 +587,10 @@ def _git_identity(data: dict[str, Any], path: Path) -> dict[str, str]:
     return {k: v for k, v in values.items() if v}
 
 
-def _bool(data: dict[str, Any], key: str, path: Path) -> bool:
+def _bool(data: dict[str, Any], key: str, path: Path, default: bool = False) -> bool:
     value = data.get(key)
     if value is None:
-        return False
+        return default
     if not isinstance(value, bool):
         raise ConfigError(f"{path}: `{key}` must be true or false")
     return value
