@@ -97,6 +97,7 @@ def test_blocks_host_by_default_and_never_gains_privileges(root: Path) -> None:
     service = doc["services"]["claude"]
     assert service["user"] == "0:0"
     assert service["security_opt"] == ["no-new-privileges:true"]
+    assert service["pids_limit"] == generate.PIDS_LIMIT == 4096
     assert service["cap_add"] == ["NET_ADMIN"]
     assert service["environment"]["AGBOX_HOST_ACCESS"] == "0"
     # Scripts tell the sandbox from the host by it (documentation/AGBOX.md).
