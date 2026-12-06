@@ -125,6 +125,10 @@ class Rules:
             return host
         # A service of the sandbox (e.g. `mysql`), asked for through the proxy.
         # Connect to the address checked here, never to a second lookup.
+        # Only an address or a one-label name is looked up: the lookup of any
+        # other name would carry it to that name's DNS server, refused or not.
+        if not (SERVICE_NAME.match(host) or _is_address(host)):
+            return None
         try:
             infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
         except (OSError, UnicodeError):
@@ -136,6 +140,14 @@ class Rules:
             if any(ip in net for net in self.local):
                 return str(ip)
         return None
+
+
+def _is_address(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
 
 
 def _matches(host: str, domains: Iterable[str]) -> bool:

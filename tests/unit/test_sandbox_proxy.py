@@ -65,6 +65,21 @@ def test_hosts_in_the_sandbox_networks_go_to_the_checked_address(
         assert rules.address("evil.io") is None
 
 
+def test_an_unlisted_name_with_a_dot_is_never_looked_up(
+    rules: sandbox_proxy.Rules,
+) -> None:
+    # Looking it up would carry it to its DNS server, even though the
+    # connection is refused: data in the name would leave.
+    local = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("172.30.0.5", 0))]
+    with mock.patch.object(socket, "getaddrinfo", return_value=local) as lookup:
+        assert rules.address("c2VjcmV0.attacker.example") is None
+        assert rules.address("db.local") is None
+        lookup.assert_not_called()
+        assert rules.address("mysql") == "172.30.0.5"
+        assert rules.address("172.30.0.5") == "172.30.0.5"
+    assert lookup.call_count == 2  # mysql, 172.30.0.5
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
