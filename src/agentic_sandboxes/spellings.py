@@ -1,0 +1,145 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Every spelling of a file name that a case-insensitive folder treats as the
+same file.
+
+On a case-insensitive filesystem (macOS by default, shared into Docker
+Desktop's VM), `.ENV` opens `.env`. Linux keeps a separate directory entry per
+spelling of a file, and a bind mount covers only the entry it was made on: the
+empty file mounted over `.env` leaves `.ENV` showing the real one. So a file
+agbox covers is covered under every spelling: the ASCII case of each letter
+and the Unicode characters that fold to the same letter (`ſ` for s, the
+Kelvin sign for k). A folder has a single entry whatever its spelling, so only
+the last part of a path needs this.
+
+The number of spellings doubles with each letter, so a long name is refused
+rather than half covered: an uncovered spelling is as good as no cover.
+"""
+
+from __future__ import annotations
+
+import functools
+import itertools
+import math
+from collections.abc import Iterator
+from pathlib import Path
+
+from .errors import ConfigError
+
+MAX_PER_FILE = 256
+MAX_TOTAL = 2048
+_SURROGATES = range(0xD800, 0xE000)
+
+
+@functools.cache
+def _groups() -> dict[str, tuple[str, ...]]:
+    """Characters by their case fold, for every fold shared by more than one
+    character of the Basic Multilingual Plane. Folds to more than one
+    character (ß -> ss) are left out: they change the name's length."""
+    groups: dict[str, set[str]] = {}
+    for code in range(0x10000):
+        if code in _SURROGATES:
+            continue
+        char = chr(code)
+        folded = char.casefold()
+        if len(folded) == 1:
+            groups.setdefault(folded, set()).add(char)
+    return {k: tuple(sorted(v)) for k, v in groups.items() if len(v) > 1}
+
+
+def equivalents(char: str) -> tuple[str, ...]:
+    """`char` and every character a case-insensitive folder takes for it."""
+    return _groups().get(char.casefold(), (char,))
+
+
+def count(name: str) -> int:
+    return math.prod(len(equivalents(char)) for char in name)
+
+
+def spellings(name: str) -> list[str]:
+    """Every spelling of `name`, itself included, sorted."""
+    return sorted(_all(name))
+
+
+def _all(name: str) -> Iterator[str]:
+    return ("".join(p) for p in itertools.product(*map(equivalents, name)))
+
+
+def case_insensitive(path: Path) -> bool:
+    """Whether the filesystem holding `path` ignores case: the nearest part of
+    the path with a letter in it is looked up under its other case. When the
+    lookup fails for another reason than a missing name, agbox cannot tell,
+    and refuses to start (fail closed): assuming either answer could leave a
+    spelling uncovered or make Docker create empty files in the folder."""
+    for part in (path, *path.parents):
+        swapped = part.name.swapcase()
+        if swapped != part.name:
+            try:
+                return part.samefile(part.with_name(swapped))
+            except (FileNotFoundError, NotADirectoryError):
+                return False
+            except OSError as error:
+                raise ConfigError(
+                    f"not started: agbox cannot tell whether the disk holding "
+                    f"{path} ignores case: looking up {part} under another "
+                    f"spelling failed ({error})"
+                ) from error
+    return False
+
+
+def cover(paths: list[Path]) -> dict[Path, list[Path]]:
+    """For each existing file in `paths` on a case-insensitive filesystem,
+    every other spelling of it, sorted; refuses names with too many."""
+    result: dict[Path, list[Path]] = {}
+    total = 0
+    for path in paths:
+        if count(path.name) == 1 or path.is_dir() or not path.exists():
+            continue  # a missing file: another spelling would create one
+        if not case_insensitive(path):
+            continue
+        number = count(path.name)
+        if number > MAX_PER_FILE:
+            raise ConfigError(_too_many(path, f"{number} spellings"))
+        total += number
+        if total > MAX_TOTAL:
+            raise ConfigError(
+                _too_many(path, f"more than {MAX_TOTAL} spellings in all")
+            )
+        result[path] = [
+            path.with_name(other)
+            for other in spellings(path.name)
+            if other != path.name
+        ]
+    return result
+
+
+def _too_many(path: Path, why: str) -> str:
+    message = (
+        f"not started: {path} must be covered under every spelling, because "
+        f"this folder ignores case (`{path.name.upper()}` opens the same file), "
+        f"and its name has too many ({why}). "
+    )
+    installed = _installed_folder(path)
+    if installed is not None:
+        return message + (
+            f"It is in `{installed}`, installed code: add `{installed.name}/` to "
+            "`hidden` to hide that folder whole (folders are covered whatever "
+            "their name), or keep the project on a case-sensitive APFS volume "
+            "(Disk Utility), which is the safest"
+        )
+    return message + (
+        "Move it into a hidden folder (folders are covered whatever their "
+        "name), give it a shorter name, or keep the project on a "
+        "case-sensitive APFS volume (Disk Utility), which is the safest"
+    )
+
+
+def _installed_folder(path: Path) -> Path | None:
+    """The outermost folder of installed code (a Python environment,
+    node_modules, …) that holds path, if any."""
+    from .hidden import third_party  # hidden imports this module
+
+    found = None
+    for folder in path.parents:
+        if third_party(folder):
+            found = folder
+    return found

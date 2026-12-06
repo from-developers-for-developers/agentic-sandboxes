@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in agbox behaved differently from what its documentation says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. agbox is in beta, so this is genuinely useful.
+
+        **A way out of the sandbox is a vulnerability:** report it
+        [privately](https://github.com/from-developers-for-developers/agentic-sandboxes/security/advisories/new), not here.
+
+        **Before you paste:** never include the contents of a hidden file,
+        `.env`, keys or other secrets. Sanitise anything you copy in.
+
+        Check [limitations.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/limitations.md)
+        first: it lists what the sandbox does not protect against, and what
+        agbox does not do yet.
+
+  - type: textarea
+    id: settings
+    attributes:
+      label: The settings
+      description: >
+        The relevant part of your `agbox.yaml` (and `agbox.local.yaml`),
+        reduced to what still reproduces the problem.
+      render: yaml
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: The command and its output
+      description: >
+        The exact command you ran, its exit code, and the exact message agbox
+        printed. Sanitise it first.
+      render: console
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: agbox version
+      description: Output of `agbox --version`, plus the commit you are on.
+      placeholder: "0.1.0b1 (or dev @ 9ae86b0 for a source checkout)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS, Docker, Python, and agent
+      placeholder: "macOS 15.5, Docker Desktop 4.40 (Compose 2.35), Python 3.12, Claude Code"
+    validations:
+      required: true
+
+  - type: input
+    id: base_image
+    attributes:
+      label: Base image
+      description: "`image:` in agbox.yaml: empty (agbox's default), an image, a Dockerfile, or `service:…`, and what it is based on."
+    validations:
+      required: false

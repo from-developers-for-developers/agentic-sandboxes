@@ -1,0 +1,255 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A few terminal widgets for `agbox init`: menus and checkboxes driven by
+the arrow keys, text prompts, and some decoration. Standard library only.
+"""
+
+from __future__ import annotations
+
+import os
+import select as _select
+import shutil
+import sys
+import termios
+import tty
+from collections.abc import Sequence
+from typing import TextIO
+
+BANNER = r"""
+   ▄▀█ █▀▀ █▄▄ █▀█ ▀▄▀     ┌─────────────┐
+   █▀█ █▄█ █▄█ █▄█ █░█     │ ▗▄▖   ░░░░░ │
+                           │ ▐◉▌ → ░░░░░ │
+   agentic-sandboxes       │ ▝▀▘   ░░░░░ │
+   keep your coding agent  └─────────────┘
+   contained
+"""
+
+# Below this, a terminal's reported width is not believable.
+MIN_COLUMNS = 20
+DEFAULT_COLUMNS = 80
+
+
+class AbortedError(Exception):
+    pass
+
+
+class Terminal:
+    """The interactive UI. Wizard code only uses these methods, so tests can
+    stand in a scripted object with the same ones."""
+
+    def __init__(self, out: TextIO | None = None) -> None:
+        self.out = out or sys.stdout
+        self.color = self.out.isatty() and not os.environ.get("NO_COLOR")
+
+    # ---- styling
+    def _c(self, code: str, text: str) -> str:
+        return f"\x1b[{code}m{text}\x1b[0m" if self.color else text
+
+    def bold(self, text: str) -> str:
+        return self._c("1", text)
+
+    def dim(self, text: str) -> str:
+        return self._c("2", text)
+
+    def accent(self, text: str) -> str:
+        return self._c("36", text)
+
+    def good(self, text: str) -> str:
+        return self._c("32", text)
+
+    def warn(self, text: str) -> str:
+        return self._c("33", text)
+
+    def write(self, text: str = "") -> None:
+        self.out.write(text + "\n")
+        self.out.flush()
+
+    # ---- decoration
+    def banner(self) -> None:
+        for line in BANNER.splitlines():
+            self.write(self.accent(line))
+        self.write(self.dim("   ↑/↓ move · space toggle · enter confirm · ctrl-c quit"))
+
+    def step(self, number: int, total: int, title: str, hint: str = "") -> None:
+        bar = "━" * number + self.dim("━" * (total - number))
+        self.write()
+        self.write(
+            f" {self.accent('◆')} {self.bold(title)}  {self.dim(f'{number}/{total}')} "
+            f"{self.accent(bar)}"
+        )
+        for line in hint.splitlines():
+            self.write(f"   {self.dim(line)}")
+
+    def note(self, text: str) -> None:
+        for line in text.splitlines():
+            self.write(f"   {self.warn('!')} {line}")
+
+    def done(self, text: str) -> None:
+        self.write(f"   {self.good('✔')} {text}")
+
+    def box(self, title: str, lines: Sequence[str]) -> None:
+        width = max([len(title) + 2] + [len(line) for line in lines]) + 2
+        self.write()
+        self.write(self.accent(f" ╭─ {title} " + "─" * (width - len(title) - 3) + "╮"))
+        for line in lines:
+            self.write(self.accent(" │ ") + line.ljust(width - 2) + self.accent(" │"))
+        self.write(self.accent(" ╰" + "─" * width + "╯"))
+
+    # ---- questions
+    def select(self, options: Sequence[str], default: int = 0) -> int:
+        cursor = default
+
+        def lines() -> list[str]:
+            return [
+                (self.accent("  ❯ ● ") + self.bold(_fit(o, 6)))
+                if i == cursor
+                else ("    ○ " + _fit(o, 6))
+                for i, o in enumerate(options)
+            ]
+
+        with _Live(self) as live:
+            live.draw(lines())
+            while True:
+                key = _read_key()
+                if key in ("up", "k"):
+                    cursor = (cursor - 1) % len(options)
+                elif key in ("down", "j"):
+                    cursor = (cursor + 1) % len(options)
+                elif key == "enter":
+                    live.clear()
+                    self.done(options[cursor])
+                    return cursor
+                live.draw(lines())
+
+    def checkbox(
+        self, options: Sequence[str], checked: Sequence[bool], need_one: bool = False
+    ) -> list[int]:
+        cursor = 0
+        state = list(checked)
+        message = ""
+
+        def lines() -> list[str]:
+            rows = []
+            for i, option in enumerate(options):
+                mark = self.good("■") if state[i] else "□"
+                pointer = self.accent("❯") if i == cursor else " "
+                option = _fit(option, 6)
+                rows.append(
+                    f"  {pointer} {mark} "
+                    + (self.bold(option) if i == cursor else option)
+                )
+            rows.append(
+                self.dim("    a: all/none")
+                + (f"   {self.warn(message)}" if message else "")
+            )
+            return rows
+
+        with _Live(self) as live:
+            live.draw(lines())
+            while True:
+                key = _read_key()
+                message = ""
+                if key in ("up", "k"):
+                    cursor = (cursor - 1) % len(options)
+                elif key in ("down", "j"):
+                    cursor = (cursor + 1) % len(options)
+                elif key == "space":
+                    state[cursor] = not state[cursor]
+                elif key == "a":
+                    state = [not all(state)] * len(state)
+                elif key == "enter":
+                    if need_one and not any(state):
+                        message = "choose at least one"
+                    else:
+                        live.clear()
+                        chosen = [o for o, s in zip(options, state, strict=True) if s]
+                        self.done(
+                            ", ".join(_plain(o) for o in chosen)
+                            if chosen
+                            else self.dim("none")
+                        )
+                        return [i for i, s in enumerate(state) if s]
+                live.draw(lines())
+
+    def text(self, prompt: str, default: str = "") -> str:
+        suffix = f" {self.dim('(' + default + ')')}" if default else ""
+        try:
+            answer = input(f"   {self.accent('›')} {prompt}{suffix}: ").strip()
+        except EOFError:
+            raise AbortedError() from None
+        return answer or default
+
+    def confirm(self, prompt: str, default: bool = True) -> bool:
+        hint = "Y/n" if default else "y/N"
+        while True:
+            answer = self.text(f"{prompt} [{hint}]").lower()
+            if not answer:
+                return default
+            if answer in ("y", "yes", "n", "no"):
+                return answer.startswith("y")
+
+
+def _fit(text: str, indent: int) -> str:
+    """Cut to one terminal line: the redraw counts lines, so none may wrap."""
+    columns = shutil.get_terminal_size((DEFAULT_COLUMNS, 24)).columns
+    if columns < MIN_COLUMNS:  # some terminals report 0
+        columns = DEFAULT_COLUMNS
+    width = columns - indent - 1
+    return text if len(text) <= width else text[: max(width - 1, 1)] + "…"
+
+
+def _plain(text: str) -> str:
+    """The option's name without its explanation."""
+    return text.split("  ")[0]
+
+
+class _Live:
+    """Redraws a block of lines in place; hides the cursor meanwhile."""
+
+    def __init__(self, terminal: Terminal) -> None:
+        self.t = terminal
+        self.height = 0
+
+    def __enter__(self) -> _Live:
+        self.t.out.write("\x1b[?25l")
+        return self
+
+    def draw(self, lines: list[str]) -> None:
+        self.clear()
+        self.t.out.write("\n".join(lines) + "\n")
+        self.t.out.flush()
+        self.height = len(lines)
+
+    def clear(self) -> None:
+        if self.height:
+            self.t.out.write(f"\x1b[{self.height}F\x1b[J")
+            self.height = 0
+
+    def __exit__(self, *exc: object) -> None:
+        self.t.out.write("\x1b[?25h")
+        self.t.out.flush()
+
+
+def _read_key() -> str | None:
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setraw(fd, termios.TCSANOW)  # keep keys typed ahead
+        char = os.read(fd, 1)
+        if not char:  # end of input: nothing more will come
+            raise AbortedError()
+        if char == b"\x1b":
+            sequence = b""
+            while _select.select([fd], [], [], 0.03)[0]:
+                sequence += os.read(fd, 1)
+            return {b"[A": "up", b"[B": "down", b"OA": "up", b"OB": "down"}.get(
+                sequence, "escape"
+            )
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+    if char in (b"\x03", b"\x04"):
+        raise AbortedError()
+    if char in (b"\r", b"\n"):
+        return "enter"
+    if char == b" ":
+        return "space"
+    return char.decode(errors="ignore").lower()

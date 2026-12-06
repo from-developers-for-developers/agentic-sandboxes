@@ -1,0 +1,317 @@
+modes:
+  - name: economy
+    description:
+      - Use as few tokens as possible.
+      - Use concise descriptions and lighter reasoning where appropriate.
+
+documents:
+  - plan: >-
+      The implementation plan a roadmap follows, kept current after every
+      slice: which slices landed, which deviated, and what the remaining
+      slices must do now.
+
+handlers:
+  - name: check-code-quality
+    model: cheapest
+    reasoning: lowest
+    description: >-
+      If `"${AGBOX_VENV:-.venv}/bin/python"` does not exist, create the
+      environment first with `scripts/test --version`. Run
+      `"${AGBOX_VENV:-.venv}/bin/python" -m ruff format --check src tests
+      scripts`, `"${AGBOX_VENV:-.venv}/bin/python" -m ruff check src tests
+      scripts` and `"${AGBOX_VENV:-.venv}/bin/python" -m mypy` with no
+      arguments, and fix all findings (`ruff format src tests scripts` formats).
+      Complete only when all three report no findings.
+
+  - run-tests: >-
+      Run the whole suite with `scripts/test tests` and fix every failing test.
+      Complete when no test fails because of this change; document any
+      pre-existing or environmental failures in the artifact.
+
+  - update-documentation: >-
+      Bring the documentation in line with this task's changes, editing only
+      what they affect and leaving the rest as it is:
+      documentation/architecture.md for architecture changes;
+      documentation/limitations.md when what the sandbox protects against, or
+      does not, changed; README.md for commands, settings and what the agent
+      gets; SECURITY.md when the trust boundary changed; CONTRIBUTING.md when
+      how to develop, test or release changed; and the comments of the
+      agbox.yaml template in src/agentic_sandboxes/config.py for a new or
+      changed setting.
+
+  - check-sandbox-invariants: >-
+      Check this task's diff against the sandbox invariants in
+      documentation/python-agent-rules.md, section 2. Run
+      `"${AGBOX_VENV:-.venv}/bin/python" scripts/check_release_gates.py`. If the
+      change can weaken an invariant, fix it, or, when the weakening is
+      intended, say so in CHANGELOG.md and documentation/limitations.md. In the
+      artifact, list each invariant the change touches and why it still holds;
+      say when the change needs a run in a real container that you could not
+      do here.
+
+  - update-changelog: >-
+      When this task changed something a user of main would notice, add one
+      bullet to CHANGELOG.md under today's date heading, newest first, creating
+      the heading if it is missing. Keep it to one or two lines: what changed
+      for the user, not how it was built, with no examples or rationale. End
+      it with the short hash of the task's commit in backticks, read with
+      `git log -1 --format=%h` in the task's workspace. Add nothing for
+      internal work such as refactoring or tests.
+
+hooks:
+  before_start_workflow:
+    - workflows: [task, hotfix, auto-refactor, roadmap, express]
+      handlers:
+        - ext/ww/git/handlers:is-git-clean: ~
+        - ext/ww/git/handlers:start-task-branch: ~
+        - ext/ww/git/handlers:create-worktree: ~
+
+  before_complete_workflow:
+    - workflows: [task, hotfix, auto-refactor]
+      handlers:
+        - update-documentation: ~
+        - ext/ww/git/handlers:git-commit: ~
+        - update-changelog: ~
+        - ext/ww/git/handlers:git-commit: ~
+
+    - workflows: [express]
+      handlers:
+        - ext/ww/git/handlers:git-commit: ~
+
+workflows:
+  - express: >-
+      Implement a change in one step, with fully automated development checks;
+      it branches from dev and lands in dev with merge-to-dev.
+    steps:
+      - develop: >-
+          Research the request and implement the change, including relevant
+          tests and documentation. Do not run the development checks yourself:
+          ww runs formatting checks, lint, type checks, and the full test suite
+          automatically when you complete this step. Fix any failures ww
+          returns, then complete again. Do not create a .venv symlink.
+        hooks:
+          before_complete:
+            - argv: [scripts/test]
+              on_failure: fix
+              on_failure_instruction: >-
+                Fix the reported development-check failures. Complete the step
+                again so ww reruns the checks automatically.
+
+  - task: >-
+      Implement a feature or a planned change, from research to a tested
+      commit; it branches from dev and lands in dev with merge-to-dev.
+    steps:
+      - develop: >-
+          Research the codebase, analyse the request, and implement it. Do not
+          run tests or linters: the workflow runs them next.
+        role: manager
+
+      - check-code-quality: ~
+      - run-tests: ~
+      - check-sandbox-invariants: ~
+
+  - hotfix: >-
+      Fix a bug found in main, the released code: it branches from main and
+      lands in main with merge-to-main, and the next push of main releases it.
+    recommended_next_workflow: merge-to-main
+    steps:
+      - investigate: >-
+          Find out why the bug happens and under which circumstances. Reproduce
+          it with a failing test where you can.
+
+      - fix: Fix the bug at the cause the investigation found.
+        artifact_from: investigate
+
+      - check-code-quality: ~
+      - run-tests: ~
+      - check-sandbox-invariants: ~
+
+  - bugfix: >-
+      Fix a bug found in dev: the same steps as hotfix, but it branches from
+      dev and lands in dev with merge-to-dev, released when dev is merged into
+      main.
+    inherit: hotfix
+    recommended_next_workflow: merge-to-dev
+
+  # Works in the primary checkout with plain git: ww/git has no merge handler,
+  # and its handlers would select the task's own worktree instead.
+  - merge-to-dev: Merge a requested branch into dev and leave dev passing.
+    steps:
+      - merge: >-
+          Merge the branch the task requirements name into dev, in the
+          repository's primary checkout; if they name no branch, ask the
+          operator which one. First make sure the checkout has no uncommitted
+          changes, and note the branch it is on. Switch to dev, fast-forward it
+          from its remote with `git pull --ff-only` when it has one, and run
+          `git merge --no-ff <branch>`. Resolve every conflict so that the
+          intent of both sides survives, then conclude the merge commit. In the
+          artifact, list each conflicted file and how you resolved it. Do not
+          push.
+        role: manager
+
+      # Only a non-trivial conflict resolution is new code worth reviewing.
+      - assess:
+          assess: >-
+            Did the merge resolve conflicts in non-trivial code, beyond
+            imports, formatting, or changelog entries?
+          outcomes:
+            positive:
+              steps:
+                - review-resolutions: >-
+                    Review each conflict resolution the merge artifact lists
+                    against both branches: neither side's intent may be lost,
+                    and no logic may be duplicated or dropped. Fix what is
+                    wrong.
+
+      - check-code-quality: ~
+      - run-tests: ~
+
+      - finish: >-
+          If the quality and test steps changed anything, commit it on dev as
+          "{{ww.task.id}}: Fix the build after merging <branch>", naming the
+          merged branch. Then switch the primary checkout back to the branch it
+          was on before the merge. Do not push.
+        artifact_from: merge
+
+  # The same merge into main, for a hotfix branch. Pushing main releases, so
+  # the push stays with the operator.
+  - merge-to-main: Merge a requested hotfix branch into main and leave main passing.
+    steps:
+      - merge: >-
+          Merge the branch the task requirements name into main, in the
+          repository's primary checkout; if they name no branch, ask the
+          operator which one. First make sure the checkout has no uncommitted
+          changes, and note the branch it is on. Switch to main, fast-forward
+          it from its remote with `git pull --ff-only` when it has one, and run
+          `git merge --no-ff <branch>`. Resolve every conflict so that the
+          intent of both sides survives, then conclude the merge commit. In the
+          artifact, list each conflicted file and how you resolved it. Do not
+          push: pushing main publishes a release.
+        role: manager
+
+      - assess:
+          assess: >-
+            Did the merge resolve conflicts in non-trivial code, beyond
+            imports, formatting, or changelog entries?
+          outcomes:
+            positive:
+              steps:
+                - review-resolutions: >-
+                    Review each conflict resolution the merge artifact lists
+                    against both branches: neither side's intent may be lost,
+                    and no logic may be duplicated or dropped. Fix what is
+                    wrong.
+
+      - check-code-quality: ~
+      - run-tests: ~
+
+      - finish: >-
+          If the quality and test steps changed anything, commit it on main as
+          "{{ww.task.id}}: Fix the build after merging <branch>", naming the
+          merged branch. Then switch the primary checkout back to the branch it
+          was on before the merge. Do not push: tell the operator that pushing
+          main releases the fix.
+        artifact_from: merge
+
+  # A roadmap implements a written plan slice by slice. The parent keeps the
+  # plan as its task document and adds one child per slice. For each child in
+  # turn, the parent refines the child's text, runs it as a `task` (which
+  # branches from the roadmap's branch and commits there, without landing),
+  # reviews it, merges it into the roadmap's branch, and reconciles the plan,
+  # so every slice starts from the previous one. Review, landing and
+  # reconciliation are the manager's own.
+  - roadmap: >-
+      Implement a written plan slice by slice: one child task per slice,
+      each reviewed, landed on this task's branch, and reconciled with the
+      plan.
+    steps:
+      - name: read-plan
+        description: >-
+          Read the plan file the requirements name and copy it to
+          {{ww.documents.plan}}, adding a "Status" section with one line per
+          slice, all "pending". Then add one child per slice, in the plan's
+          order, with `add-child`: the text is the slice's full text
+          as the plan gives it, not a reference to the slice. Nothing else.
+        saves:
+          - documents.plan: The copied plan with a Status section, one line per slice.
+        children:
+          description: One child per slice of the plan, with the slice's full text.
+          steps:
+            - refine: >-
+                Rewrite this child's text, {{ww.child.text}}, with
+                `update-child --text` so that it stands alone as the task's
+                requirements: the slice's current text from
+                {{ww.documents.plan}}, adjusted to what earlier slices actually
+                landed as the plan's Status section records it; the plan's
+                general rules that apply to every slice; the instruction to
+                verify the plan's claims about the code before editing, to
+                record each deviation in the develop artifact, to write the
+                slice's tests and documentation as part of the change, and to
+                build nothing from later slices; and the absolute path of
+                {{ww.documents.plan}} for reference.
+              role: manager
+
+            - implement:
+                workflow: task
+
+            - review-slice: >-
+                Review the diff of {{ww.child.git.branch}} against
+                {{ww.child.git.base_branch}} against the child's text,
+                the slice's acceptance criteria in {{ww.documents.plan}},
+                and documentation/python-agent-rules.md. Record every finding
+                as file:line and what to change; an empty list accepts the slice.
+              role: manager
+
+            - fix: >-
+                Address the review-slice findings on {{ww.child.git.branch}}
+                in that branch's worktree. Run `scripts/test` there, fix
+                failures, and verify that each finding is resolved. Commit
+                changes with {{ww.child.id}} followed by `: `.
+                If there are no findings, record acceptance without changes.
+              artifact_from: review-slice
+
+            - land: >-
+                Merge {{ww.child.git.branch}} into {{ww.git.branch}} with
+                `git merge --no-ff` in this task's workspace. Resolve every
+                conflict so that the intent of both sides survives, then
+                conclude the merge commit. Do not push. In the artifact, name
+                the merge commit and list each conflicted file and how you
+                resolved it.
+              role: manager
+
+            - reconcile: >-
+                Update {{ww.documents.plan}}: mark this slice landed, or deviated
+                with the deviations the child's develop artifact and the
+                review record, and rewrite the remaining slices where this
+                slice changed their premises: names, shapes, files, decisions.
+                Implement nothing.
+              artifact_from: implement
+              role: manager
+              saves:
+                - documents.plan: The plan with this slice's status and the remaining slices reconciled.
+
+      - close-plan: >-
+          Mark the roadmap done in {{ww.documents.plan}}: which slices landed
+          as written, which deviated and how, and what remains for a
+          follow-up.
+        saves:
+          - documents.plan: The final status per slice and the list of deviations.
+
+  - auto-refactor: >-
+      Review the development since the last refactoring and reshape the
+      architecture where it has drifted. Run it periodically.
+    steps:
+      - assess:
+          assess: >-
+            Does the development since the last refactoring
+            ({{ww.project_metadata.last_auto_refactored_at}}; empty means never)
+            show code smells or architectural drift worth refactoring?
+
+      - plan: Make a detailed plan of the refactoring, point by point.
+      - refactor: Carry out the plan without changing behaviour.
+        artifact_from: plan
+        saves:
+          - project_metadata.last_auto_refactored_at: The current time as YYYY-MM-DD HH:mm.
+
+      - check-code-quality: ~
+      - run-tests: ~

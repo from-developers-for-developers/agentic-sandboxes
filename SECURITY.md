@@ -1,0 +1,90 @@
+# Security Policy
+
+## Supported versions
+
+Security fixes are provided for the latest released version of
+agentic-sandboxes. The project is currently in beta; users of a development
+checkout should update to the latest commit before reporting a vulnerability.
+
+| Version | Supported |
+| --- | --- |
+| Latest release | :white_check_mark: |
+| Earlier releases | :x: |
+
+## What counts as a vulnerability
+
+agbox is a sandbox, so a vulnerability is a way for the agent inside it to do
+what the sandbox says it cannot. For example:
+
+- reading a file that `hidden` matches, or anything outside the folder;
+- reaching the host, the local network, or a service not listed;
+- with `outbound: strict`, connecting to a domain not on the list, or
+  widening the list from inside;
+- changing the settings, `.git/hooks`, `.git/config` or the agent's managed
+  settings, or getting the host to run or build something it wrote without
+  the user approving it;
+- gaining root or capabilities inside the container;
+- with `ssh_agent`, using a key that is not listed, or doing anything with
+  your SSH agent but listing and signing with the listed keys.
+
+What [documentation/limitations.md](documentation/limitations.md) lists as not
+protected (data leaving through an allowed domain, DNS, a reachable container
+that holds a hidden file, a hidden file in git history, hook managers in the
+working tree, the shared kernel) is a known limitation, not a
+vulnerability; ideas for closing one are welcome as a feature request.
+
+## What agbox does on your machine
+
+The trust boundary, so you can check it rather than take it on faith:
+
+**`agbox.yaml` is executable configuration.** `host_values` commands run on
+your machine through the shell, and `install` commands run while building the
+image. agbox runs settings only after you approved them: the first start in a
+folder, and every change since, shows them and asks. Review a cloned
+repository's `agbox.yaml` the way you would its CI configuration. What the
+image is built from (a Dockerfile named in `image:`, or the build of the
+compose service it names) is approved the same way, and so is what git in the
+folder would run on your machine: hooks and settings that run a command.
+
+**Your SSH agent, when you ask for it.** With `ssh_agent`, agbox mounts your
+agent's socket where only a filter in the sandbox can reach it; the filter
+runs as root with no capability but reading that socket, and passes on only
+listing and signing with the keys you named. The private keys stay in your
+agent.
+
+**agbox runs Docker for you.** It builds images, creates networks, connects
+the services you list to the sandbox's network, and runs containers, all
+named after the folder and a hash of its path. The container gets
+`NET_ADMIN` only to set its firewall rules before the agent starts without
+it.
+
+**agbox makes no network requests of its own.** The sandbox reaches what you
+allow it to; building the image fetches the agent's CLI and the packages your
+`install` commands name.
+
+**State on your machine**: approved settings, build inputs, git settings,
+the device and inode of each hidden path, and outbound lists in `~/.config/agbox/`, generated files in `~/.cache/agbox/`. agbox writes
+nothing into the folder except `agbox.yaml` (and `.gitignore`, when `agbox
+init` asks you). None of them holds the contents of a hidden file.
+
+**Dependencies.** One runtime dependency, `PyYAML`, with no transitive
+dependencies of its own. YAML is parsed with `safe_load` everywhere. The
+proxy inside the sandbox uses the standard library only. CI audits the
+installed set against known advisories on every run, and its GitHub Actions
+are pinned to commit SHAs rather than movable tags.
+
+## Reporting a vulnerability
+
+Please do not report suspected vulnerabilities in a public issue or discussion.
+Use [GitHub's private vulnerability reporting form](https://github.com/from-developers-for-developers/agentic-sandboxes/security/advisories/new)
+for this repository instead.
+
+Include the affected agbox version or commit, your platform and Docker
+version, the relevant part of `agbox.yaml`, a minimal reproduction, and the
+impact you observed. Never include the contents of a hidden file or other
+secrets.
+
+Maintainers will acknowledge a report within seven days and use the private
+report to coordinate investigation, remediation, and disclosure. If a report
+is not accepted, maintainers will explain the decision through that private
+channel.

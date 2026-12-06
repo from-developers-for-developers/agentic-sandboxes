@@ -1,0 +1,90 @@
+# Releases and development builds
+
+Releases are built from `main`; `dev` is never published. Every push to
+`main` runs `.github/workflows/release.yml`: it calls the release gates
+(Python compatibility, formatting, lint, types, tests, packaging and
+dependency audit), chooses the next version, builds it, publishes it to PyPI
+as `agentic-sandboxes`, and tags the released commit `v<version>`. A push
+whose `src/` and `pyproject.toml` are the same as at the last `v*` tag, such
+as a documentation fix after a release, releases nothing: the run ends with
+the notice "Nothing to release". Pushes to `dev` run the same gates through
+`.github/workflows/dev-ci.yml` and publish nothing.
+
+## Branches
+
+- A bug found in `main`, the released code, is fixed on a branch from `main`
+  and merged into `main`.
+- A bug found in `dev` is fixed on a branch from `dev` and merged into `dev`.
+- New functionality is built on a branch from `dev` and merged into `dev`.
+- `dev` is merged into `main` by hand when its changes should be released.
+
+## Versioning
+
+Nobody edits the version for a release: CI numbers it.
+`scripts/release_version.py` reads the version in `pyproject.toml` as the
+release series. While PyPI lacks that exact version it is released as
+written; otherwise the highest PyPI version of the series is incremented:
+
+| Series in `pyproject.toml` | On PyPI | Released |
+| --- | --- | --- |
+| `0.1.0b1` | nothing yet | `0.1.0b1` |
+| `0.1.0b1` | `0.1.0b1` … `0.1.0b4` | `0.1.0b5` |
+| `0.1.0` | `0.1.0`, `0.1.1` | `0.1.2` |
+
+The number is written only into the build's checkout and never committed, so
+`main` and `dev` never disagree about it; the release tag records it. A yanked
+version stays taken. Changing series is the one manual edit: set
+`pyproject.toml`'s version to `0.1.0rc1` for release candidates, `0.1.0` for
+the stable release, or `0.2.0b1` for the next line, on `dev`, and the next
+release follows it.
+
+The workflow checks metadata, bundled resources and license files, and
+installs the final wheel in an isolated environment before uploading the exact
+same wheel and source distribution. If a publish or tag job fails, rerun that
+failed job: it reuses the built files and the chosen version.
+
+## Making a release
+
+Merge `dev` into `main` and push `main`.
+
+## Running the development version
+
+`dev` is used from a clone, installed in editable mode:
+
+```console
+git clone https://github.com/from-developers-for-developers/agentic-sandboxes.git ~/tools/agentic-sandboxes
+git -C ~/tools/agentic-sandboxes checkout dev
+pipx install --editable ~/tools/agentic-sandboxes
+```
+
+The package name is the PyPI one, so remove a PyPI install first with
+`pipx uninstall agentic-sandboxes`, or keep both with
+`pipx install --editable --suffix=-dev ~/tools/agentic-sandboxes`, which
+installs the clone's commands as `agbox-dev` and `agentic-sandboxes-dev`.
+
+## One-time publishing setup
+
+1. In the GitHub repository, create the environment `pypi`. Restrict its
+   deployment branches to `main`. Add yourself as a required reviewer if each
+   release should wait for approval; leave it unset to publish automatically.
+2. In PyPI, add a pending GitHub Trusted Publisher for the project
+   `agentic-sandboxes` (Your account → Publishing; once the first release
+   exists, the project's own Publishing page):
+   - Owner: `from-developers-for-developers`
+   - Repository: `agentic-sandboxes`
+   - Workflow filename: `release.yml`
+   - Environment: `pypi`
+3. In the GitHub repository's Settings → Security, enable private
+   vulnerability reporting, which SECURITY.md points reporters to.
+4. Push `main`. If the setup was incomplete, finish it and rerun the failed
+   job.
+
+The tag job pushes `v<version>` tags with the workflow's own token, so a tag
+protection rule or ruleset on `v*` must let GitHub Actions create them.
+
+No PyPI password or API-token secret is required. Only the publish job has
+`id-token: write`; it downloads the checked artifacts without checking out or
+executing project code.
+
+See PyPI's documentation for
+[Trusted Publishing](https://docs.pypi.org/trusted-publishers/using-a-publisher/).

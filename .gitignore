@@ -1,0 +1,26 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+/build/
+/dist/
+.venv/
+.idea
+.env
+
+# agbox's own local settings when agbox is used on this checkout
+agbox.local.yaml
+
+# Editor, OS and agent files of your own
+.claude/settings.local.json
+.DS_Store
+
+# Planning notes stay local
+/documentation/plans/
+.ww/
+*ww.local.yaml
+*ww.local.json
+ww-setup.local.yaml
+/ww
+/ww-worktrees

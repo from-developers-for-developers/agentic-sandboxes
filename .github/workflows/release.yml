@@ -1,0 +1,110 @@
+name: Release
+
+# Every push to main whose packaged files (src/, pyproject.toml) differ
+# from the last release tag releases the next version of pyproject.toml's
+# series, chosen from what PyPI holds (scripts/release_version.py), and tags
+# the commit with it. Any other push releases nothing.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# One release at a time; a later push waits instead of cancelling a publish.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    uses: ./.github/workflows/release-gates.yml
+
+  build:
+    needs: gates
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.changes.outputs.release }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Find whether packaged files changed since the last release
+        id: changes
+        run: |
+          # Compared with the last release tag, not the push's "before", so a
+          # change pushed while a release failed goes out with the next push.
+          # No tag yet: release.
+          last=$(git describe --tags --abbrev=0 --match 'v*' "$GITHUB_SHA" 2>/dev/null || true)
+          if [ -z "$last" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          elif git diff --name-only "$last" "$GITHUB_SHA" -- src pyproject.toml | grep -q .; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Nothing to release::Nothing under src/ or pyproject.toml changed since $last."
+          fi
+      - name: Choose and stamp the release version
+        id: version
+        if: steps.changes.outputs.release == 'true'
+        run: |
+          version=$(python scripts/release_version.py --stamp)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Releasing::agentic-sandboxes $version"
+      - if: steps.changes.outputs.release == 'true'
+        run: python -m pip install build twine
+      - if: steps.changes.outputs.release == 'true'
+        run: python -m build
+      - if: steps.changes.outputs.release == 'true'
+        run: python -m twine check --strict dist/*
+      - if: steps.changes.outputs.release == 'true'
+        run: python scripts/check_distribution.py --dist-dir dist
+      - if: steps.changes.outputs.release == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: distributions
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish:
+    needs: build
+    if: needs.build.outputs.release == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: distributions
+          path: dist
+      - name: Publish the validated distributions to PyPI
+        uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+        with:
+          # A rerun keeps the version and can finish a partially uploaded release.
+          skip-existing: true
+
+  tag:
+    needs: [build, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Tag the released commit
+        env:
+          TAG: v${{ needs.build.outputs.version }}
+        run: |
+          # A rerun after the tag was pushed has nothing left to do.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            exit 0
+          fi
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"

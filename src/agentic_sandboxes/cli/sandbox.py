@@ -1,0 +1,218 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Building the sandbox image and starting the agent, or a shell, in it."""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+from .. import approval, buildguard, docker, generate, gitguard, hiddenguard, outbound
+from .. import config as cfg
+from ..agents import AGENTS, Agent
+from ..errors import AgboxError
+
+
+def install(config: cfg.Config, agent: Agent) -> int:
+    docker.require_docker()
+    approval.check(config)
+    buildguard.check(config, approval.store(config))
+    return _build(config, agent)
+
+
+def _build(config: cfg.Config, agent: Agent) -> int:
+    base, text, _, _ = _recipe(config, agent, build=True)
+    networks = [
+        n
+        for n in (
+            docker.resolve_network(config),
+            docker.services_network(config) if config.services else None,
+        )
+        if n
+    ]
+    compose = generate.write_all(
+        config,
+        agent,
+        dockerfile_text=text,
+        networks=networks,
+        # No gateways: the services network may not exist before the first
+        # start, and prepare() writes the file the sandbox runs from.
+    )
+    print(f"agbox: building {generate.image_name(config, agent)} on {base}", flush=True)
+    return _compose(config, compose, ["build", agent.name])
+
+
+def _recipe(
+    config: cfg.Config, agent: Agent, build: bool
+) -> tuple[str, str, str, dict[str, str]]:
+    """(base, Dockerfile text, recipe hash, host values) as the image should be now."""
+    base = docker.resolve_base(config, build=build)
+    values = cfg.read_host_values(config)
+    text, digest = generate.dockerfile(
+        config, agent, base, docker.image_id(base), values
+    )
+    return base, text, digest, values
+
+
+def _outdated(config: cfg.Config, agent: Agent) -> str | None:
+    """Why the sandbox image must be rebuilt, or None when it is up to date."""
+    labels = docker.image_labels(generate.image_name(config, agent))
+    if labels is None:
+        return "no sandbox image yet"
+    if labels.get("agbox.image-format") != generate.IMAGE_FORMAT:
+        return "the image was built by an older agbox"
+    if not (config.state_dir / f"{agent.name}.Dockerfile").is_file():
+        return "agbox keeps its generated files outside the folder now"
+    base, _, digest, values = _recipe(config, agent, build=False)
+    if labels.get("agbox.recipe") == digest:
+        return None
+    changed = [
+        f"{name} {labels.get('agbox.value.' + name) or '(none)'} -> {value}"
+        for name, value in values.items()
+        if labels.get("agbox.value." + name) != value
+    ]
+    if changed:
+        return ", ".join(changed)
+    if labels.get("agbox.base-id") != (docker.image_id(base) or ""):
+        return f"the base image {base} changed"
+    return f"the image recipe changed ({cfg.CONFIG_NAME} or agbox)"
+
+
+def prepare(config: cfg.Config, agent: Agent) -> Path:
+    """Everything before a sandbox starts: approved settings, an up-to-date
+    image, services connected, files generated. Returns the compose file."""
+    docker.require_docker()
+    approval.check(config)
+    gitguard.check(config, approval.store(config))
+    buildguard.check(config, approval.store(config))
+    files, dirs, replaced = generate.covered(config)
+    hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
+    reason = _outdated(config, agent)
+    if reason:
+        print(
+            f"agbox: rebuilding the sandbox image: {reason}",
+            file=sys.stderr,
+            flush=True,
+        )
+        if _build(config, agent) != 0:
+            raise AgboxError("the rebuild failed; see the output above")
+    outbound.publish(config)  # picks up changed defaults too
+    project = generate.project_name(config)
+    networks = [
+        n
+        for n in (
+            docker.resolve_network(config),
+            docker.connect_services(config, project),
+        )
+        if n
+    ]
+    # Regenerated every time, so newly matching hidden paths are covered.
+    compose = generate.write_all(
+        config,
+        agent,
+        dockerfile_text=None,
+        networks=networks,
+        gateways=docker.network_gateways(networks),
+    )
+    files, dirs, replaced = generate.covered(config)
+    hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
+    for warning in [
+        *generate.warnings(config),
+        *docker.exposure_warnings(
+            networks, project, config.root, [*files, *dirs, *replaced]
+        ),
+    ]:
+        print(f"agbox: warning: {warning}", file=sys.stderr)
+    return compose
+
+
+def run(config: cfg.Config, agent: Agent, command: list[str]) -> int:
+    compose = prepare(config, agent)
+    try:
+        return _compose(config, compose, ["run", "--rm", agent.name] + command)
+    finally:
+        gitguard.report(config, approval.store(config))
+
+
+def bash(config: cfg.Config, agent: Agent, new: bool) -> int:
+    docker.require_docker()
+    running = (
+        []
+        if new
+        else docker.running_containers(generate.project_name(config), agent.name)
+    )
+    if not running:
+        return run(config, agent, ["bash"])
+    container_id, name = running[0]
+    others = (
+        f" ({len(running) - 1} more running; newest chosen)" if len(running) > 1 else ""
+    )
+    print(f"agbox: entering {name}{others}", file=sys.stderr, flush=True)
+    try:
+        return _exec_bash(config, container_id)
+    finally:
+        gitguard.report(config, approval.store(config))
+
+
+def _exec_bash(config: cfg.Config, container_id: str) -> int:
+    return subprocess.call(
+        [
+            "docker",
+            "exec",
+            "-it",
+            "-u",
+            "agent",
+            "-w",
+            str(config.root),
+            container_id,
+            "bash",
+        ]
+    )
+
+
+def compose_command(config: cfg.Config, compose: Path) -> list[str]:
+    """`docker compose` for this sandbox, taking nothing from the folder that
+    was not approved: the approved copy of agbox.local.yaml (the agent may have
+    changed or created the folder's own since), the project name from the
+    generated file, and no `.env` (it could set COMPOSE_* variables)."""
+    command = [
+        "docker",
+        "compose",
+        "--project-name",
+        generate.project_name(config),
+        "--project-directory",
+        str(config.config_dir),
+        "--env-file",
+        str(config.state_dir / "empty"),
+        "-f",
+        str(compose),
+    ]
+    override = approval.approved_override(config)
+    if override is not None:
+        command += ["-f", str(override)]
+    return command
+
+
+def _compose(config: cfg.Config, compose: Path, args: list[str]) -> int:
+    return subprocess.call(
+        [*compose_command(config, compose), *args], env=docker.compose_env()
+    )
+
+
+def agent_for(config: cfg.Config, name: str | None) -> Agent:
+    name = name or config.default_agent
+    known_agent(name)  # an unknown name is not something `agbox init` can add
+    if name not in config.agents:
+        raise cfg.ConfigError(
+            f"agent `{name}` is not set up here; run `agbox init {name}`"
+        )
+    return known_agent(name)
+
+
+def known_agent(name: str) -> Agent:
+    try:
+        return AGENTS[name]
+    except KeyError:
+        raise cfg.ConfigError(
+            f"unknown agent `{name}`; available: {', '.join(AGENTS)}"
+        ) from None

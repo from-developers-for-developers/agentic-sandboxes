@@ -1,0 +1,74 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Runs one agbox command and turns its problems into messages."""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from .. import approval, buildguard, docker, generate, gitguard, hiddenguard
+from .. import config as cfg
+from ..errors import AgboxError
+from . import domains, initialization, sandbox
+from .parser import build_parser, split_passthrough
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv, passthrough = split_passthrough(list(sys.argv[1:] if argv is None else argv))
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:  # `agbox` alone: start the agent
+        args.command, args.agent = "agent", None
+    if passthrough and args.command != "agent":
+        parser.error("arguments after -- are only for `agbox agent`")
+
+    start = Path(args.directory) if args.directory else Path.cwd()
+    if not start.is_dir():
+        parser.error(f"-C {args.directory}: no such folder")
+    try:
+        if args.command == "init":
+            interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
+            if args.global_:
+                return initialization.init_global(args.agent, interactive)
+            return initialization.init(start, args.agent, interactive)
+        config = cfg.find(start)
+        if config.is_global:
+            print(
+                f"agbox: no {cfg.CONFIG_NAME} in this folder; using your global "
+                "settings "
+                f"({cfg.global_dir() / cfg.CONFIG_NAME})",
+                file=sys.stderr,
+            )
+        if args.command == "approve":
+            for line in gitguard.unapproved(config, approval.store(config)):
+                print(f"agbox: approving what git would run: {line}")
+            approval.approve(config)
+            files, dirs, replaced = generate.covered(config)
+            hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
+            if config.image or config.services:
+                docker.require_docker()
+                buildguard.save(approval.store(config), buildguard.inputs(config))
+            print(
+                "agbox: approved the current settings, what the image is built "
+                f"from and what git in this folder runs ({approval.store(config)})"
+            )
+            return 0
+        if args.command in ("allow", "deny"):
+            return domains.change(
+                config, args.domains, args.command == "allow", args.global_
+            )
+        if args.command == "domains":
+            return domains.show(config)
+        if args.command == "blocked":
+            return domains.blocked(config)
+        agent = sandbox.agent_for(config, args.agent)
+        if args.command == "install":
+            return sandbox.install(config, agent)
+        if args.command in ("bash", "shell"):
+            return sandbox.bash(config, agent, new=args.new)
+        return sandbox.run(config, agent, agent.command + passthrough)
+    except AgboxError as error:
+        print(f"agbox: {error}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130

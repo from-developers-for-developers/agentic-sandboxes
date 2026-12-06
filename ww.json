@@ -1,0 +1,55 @@
+{
+  "enabled": true,
+  "runtime": "auto",
+  "update_check": true,
+  "feedback_learning": true,
+  "feature_maps": false,
+  "debug": {
+    "collect": false,
+    "report": false
+  },
+  "feedback": {
+    "collect": false
+  },
+  "usage": {
+    "enabled": true,
+    "log_roots": [],
+    "prices": {}
+  },
+  "task_format": "TASK-{{digit}}",
+  "limits": {
+    "fixes": 3
+  },
+  "rules": {},
+  "builtins": {
+    "init": {
+      "model": "cheapest",
+      "reasoning": "low"
+    },
+    "workflow_summary": {
+      "model": "auto",
+      "reasoning": "auto"
+    }
+  },
+  "workflows": {},
+  "projects": [],
+  "extensions": {
+    "ww/git": {
+      "commit_format": "{{ww.task.id}}: {{commit_message}}",
+      "base_branches": {
+        "default": "dev",
+        "hotfix": "main",
+        "bugfix": "dev"
+      },
+      "separate_branch": true,
+      "branch_name_formats": {
+        "default": "feature/{{ww.task.id}}",
+        "hotfix": "hotfix/{{ww.task.id}}",
+        "bugfix": "bugfix/{{ww.task.id}}"
+      },
+      "worktrees": true,
+      "worktree_dir": "./ww-worktrees",
+      "worktree_name_format": "{{ww.task.id}}"
+    }
+  }
+}

@@ -1,0 +1,398 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+from __future__ import annotations
+
+import re
+import subprocess
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import pytest
+import yaml
+
+from agentic_sandboxes import config as cfg
+from agentic_sandboxes import generate, outbound
+from agentic_sandboxes.agents import CLAUDE
+from tests.helpers import project, touch
+
+
+@pytest.fixture
+def root(tmp_path: Path) -> Path:
+    root = project(tmp_path)
+    touch(root, ".env", "SECRET=1")
+    touch(root, "secrets/key.json")
+    return root
+
+
+def compose(
+    root: Path, networks: Sequence[str] = (), **settings: Any
+) -> tuple[cfg.Config, dict[str, Any]]:
+    """The generated compose file for Claude, with settings changed."""
+    config = cfg.load(root)
+    for key, value in settings.items():
+        setattr(config, key, value)
+    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
+    path = generate.write_all(
+        config,
+        CLAUDE,
+        dockerfile_text=text,
+        networks=list(networks),
+        git_identity={"GIT_AUTHOR_NAME": "A $USER"},
+    )
+    return config, yaml.safe_load(path.read_text())
+
+
+def bind(source: Path | str, target: Path | str) -> dict[str, Any]:
+    return {
+        "type": "bind",
+        "source": str(source),
+        "target": str(target),
+        "read_only": True,
+    }
+
+
+def test_mounts_folder_at_same_path_and_hides_secrets(root: Path) -> None:
+    config, doc = compose(root)
+    service = doc["services"]["claude"]
+    assert doc["name"] == f"agbox-{config.folder_id}"
+    assert service["working_dir"] == str(root)
+    volumes = service["volumes"]
+    assert volumes[0] == {"type": "bind", "source": str(root), "target": str(root)}
+    assert bind(config.state_dir / "empty", root / ".env") in volumes
+    assert {
+        "type": "tmpfs",
+        "target": str(root / "secrets"),
+        "tmpfs": {"mode": 0o1777},
+    } in volumes
+    assert {
+        "type": "volume",
+        "source": "claude-home",
+        "target": "/home/agent/.claude",
+    } in volumes
+    assert "networks" not in service
+
+
+def test_replace_wins_over_hidden(root: Path) -> None:
+    touch(root, ".env.agbox", "APP_ENV=local")
+    _, doc = compose(root, replace={".env": ".env.agbox"})
+    mounts = [
+        v
+        for v in doc["services"]["claude"]["volumes"]
+        if v["target"] == str(root / ".env")
+    ]
+    assert mounts == [bind(root / ".env.agbox", root / ".env")]
+
+
+def test_replace_refuses_missing_source_and_outside_target(root: Path) -> None:
+    with pytest.raises(cfg.ConfigError):
+        compose(root, replace={".env": "nope"})
+    touch(root, "ok")
+    with pytest.raises(cfg.ConfigError):
+        compose(root, replace={"../elsewhere": "ok"})
+
+
+def test_blocks_host_by_default_and_never_gains_privileges(root: Path) -> None:
+    _, doc = compose(root)
+    service = doc["services"]["claude"]
+    assert service["user"] == "0:0"
+    assert service["security_opt"] == ["no-new-privileges:true"]
+    assert service["cap_add"] == ["NET_ADMIN"]
+    assert service["environment"]["AGBOX_HOST_ACCESS"] == "0"
+
+
+def test_host_access_skips_the_block(root: Path) -> None:
+    _, doc = compose(root, host_access=True, outbound="open")
+    service = doc["services"]["claude"]
+    assert "cap_add" not in service
+    assert service["environment"]["AGBOX_HOST_ACCESS"] == "1"
+
+
+def test_strict_outbound_goes_through_the_proxy_with_the_list_read_only(
+    root: Path,
+) -> None:
+    config, doc = compose(root, services=["mysql"])
+    service = doc["services"]["claude"]
+    environment = service["environment"]
+    assert environment["AGBOX_OUTBOUND"] == "strict"
+    assert environment["HTTPS_PROXY"] == "http://127.0.0.1:3128"
+    assert "mysql" in environment["NO_PROXY"].split(",")
+    assert (
+        bind(outbound.published_dir(config), "/run/agbox/outbound")
+        in (service["volumes"])
+    )
+    assert service["cap_add"] == ["NET_ADMIN"]
+
+
+def test_open_outbound_has_no_proxy(root: Path) -> None:
+    _, doc = compose(root, outbound="open")
+    environment = doc["services"]["claude"]["environment"]
+    assert environment["AGBOX_OUTBOUND"] == "open"
+    assert "HTTPS_PROXY" not in environment
+
+
+def test_settings_files_are_read_only_inside(root: Path) -> None:
+    _, doc = compose(root)
+    target = root / cfg.CONFIG_NAME
+    assert bind(target, target) in doc["services"]["claude"]["volumes"]
+
+
+def test_git_hooks_and_config_are_read_only(root: Path) -> None:
+    git = root / ".git"
+    git.mkdir()
+    (git / "config").write_text("[core]\n")
+    _, doc = compose(root)
+    volumes = doc["services"]["claude"]["volumes"]
+    for path in (git / "hooks", git / "config"):
+        assert bind(path, path) in volumes
+
+
+def test_git_dir_outside_the_folder_is_left_alone(root: Path) -> None:
+    (root / ".git").write_text("gitdir: /elsewhere/.git/worktrees/x\n")
+    assert generate.git_protected(root) == []
+
+
+def test_dollar_signs_stay_literal(root: Path) -> None:
+    _, doc = compose(root)
+    assert doc["services"]["claude"]["environment"]["GIT_AUTHOR_NAME"] == "A $$USER"
+
+
+def test_network_and_ssh_key(root: Path) -> None:
+    _, doc = compose(
+        root, networks=["app_sail", "agbox-x-services"], ssh_key="keys/agent"
+    )
+    service = doc["services"]["claude"]
+    assert service["networks"] == ["net0", "net1"]
+    assert doc["networks"]["net0"] == {"external": True, "name": "app_sail"}
+    assert doc["networks"]["net1"] == {"external": True, "name": "agbox-x-services"}
+    assert bind(root / "keys/agent", generate.SSH_KEY_TARGET) in service["volumes"]
+
+
+def test_recipe_hash_follows_everything_the_image_depends_on(root: Path) -> None:
+    config = cfg.load(root)
+    values = {"NODE_VERSION": "1.0"}
+    text, digest = generate.dockerfile(config, CLAUDE, "app:1", "sha256:a", values)
+    assert 'ARG NODE_VERSION="1.0"' in text
+    assert 'LABEL agbox.value.NODE_VERSION="1.0"' in text
+    assert 'LABEL agbox.base-id="sha256:a"' in text
+    assert text.rstrip().endswith(f'LABEL agbox.recipe="{digest}"')
+    assert generate.dockerfile(config, CLAUDE, "app:1", "sha256:a", values)[1] == (
+        digest
+    )
+    for variant in (
+        ("app:2", "sha256:a", {"NODE_VERSION": "1.0"}),
+        ("app:1", "sha256:b", {"NODE_VERSION": "1.0"}),
+        ("app:1", "sha256:a", {"NODE_VERSION": "1.1"}),
+    ):
+        assert generate.dockerfile(config, CLAUDE, *variant)[1] != digest, variant
+    config.install = ["echo extra"]
+    assert generate.dockerfile(config, CLAUDE, "app:1", "sha256:a", values)[1] != (
+        digest
+    )
+
+
+def test_claude_settings_are_enforced_with_prompts_on_by_default(root: Path) -> None:
+    config = cfg.load(root)
+    text, digest = generate.dockerfile(config, CLAUDE, "x")
+    assert "cat > /etc/claude-code/managed-settings.json <<'JSON'" in text
+    assert generate.agent_settings(config, CLAUDE) == {"sandbox": {"enabled": False}}
+    assert "defaultMode" not in text
+    assert "chmod 644 /etc/claude-code/managed-settings.json" in text
+
+    config.agent_settings = {
+        "claude": {
+            "permissions": {"defaultMode": "bypassPermissions"},
+            "sandbox": {"autoAllowBashIfSandboxed": True},
+        }
+    }
+    assert generate.agent_settings(config, CLAUDE) == {
+        "permissions": {"defaultMode": "bypassPermissions"},
+        "sandbox": {"enabled": False, "autoAllowBashIfSandboxed": True},
+    }
+    changed, changed_digest = generate.dockerfile(config, CLAUDE, "x")
+    assert '"defaultMode": "bypassPermissions"' in changed
+    assert changed_digest != digest
+
+
+def test_proxy_is_in_the_image_and_the_recipe(root: Path) -> None:
+    config = cfg.load(root)
+    text, digest = generate.dockerfile(config, CLAUDE, "x")
+    assert "COPY proxy.py /usr/local/bin/agbox-proxy" in text
+    with mock.patch.object(generate, "PROXY_PY", generate.PROXY_PY + "#"):
+        assert generate.dockerfile(config, CLAUDE, "x")[1] != digest
+
+
+def test_dockerfile_installs_agent_then_config_steps(root: Path) -> None:
+    config = cfg.load(root)
+    config.install = ["pipx install ww", "echo one\necho two"]
+    text, _ = generate.dockerfile(config, CLAUDE, "sail-8.4/app")
+    assert text.splitlines()[1] == "FROM sail-8.4/app"
+    assert text.index("claude.ai/install.sh") < text.index("RUN pipx install ww")
+    assert text.index("RUN pipx install ww") < text.index("setcap -r")
+    assert "RUN <<'AGBOX_STEP'\nset -e\necho one\necho two\nAGBOX_STEP" in text
+    assert 'ENV CLAUDE_CONFIG_DIR="/home/agent/.claude"' in text
+    assert f'LABEL agbox.image-format="{generate.IMAGE_FORMAT}"' in text
+    assert 'CMD ["claude"]\nLABEL agbox.recipe=' in text
+
+
+def test_shell_scripts_have_every_placeholder_filled() -> None:
+    for script in (generate.SETUP_SH, generate.ENTRYPOINT_SH):
+        assert re.search(r"@[A-Z_]+@", script) is None
+    assert generate.SSH_KEY_TARGET in generate.ENTRYPOINT_SH
+
+
+@pytest.mark.parametrize("name", ["SETUP_SH", "ENTRYPOINT_SH"])
+def test_shell_scripts_parse(tmp_path: Path, name: str) -> None:
+    script = tmp_path / "script.sh"
+    script.write_text(getattr(generate, name), encoding="utf-8")
+    result = subprocess.run(["sh", "-n", str(script)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_without_git_the_identity_is_gits_default(tmp_path: Path) -> None:
+    with mock.patch.object(generate.subprocess, "run", side_effect=FileNotFoundError):
+        assert generate.host_git_identity(tmp_path) == {}
+
+
+def test_the_entrypoint_keeps_the_agent_as_a_child_that_sigio_cannot_reach() -> None:
+    script = generate.ENTRYPOINT_SH
+    tail = script[script.rindex("trap '' IO INT") :]
+    assert 'exec "$@"' not in tail
+    # The terminal stays the agent's stdin: a background job's would be /dev/null.
+    assert "exec 3<&0" in tail
+    assert '"$@" <&3 3<&- &' in tail
+    assert 'trap \'kill -TERM "$child"' in tail
+    # The working directory is the folder: nothing in it is imported.
+    assert "python3 -I -c '" in tail
+
+
+def test_generated_files_live_outside_the_folder(root: Path) -> None:
+    config, _ = compose(root)
+    assert root not in config.state_dir.parents
+    assert not (root / ".agbox").exists()
+    assert (config.state_dir / "compose.claude.yaml").is_file()
+
+
+@pytest.mark.parametrize("name", ["empty", "compose.claude.yaml", "entrypoint.sh"])
+def test_a_link_among_the_generated_files_is_refused(
+    root: Path, tmp_path: Path, name: str
+) -> None:
+    config, _ = compose(root)
+    victim = touch(tmp_path, "victim", "keep me")
+    target = config.state_dir / name
+    target.unlink()
+    target.symlink_to(victim)
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        compose(root)
+    assert victim.read_text() == "keep me"
+
+
+def test_generated_files_are_replaced_whole_and_readable(root: Path) -> None:
+    config, _ = compose(root)
+    path = config.state_dir / "entrypoint.sh"
+    path.write_text("stale")
+    compose(root)
+    assert path.read_text() == generate.ENTRYPOINT_SH
+    assert path.stat().st_mode & 0o777 == 0o644
+    assert not [p for p in config.state_dir.iterdir() if p.name.startswith(".")]
+
+
+def test_a_linked_git_dir_hooks_or_config_is_refused(
+    root: Path, tmp_path: Path
+) -> None:
+    secrets = tmp_path / "home-ssh"
+    secrets.mkdir()
+    (root / ".git").symlink_to(secrets)
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        generate.git_protected(root)
+    (root / ".git").unlink()
+    (root / ".git").mkdir()
+    (root / ".git" / "hooks").symlink_to(secrets)
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        generate.git_protected(root)
+    (root / ".git" / "hooks").unlink()
+    (root / ".git" / "config").symlink_to(touch(tmp_path, "credentials"))
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        generate.git_protected(root)
+
+
+def test_a_worktree_gitdir_through_a_link_is_refused(
+    root: Path, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "hooks").mkdir(parents=True)
+    (root / "inner").symlink_to(elsewhere)
+    (root / ".git").write_text("gitdir: inner\n")
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        generate.git_protected(root)
+
+
+def test_a_linked_replace_source_in_the_folder_is_refused(
+    root: Path, tmp_path: Path
+) -> None:
+    key = touch(tmp_path, "id_ed25519", "PRIVATE")
+    (root / ".env.agbox").symlink_to(key)
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        compose(root, replace={".env": ".env.agbox"})
+    (root / ".env.agbox").unlink()
+    (root / "local").symlink_to(tmp_path)
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        compose(root, replace={".env": "local/id_ed25519"})
+
+
+def test_a_replace_source_outside_the_folder_may_be_a_link(
+    root: Path, tmp_path: Path
+) -> None:
+    real = touch(tmp_path, "real.env", "A=1")
+    (tmp_path / "link.env").symlink_to(real)
+    _, data = compose(root, replace={".env": str(tmp_path / "link.env")})
+    assert bind(real, root / ".env") in data["services"]["claude"]["volumes"]
+
+
+def test_a_replace_source_in_the_folder_spelled_another_way_must_not_be_a_link(
+    root: Path, tmp_path: Path
+) -> None:
+    (root / ".env.agbox").symlink_to(touch(tmp_path, "id_ed25519"))
+    (tmp_path / "alias").symlink_to(root)  # e.g. /tmp for /private/tmp
+    source = str(tmp_path / "alias" / ".env.agbox")
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        compose(root, replace={".env": source})
+    (root / ".env.agbox").unlink()
+    touch(root, ".env.agbox")
+    _, data = compose(root, replace={".env": source})
+    volumes = data["services"]["claude"]["volumes"]
+    assert bind(root.resolve() / ".env.agbox", root / ".env") in volumes
+
+
+def test_an_ssh_key_in_the_folder_must_not_be_a_link_and_is_warned_about(
+    root: Path, tmp_path: Path
+) -> None:
+    (root / "deploy.key").symlink_to(touch(tmp_path, "id_ed25519"))
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        compose(root, ssh_key="deploy.key")
+    (root / "deploy.key").unlink()
+    touch(root, "deploy.key")
+    config, _ = compose(root, ssh_key="deploy.key")
+    assert any("inside this folder" in w for w in generate.warnings(config))
+    config.ssh_key = str(touch(tmp_path, "outside.key"))
+    assert generate.warnings(config) == []
+
+
+def test_the_build_context_is_the_state_folder(root: Path) -> None:
+    config, data = compose(root)
+    assert data["services"]["claude"]["build"]["context"] == str(config.state_dir)
+
+
+def test_the_gateways_of_joined_networks_reach_the_sandbox(root: Path) -> None:
+    config = cfg.load(root)
+    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
+    path = generate.write_all(
+        config,
+        CLAUDE,
+        dockerfile_text=text,
+        networks=["a", "b"],
+        git_identity={},
+        gateways=["172.30.0.1", "192.168.96.1"],
+    )
+    environment = yaml.safe_load(path.read_text())["services"]["claude"]["environment"]
+    assert environment["AGBOX_GATEWAYS"] == "172.30.0.1 192.168.96.1"

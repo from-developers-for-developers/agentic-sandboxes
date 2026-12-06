@@ -1,0 +1,405 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Thin helpers around the docker CLI."""
+
+from __future__ import annotations
+
+import io
+import ipaddress
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from .config import Config, ConfigError, slug
+
+DEFAULT_IMAGE = "debian:bookworm-slim"
+# The approved Dockerfile's name inside the build context agbox sends.
+CONTEXT_DOCKERFILE = ".agbox-approved.Dockerfile"
+# How many exposed paths a mount warning names before "+N more".
+PATHS_SHOWN = 4
+# Compose fetches a remote `include:` (git or OCI) on the host, with the
+# folder's `.env` values in its address: agbox's own compose calls load
+# local files only. Set in the process environment, which wins over `.env`.
+COMPOSE_LOCAL_ONLY = {
+    "COMPOSE_EXPERIMENTAL_GIT_REMOTE": "false",
+    "COMPOSE_EXPERIMENTAL_OCI_REMOTE": "false",
+}
+
+
+def require_docker() -> None:
+    if not shutil.which("docker"):
+        raise ConfigError("docker is not installed or not on PATH")
+
+
+def compose_env() -> dict[str, str]:
+    """The environment for running `docker compose`: agbox's own, with remote
+    compose resources turned off."""
+    return {**os.environ, **COMPOSE_LOCAL_ONLY}
+
+
+def _quiet(
+    args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess:
+    return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
+
+
+def image_id(name: str) -> str | None:
+    result = _quiet(["docker", "image", "inspect", name, "--format", "{{.Id}}"])
+    return result.stdout.strip() or None if result.returncode == 0 else None
+
+
+def image_labels(name: str) -> dict[str, str] | None:
+    """The image's labels, or None when there is no such image."""
+    result = _quiet(
+        ["docker", "image", "inspect", name, "--format", "{{json .Config.Labels}}"]
+    )
+    if result.returncode != 0:
+        return None
+    return json.loads(result.stdout or "null") or {}
+
+
+def image_exists(name: str) -> bool:
+    return _quiet(["docker", "image", "inspect", name]).returncode == 0
+
+
+def running_containers(project: str, service: str) -> list[tuple[str, str]]:
+    """(id, name) of the running containers of a compose service, newest first."""
+    result = _quiet(
+        [
+            "docker",
+            "ps",
+            "--filter",
+            f"label=com.docker.compose.project={project}",
+            "--filter",
+            f"label=com.docker.compose.service={service}",
+            "--format",
+            "{{.ID}}\t{{.Names}}",
+        ]
+    )
+    if result.returncode != 0:
+        return []
+    return [
+        tuple(line.split("\t", 1))
+        for line in result.stdout.splitlines()
+        if "\t" in line
+    ]
+
+
+def network_exists(name: str) -> bool:
+    return _quiet(["docker", "network", "inspect", name]).returncode == 0
+
+
+def resolve_network(config: Config) -> str | None:
+    """The Docker name of the configured network: as given, or as a compose
+    project in this folder would name it (<folder>_<network>)."""
+    if not config.network:
+        return None
+    candidates = [config.network, f"{slug(config.root.name)}_{config.network}"]
+    for name in candidates:
+        if network_exists(name):
+            return name
+    raise ConfigError(
+        f"network `{config.network}` not found (tried {', '.join(candidates)}); "
+        "is the stack that creates it running?"
+    )
+
+
+def resolve_base(config: Config, build: bool) -> str:
+    """The image to build the sandbox on. With build=True, build it first when
+    it comes from a Dockerfile or a compose service and is not there yet."""
+    image = config.image
+    if not image:
+        return DEFAULT_IMAGE
+    if image.startswith("service:"):
+        return _service_image(config, image[len("service:") :].strip(), build)
+    from .buildguard import approved_dockerfile, dockerfile_path
+
+    path = dockerfile_path(config)
+    if path is not None:
+        tag = f"agbox/{config.image_prefix}-base:latest"
+        if build:
+            from .approval import store
+
+            text = approved_dockerfile(config, store(config))
+            _build_dockerfile(config, tag, path, text)
+        return tag
+    path = config.config_dir / Path(image).expanduser()
+    if "/" in image and image.startswith((".", "~")):
+        raise ConfigError(f"image: no Dockerfile at {path}")
+    return image
+
+
+def compose_config(config: Config) -> dict[str, Any]:
+    """The folder's compose project as `docker compose config` resolves it,
+    with its own variables (its .env), here on the host."""
+    result = _quiet(
+        ["docker", "compose", "config", "--format", "json"],
+        cwd=config.root,
+        env=compose_env(),
+    )
+    if result.returncode != 0:
+        raise ConfigError(
+            f"`docker compose config` in {config.root} failed:\n{result.stderr.strip()}"
+        )
+    data = json.loads(result.stdout)
+    return data if isinstance(data, dict) else {}
+
+
+def _service_image(config: Config, service: str, build: bool) -> str:
+    # From what was approved (buildguard.check ran before), not from the
+    # folder's compose files and .env, which the agent may have changed since.
+    from .approval import store
+    from .buildguard import approved_project, approved_service
+
+    spec = approved_service(store(config), service)
+    if spec is None:
+        raise ConfigError(
+            f"image: no service `{service}` in this folder's compose file"
+        )
+    project = approved_project(config, store(config))
+    name = str(spec.get("image") or f"{project}-{service}")
+    if not image_exists(name):
+        if not spec.get("build"):
+            raise ConfigError(
+                f"image: `{name}` (service {service}) is not pulled; run `docker "
+                f"compose pull {service}`"
+            )
+        if not build:
+            return name
+        _build_service(config, project, service, spec)
+    return name
+
+
+def _build_service(
+    config: Config, project: str, service: str, spec: dict[str, Any]
+) -> None:
+    """Build the approved spec alone: compose reads no file of the folder but
+    the build's own context and Dockerfile."""
+    state = config.state_dir
+    state.mkdir(parents=True, exist_ok=True)
+    empty = state / "empty"
+    empty.write_text("", encoding="utf-8")
+    compose = state / "base-service.json"
+    compose.write_text(
+        json.dumps(
+            {"services": {service: {k: v for k, v in spec.items() if v is not None}}},
+            indent=1,
+        ),
+        encoding="utf-8",
+    )
+    _run(
+        [
+            "docker",
+            "compose",
+            "--project-name",
+            project,
+            "--project-directory",
+            str(state),
+            "--env-file",
+            str(empty),
+            "-f",
+            str(compose),
+            "build",
+            service,
+        ],
+        env=compose_env(),
+    )
+
+
+def network_gateways(networks: Iterable[str]) -> list[str]:
+    """The gateway address of each network: on Docker Desktop a way to the
+    host's published ports, on Linux the host itself. A subnet without a
+    recorded gateway gets Docker's default, its first address."""
+    gateways: set[str] = set()
+    for network in networks:
+        result = _quiet(
+            [
+                "docker",
+                "network",
+                "inspect",
+                network,
+                "--format",
+                "{{json .IPAM.Config}}",
+            ]
+        )
+        if result.returncode != 0:
+            raise ConfigError(
+                f"could not inspect network {network}: {result.stderr.strip()}"
+            )
+        for entry in json.loads(result.stdout or "null") or []:
+            gateway = entry.get("Gateway")
+            subnet = entry.get("Subnet")
+            if gateway:
+                gateways.add(str(ipaddress.ip_address(gateway)))
+            elif subnet:
+                net = ipaddress.ip_network(subnet, strict=False)
+                gateways.add(str(net.network_address + 1))
+    return sorted(gateways)
+
+
+def services_network(config: Config) -> str:
+    return f"agbox-{config.folder_id}-services"
+
+
+def connect_services(config: Config, own_project: str) -> str | None:
+    """Put exactly the listed services of the folder's compose stack on the
+    sandbox's private network, under their service names. Returns its name."""
+    if not config.services:
+        return None
+    network = services_network(config)
+    if not network_exists(network):
+        result = _quiet(["docker", "network", "create", "--label", "agbox=1", network])
+        if result.returncode != 0:
+            raise ConfigError(
+                f"services: could not create network {network}: {result.stderr.strip()}"
+            )
+    from .approval import store
+    from .buildguard import approved_project
+
+    # By the approved project name, not `docker compose ps` in the folder,
+    # whose .env could name another project's containers.
+    stack = approved_project(config, store(config))
+    wanted = set()
+    for service in config.services:
+        ids = [container for container, _ in running_containers(stack, service)]
+        if not ids:
+            raise ConfigError(
+                f"services: `{service}` is not running; start your stack first"
+            )
+        for container in ids:
+            wanted.add(container[:12])
+            result = _quiet(
+                ["docker", "network", "connect", "--alias", service, network, container]
+            )
+            if result.returncode != 0 and "already exists" not in result.stderr:
+                raise ConfigError(
+                    f"services: could not connect `{service}`: {result.stderr.strip()}"
+                )
+    # Whatever is no longer listed leaves the network (the sandbox's own stay).
+    for container in _network_containers(network):
+        info = _inspect([container])
+        project = (
+            (info[0].get("Config", {}).get("Labels") or {}).get(
+                "com.docker.compose.project"
+            )
+            if info
+            else None
+        )
+        if container[:12] not in wanted and project != own_project:
+            _quiet(["docker", "network", "disconnect", network, container])
+    return network
+
+
+def exposure_warnings(
+    networks: Iterable[str], own_project: str, root: Path, covered: Iterable[Path]
+) -> list[str]:
+    """Containers the sandbox can reach that see files hidden from the agent."""
+    covered = list(covered)
+    if not covered:
+        return []
+    ids = sorted({c for network in networks for c in _network_containers(network)})
+    warnings = []
+    for info in _inspect(ids):
+        labels = info.get("Config", {}).get("Labels") or {}
+        if labels.get("com.docker.compose.project") == own_project:
+            continue
+        name = info.get("Name", "").lstrip("/")
+        seen: dict[str, list[str]] = {}
+        for mount in info.get("Mounts") or []:
+            if mount.get("Type") != "bind":
+                continue
+            source = Path(_host_path(mount.get("Source", "")))
+            for path in covered:
+                if path == source or source in path.parents:
+                    rel = (
+                        path.relative_to(root).as_posix()
+                        if root in path.parents
+                        else str(path)
+                    )
+                    seen.setdefault(mount.get("Destination", "?"), []).append(rel)
+        for destination, paths in seen.items():
+            shown = ", ".join(paths[:PATHS_SHOWN]) + (
+                f" (+{len(paths) - PATHS_SHOWN} more)"
+                if len(paths) > PATHS_SHOWN
+                else ""
+            )
+            warnings.append(
+                f"{name} can read what is hidden from the agent ({shown}) through its "
+                f"mount at {destination}"
+            )
+    return warnings
+
+
+def _host_path(source: str) -> str:
+    # Docker Desktop reports some host paths under /host_mnt.
+    return source[len("/host_mnt") :] if source.startswith("/host_mnt/") else source
+
+
+def _network_containers(network: str) -> list[str]:
+    result = _quiet(
+        ["docker", "network", "inspect", network, "--format", "{{json .Containers}}"]
+    )
+    if result.returncode != 0:
+        return []
+    return list((json.loads(result.stdout or "null") or {}).keys())
+
+
+def _inspect(ids: list[str]) -> list[dict]:
+    if not ids:
+        return []
+    result = _quiet(["docker", "inspect", *ids])
+    return json.loads(result.stdout) if result.returncode == 0 and result.stdout else []
+
+
+def _build_dockerfile(config: Config, tag: str, path: Path, text: str) -> None:
+    """Build `text` (the approved Dockerfile) with the files of `path`'s folder
+    as the context, less every hidden or replaced path: a build has the
+    internet, so it must not get what the agent may not see."""
+    from . import hidden
+    from .config import replacements
+
+    files, dirs = hidden.resolve(config.root, config.hidden)
+    excluded = {*files, *dirs, *replacements(config)}
+    context = path.parent
+    config.state_dir.mkdir(parents=True, exist_ok=True)
+    archive = config.state_dir / "context.tar"
+    try:
+        # GNU, not the default PAX: buildx takes stdin for a Dockerfile when
+        # the archive starts with a PAX header (as it does for any file).
+        with tarfile.open(archive, "w", format=tarfile.GNU_FORMAT) as tar:
+            for dirpath, dirnames, filenames in os.walk(context):
+                base = Path(dirpath)
+                dirnames[:] = [d for d in dirnames if base / d not in excluded]
+                for name in sorted([*dirnames, *filenames]):
+                    entry = base / name
+                    arcname = entry.relative_to(context).as_posix()
+                    # A file of the folder named like the approved one would
+                    # stand in for it.
+                    if entry not in excluded and arcname != CONTEXT_DOCKERFILE:
+                        tar.add(entry, arcname=arcname, recursive=False)
+            data = text.encode("utf-8")
+            info = tarfile.TarInfo(CONTEXT_DOCKERFILE)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+        with archive.open("rb") as stream:
+            code = subprocess.run(
+                ["docker", "build", "-t", tag, "-f", CONTEXT_DOCKERFILE, "-"],
+                stdin=stream,
+            ).returncode
+    except OSError as error:
+        raise ConfigError(f"image: could not build {path}: {error}") from None
+    finally:
+        archive.unlink(missing_ok=True)
+    if code != 0:
+        raise ConfigError(f"image: building {path} failed; see the output above")
+
+
+def _run(
+    args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
+) -> None:
+    if subprocess.run(args, cwd=cwd, env=env).returncode != 0:
+        raise ConfigError(f"`{' '.join(args)}` failed")

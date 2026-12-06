@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The command line: commands, their arguments and help.
+
+agbox                        start the default agent here (as `agbox agent`)
+agbox init [AGENT] [--yes]   set up a sandbox here (asks; --yes: defaults)
+agbox init --global          your default sandbox, for folders without their own
+agbox install [AGENT]        build the sandbox image
+agbox agent [AGENT] [-- …]   start the agent in its sandbox
+agbox bash [AGENT] [--new]   a shell in the running sandbox, or a new one
+agbox approve                accept changed sandbox settings
+agbox allow DOMAIN… [--global]  let strict sandboxes reach it (applies at once)
+agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once)
+agbox domains                the outbound list in effect here
+agbox blocked                what running sandboxes were refused
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from .. import __version__
+from .. import config as cfg
+from ..agents import AGENTS
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="agbox",
+        description=(
+            "Keep your coding agent contained: "
+            "an isolated Docker sandbox for any folder."
+        ),
+    )
+    parser.add_argument(
+        "--version", action="version", version=f"agentic-sandboxes {__version__}"
+    )
+    parser.add_argument(
+        "-C", dest="directory", metavar="DIR", help="run as if started in DIR"
+    )
+    commands = parser.add_subparsers(dest="command", metavar="command")
+    for name, text in (
+        ("init", "create agbox.yaml and the sandbox files in this folder"),
+        ("install", "build (or rebuild) the sandbox image"),
+        ("agent", "start the agent in its sandbox; arguments after -- go to the agent"),
+        (
+            "bash",
+            "a shell in the agent's running sandbox, or in a new one if none runs "
+            "(alias: shell)",
+        ),
+        ("approve", "accept the current sandbox settings after reviewing a change"),
+        (
+            "allow",
+            "let strict sandboxes connect to these domains (and their subdomains); "
+            "applies at once",
+        ),
+        ("deny", "take these domains off the outbound list; applies at once"),
+        ("domains", "the outbound list in effect for this folder"),
+        ("blocked", "domains the running sandboxes tried to reach and were refused"),
+    ):
+        sub = commands.add_parser(
+            name,
+            help=text,
+            description=text,
+            aliases=["shell"] if name == "bash" else [],
+        )
+        if name == "init":
+            sub.add_argument(
+                "--yes", "-y", action="store_true", help="don't ask; use the defaults"
+            )
+            sub.add_argument(
+                "--global",
+                dest="global_",
+                action="store_true",
+                help=f"your default settings, in {cfg.global_dir()}, "
+                "for every folder without its own",
+            )
+        if name in ("allow", "deny"):
+            sub.add_argument("domains", nargs="+", metavar="DOMAIN")
+            sub.add_argument(
+                "--global",
+                dest="global_",
+                action="store_true",
+                help="for every folder, not only this one",
+            )
+        elif name not in ("approve", "domains", "blocked"):
+            sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")
+        if name == "bash":
+            sub.add_argument(
+                "--new",
+                action="store_true",
+                help="always start a new sandbox container",
+            )
+    return parser
+
+
+def split_passthrough(argv: list[str]) -> tuple[list[str], list[str]]:
+    """agbox's own arguments, and those after `--` for the agent."""
+    if "--" not in argv:
+        return argv, []
+    cut = argv.index("--")
+    return argv[:cut], argv[cut + 1 :]

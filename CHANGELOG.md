@@ -1,0 +1,39 @@
+# Changelog
+
+Releases are published to PyPI from `main`, numbered by CI, as betas from
+`0.1.0b1` on; `dev` is not published. Sections are dated by the day the
+change landed, newest first. What the sandbox does not protect against, and
+what agbox does not do yet, is in
+[documentation/limitations.md](documentation/limitations.md).
+
+## 2026-12-06
+
+- Fixed: a hidden file the agent moves out of cover (say, by renaming its folder to `node_modules`) now stops the next start; `agbox approve` accepts a move of your own.
+- Changed: Python and conda environments, `.tox` and `.nox` are not searched for hidden files, so a package's `*.pem` no longer stops the start on macOS; list one (`.venv/`) to hide it whole.
+- Added: `ssh_agent:` lets the agent push with the listed keys of your SSH agent instead of a key file; the private key stays in your agent, but the agent can ask it to sign with those keys while the sandbox runs.
+
+## 2026-12-04
+
+- Changed: the README, SECURITY.md and limitations now say what the sandbox does not cover: only the folder is mounted (not siblings or a worktree's main repository), secrets created mid-session, git history and a Linux host's public address.
+- Breaking: images, compose projects, networks and login volumes are named after the folder and a short hash of its path, so same-named folders no longer share a sandbox; each folder rebuilds once and you sign in again.
+- Fixed: a broken folder `agbox.yaml` is reported instead of using the global one; home and above are refused; unknown agents are refused; iTerm's signal 29 no longer stops the agent; Ctrl-D at prompts means no; the proxy runs on Python 3.7.
+- Fixed: the sandbox could reach your machine's published ports through a second network's gateway; every joined network's gateway, more local ranges and local IPv6 are now blocked, and the proxy checks each plain `http://` request's `Host` header and refuses folded header lines and chunked plain `http://` uploads.
+- Fixed: the agent could change what the image is built from (a Dockerfile `image:`, or the compose file and `.env` behind `service:`) and have the next build send a hidden file anywhere; these are now approved like the settings, and a Dockerfile is built without the hidden files, and agbox's compose calls load no remote `include:`.
+- Breaking: `image: service:…` whose build uses `ssh`, `secrets` or `additional_contexts` is refused; build that image yourself and name it in `image:`.
+- Fixed: git on your machine could run what the agent wrote in submodules', nested or new repositories' git settings and hooks; these are now read-only or reported after each session, and the next start asks first (`agbox approve` accepts them).
+- Breaking: on a case-insensitive disk (macOS's default) a hidden file whose name has too many spellings (e.g. `server.key`) stops the start; move it into a hidden folder. Hidden files and `.git/config` are now covered under every spelling, and `hidden` ignores case there.
+- Breaking: `host_values` commands run in `~/.config/agbox`, not in the folder; a command using a path relative to the folder needs an absolute one.
+- Breaking: `${VAR}` in `agbox.local.yaml` takes values only from your shell environment, not from the folder's `.env`: compose now gets an empty env file.
+- Fixed: links in the folder can no longer make agbox overwrite or mount host files: generated files moved to `~/.cache/agbox/folders/` (an old `.agbox/` can be deleted), linked git, `replace` and `ssh_key` paths are refused, and compose uses only the approved `agbox.local.yaml`; an `ssh_key` inside the folder is warned about; compose no longer reads the folder's `.env`, so it cannot set `COMPOSE_*` variables; folders set up before this change rebuild their image once.
+- Added: `agbox init --global` sets up one sandbox for every folder without its own `agbox.yaml`: settings in `~/.config/agbox/`, one image and one login for all such folders, nothing written into the folder; home and its parents are refused.
+- Added: `agbox init` asks, in a terminal, about the git identity, agents, base image (from the folder's compose file), services or a whole network, strict or open internet, hidden files (with the secret-looking files it found) and `.gitignore`; `--yes` writes the defaults.
+- Added: `.git/hooks` and `.git/config` are read-only inside, so the agent cannot plant something your git runs later; the first start in a folder shows the settings and asks, unless `agbox init` wrote them.
+- Added: `outbound: strict`, the default: the sandbox reaches only the domains on a list kept on your machine, through a proxy inside it; `agbox allow`, `deny`, `domains` and `blocked` manage it, and changes apply at once. Defaults cover Claude, the git hosts and the PHP, JS and Python registries.
+- Added: `agent_settings` are written into the image as the agent's managed settings, root-owned; the only default turns off Claude's own command sandbox, and permission prompts stay on.
+- Changed: `agbox.override.yaml` is now `agbox.local.yaml`; the old name is refused with a message.
+- Fixed: programs with file capabilities, such as Laravel Sail's `php`, failed with "Operation not permitted"; capabilities are stripped from the image.
+- Added: the image rebuilds itself, saying why, when its base image, `install`, `host_values` results or agbox changed; `host_values` are read on your machine at each start; agbox starts only with settings you approved (`agbox approve`).
+- Added: the host and local network are blocked (`host_access: true` lifts it); `services:` lists the compose services the sandbox may reach; agbox warns when a reachable container mounts a hidden path.
+- Added: `agbox bash`, a shell in the running sandbox or a new one.
+- Added: `replace:` shows a safe file in place of a real one.
+- Added: the first version: Claude Code in a Docker sandbox for any folder, mounted at the same path, with `hidden` files and folders out of reach.

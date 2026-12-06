@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/from-developers-for-developers/agentic-sandboxes/security/advisories/new
+    about: A way out of the sandbox. Report it privately through a security advisory, never as a public issue.
+  - name: Documentation
+    url: https://github.com/from-developers-for-developers/agentic-sandboxes/tree/main/documentation
+    about: Architecture, known limitations, and the release process.

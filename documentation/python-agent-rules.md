@@ -1,0 +1,141 @@
+# Python and architecture rules for agents
+
+Purpose: keep agbox understandable, safe to rely on, and conventional Python.
+Apply these rules to the requested change. They are engineering guidance, not
+authorization for a repository-wide rewrite or removal of supported behavior.
+Explicit user instructions and the repository's workflow instructions remain
+authoritative.
+
+## 1. Understand the contract before editing
+
+- Trace the relevant settings, generated files, container start and tests.
+  Read the nearest documentation, but verify claims against code.
+- State the observable behavior being changed and the invariants that must
+  remain true. Distinguish a defect, a compatibility requirement, and a
+  preference.
+- Preserve unrelated work. Do not bundle speculative features or broad
+  cleanup into a focused fix.
+
+## 2. Keep the sandbox boundary intact
+
+These hold after every change; a change that weakens one says so, in the
+changelog and in [limitations.md](limitations.md):
+
+- The agent sees the folder and nothing else of the host: no home folder, no
+  host credentials, no Docker socket.
+- What `hidden` matches is never readable inside, by the agent or through a
+  mount agbox adds.
+- Nothing the agent can write decides what the sandbox may do. Settings files,
+  `.git/hooks` and `.git/config` are read-only inside; the outbound list and
+  the approved settings live on the host; the agent's managed settings are
+  root-owned in the image.
+- Firewall rules and the proxy are in place before the agent runs, and the
+  agent cannot change them: it runs unprivileged, with no capabilities and
+  `no-new-privileges`.
+- Settings run code on the host (`host_values`) only once the user approved
+  them.
+- Fail closed: when agbox cannot set up a protection, the sandbox does not
+  start.
+
+## 3. Keep settings, generation and execution separate
+
+- `config.py` parses and validates `agbox.yaml` into a `Config`; nothing
+  downstream reads the YAML again.
+- `generate.py` derives files from a `Config` and makes no Docker calls.
+- `docker.py` and `cli/` talk to Docker and the user. The wizard asks
+  questions through a `UI` and writes nothing itself.
+- Everything generated is rewritten on every run from the settings; never
+  make a generated file the source of a fact.
+
+## 4. Choose the smallest useful abstraction
+
+- Start with clear functions and ordinary data structures. Use a class for
+  cohesive state/behavior, a dataclass for a record, and a module for related
+  operations.
+- Add an interface at a real boundary: Docker, the terminal, another agent.
+  Before adding a layer, name the concrete caller, variation, or invariant it
+  isolates.
+- Share code when it implements the same rule. Similar-looking code with
+  different semantics need not share an abstraction.
+- Split by responsibility and reasons to change, not by file size.
+
+## 5. Make configuration truthful
+
+- Every accepted key has a documented effect. Refuse unknown keys and
+  malformed values with a message naming the file and the key; never silently
+  ignore them.
+- Normalize shorthand once, where the settings are parsed.
+- Do not invent syntax when ordinary YAML fields, strings, and lists express
+  the same thing clearly. The comments `agbox init` writes are the reference
+  for each key; keep them in step with the code.
+
+## 6. Give each fact one authority
+
+- Decide which module owns each fact: a path, a name derived from the folder,
+  a default. Others call it rather than recompute it.
+- Anything a recipe depends on is part of the recipe hash, so a change to it
+  rebuilds the image. Bump `IMAGE_FORMAT` when the image and the generated
+  compose file must change together.
+- Write files the sandbox reads while it runs (the outbound list) by
+  replacing them atomically.
+
+## 7. Keep what runs inside the sandbox minimal
+
+- The proxy and the scripts run on whatever the base image has: standard
+  library Python, POSIX `sh`, and the packages `setup.sh` installs. Support
+  both apt- and apk-based images.
+- Shell scripts live in `assets/` as real files, checked with `sh -n`; values
+  reach them through placeholders filled by `generate.py` or the environment,
+  never by splicing untrusted text into shell source.
+
+## 8. Write ordinary, readable Python
+
+- Follow `pyproject.toml`, the supported Python version, and local naming and
+  import conventions. Use the project's formatter, linter and strict mypy.
+- Prefer explicit control flow, comprehensible comprehensions, standard
+  library tools, and context managers.
+- Use `None` deliberately for absence. Keep `Any` near genuinely untyped
+  input (parsed YAML) and narrow it before it goes further.
+- Keep comments focused on constraints and reasons. Remove obsolete comments.
+- Add a dependency only when its concrete benefit exceeds the maintenance
+  cost; agbox has one, PyYAML.
+
+## 9. Handle failures and command data precisely
+
+- Raise `AgboxError` (or `ConfigError`) for what the user can fix, with a
+  message that says how; `cli/main.py` reports it. Let anything else surface
+  as a bug.
+- Pass commands as argument lists with `shell=False`. The only shell commands
+  are the user's own (`install`, `host_values`), run as written.
+- Use assertions for internal invariants, not validation of user input.
+
+## 10. Verify behavior in proportion to risk
+
+- Unit tests (`tests/unit/`) cover a module through its public functions;
+  integration tests (`tests/integration/`) run git, shell commands or the
+  CLI. No test needs Docker.
+- A change to the sandbox boundary is also checked with a real container:
+  build one, and try from inside what must be refused.
+- For a bug fix, reproduce the failure and add a regression test when it
+  protects meaningful behavior.
+- Avoid tests that merely duplicate constants or implementation structure.
+
+## 11. Finish the change coherently
+
+- Update the README, `documentation/`, the comments in the `agbox.yaml`
+  template, and `CHANGELOG.md` when behavior changes. Do not claim guarantees
+  stronger than the implementation and tests support.
+- Report what changed, why, what was verified, and any remaining limitation.
+
+## Quick review before handing off
+
+- Does every sandbox invariant above still hold?
+- Is this the simplest design that satisfies the current requirement?
+- Does each fact have one owner, and is every accepted setting validated and
+  documented?
+- Does a change the image depends on change its recipe hash?
+- Do tests protect the changed behavior through the relevant public boundary?
+
+Readability and project consistency are the baseline, not rigid ceremony. See
+[PEP 8](https://peps.python.org/pep-0008/) and
+[PEP 20](https://peps.python.org/pep-0020/).

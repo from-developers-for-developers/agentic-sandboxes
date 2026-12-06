@@ -1,0 +1,40 @@
+name: Feature request
+description: Suggest a capability or a change to how agbox behaves.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please check
+        [limitations.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/limitations.md)
+        first: some gaps are deliberate, and it says which.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: >
+        What are you trying to do with your agent, and where does agbox get
+        in the way today? Describe the situation, not only the missing
+        feature.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like instead
+      description: >
+        If it affects `agbox.yaml`, sketch the YAML you would want to write.
+        Say what it would let the agent reach that it cannot today, if
+        anything.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you tried or considered
+      description: "`agbox.local.yaml`, `install`, `replace`, another tool."
+    validations:
+      required: false

@@ -1,0 +1,145 @@
+# Architecture
+
+## Purpose
+
+agbox turns one settings file, `agbox.yaml`, into a Docker Compose service
+that runs a coding agent in a container which sees one folder and nothing
+else of the machine. Everything it generates is derived from the settings,
+regenerated on every start, and never edited by hand; what the agent must not
+change is kept outside its reach, or read-only inside it.
+
+## System shape
+
+```text
+agbox.yaml (+ agbox.local.yaml)
+        |
+        v
+ config.load -> Config --> approval.check (the user approved exactly these settings)
+        |
+        +--> generate.dockerfile -> image recipe (+ recipe hash) --> docker build
+        |
+        +--> generate.write_all  -> compose.<agent>.yaml, entrypoint, proxy,
+        |                           SSH agent filter, setup
+        |
+        v
+ docker compose run  -->  entrypoint (root): firewall, outbound proxy,
+                                             SSH agent filter (with ssh_agent)
+                                |
+                                v
+                          setpriv -> the agent, as an unprivileged user
+```
+
+## Modules
+
+All under `src/agentic_sandboxes/`:
+
+| Module | Owns |
+| --- | --- |
+| `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`), finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
+| `errors.py` | `AgboxError`, the base of every error reported to the user, and `ConfigError`. |
+| `hidden.py` | Resolving `hidden` patterns (`.gitignore`-like) to the files and folders they match; installed code (node_modules, vendor, Python and conda environments) is not searched. |
+| `hiddenguard.py` | Hidden files stay hidden when moved: the device and inode of everything covered, kept in the approval store per folder; one moved where nothing covers it stops the next start. |
+| `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
+| `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
+| `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings, the git identity. |
+| `docker.py` | Talking to Docker: the base image (including `image: service:…`), networks, the services network, running containers, exposure warnings. |
+| `approval.py` | Approved copies of the settings, and the prompt when they changed; `shown` prints text the agent may have written with its control characters as visible codes. |
+| `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
+| `outbound.py` | The outbound list on the host: defaults, per-folder and global changes, and the effective list published for running sandboxes. |
+| `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. |
+| `sshagent.py` | `ssh_agent` on the host: the allowed keys (public keys or fingerprints) and the agent's socket (`ssh_agent_socket`, `IdentityAgent`, `SSH_AUTH_SOCK`), refused inside the folder. |
+| `sandbox_ssh_agent.py` | The SSH agent filter inside the sandbox (standard library, Python 3.7), run as root with only `CAP_DAC_OVERRIDE`; copied into the image as `/usr/local/bin/agbox-ssh-agent`. Lists and signs with the allowed keys only. |
+| `detect.py` | What `agbox init` proposes: agents, the compose stack, secret-looking files. |
+| `wizard.py` | The questions `agbox init` asks, against a `UI` protocol; it changes nothing itself. |
+| `tui.py` | The terminal widgets the wizard uses. |
+| `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings path. |
+| `assets/` | The shell scripts the image runs: `setup.sh` (build time) and `entrypoint.sh` (every start). |
+| `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell), `domains`. |
+
+## What a start does
+
+`agbox` (`cli.sandbox.prepare`, then `docker compose run`):
+
+1. Finds the settings for the folder and loads them; refuses settings it does
+   not know.
+2. Checks they are approved: the same as the copy kept in
+   `~/.config/agbox/approved/`, or confirmed by the user now. Then checks
+   what git in the folder would run on the host (settings that run commands,
+   hooks, `commondir` files, in every git directory) against the list
+   approved with them, and asks about anything new (`gitguard.check`).
+   Then checks what the base image is built from against the approved copy
+   (`buildguard.check`); a Dockerfile is built from that copy, with the
+   hidden paths left out of its context, and a compose service from its
+   approved `image` and `build` alone.
+3. Works out the image recipe (base image and its ID, `install`, `host_values`
+   read on the host, agbox's own scripts) and its hash; rebuilds the image when
+   the hash, or `IMAGE_FORMAT`, differs from the image's labels, and says why.
+4. Publishes the effective outbound list.
+5. Connects the listed services to the sandbox's private network.
+6. Writes the compose file again, so newly matching hidden paths are covered,
+   and warns about reachable containers that mount a hidden path.
+7. Runs the container. Its entrypoint starts as root, sets the firewall rules
+   (host, the gateway of every network joined, as agbox read them on the host
+   (`AGBOX_GATEWAYS`), and the local network blocked; with `outbound: strict`,
+   only the proxy's user may leave), starts the proxy as its own user, with
+   `ssh_agent` starts the SSH agent filter (the host agent's socket is mounted
+   in a folder only root can enter), and then runs the agent as `agent` with
+   no capabilities and `no-new-privileges`. The entrypoint's shell stays the
+   container's main process with the agent as its child: it ignores SIGIO
+   (signal 29, which Compose can forward from macOS's SIGINFO), passes on
+   `docker stop` (TERM) and a closed terminal (HUP), and exits with the
+   agent's status.
+8. When the session ends (also after `agbox bash`), reports what git in the
+   folder would now run that you have not approved (`gitguard.report`).
+
+## Generated files
+
+In `~/.cache/agbox/folders/<hash>/` (one per folder, the hash of its path),
+outside the folder so the agent can neither change them nor replace them with
+links. Written atomically, never through a link; the compose file is rewritten
+on every start:
+
+| File | What it is |
+| --- | --- |
+| `compose.<agent>.yaml` | The service: mounts, environment, networks, user, capabilities. `agbox.local.yaml` is merged over it. |
+| `<agent>.Dockerfile` | The image recipe, ending in its `agbox.recipe` label. |
+| `setup.sh`, `entrypoint.sh`, `proxy.py`, `ssh_agent.py` | Copied into the image. |
+| `empty` | The empty file mounted over hidden files. |
+
+## State on the host
+
+| Where | What | Who may change it |
+| --- | --- | --- |
+| `~/.config/agbox/agbox.yaml` | Global settings | You (`agbox init --global`) |
+| `~/.config/agbox/approved/<hash>/` | The settings you approved, per settings folder, what git in the folder may run (`git.json`), and what the base image is built from (`build.json`) | `agbox approve`, or a confirmed prompt |
+| `~/.config/agbox/domains/` | Outbound changes, global and per folder | `agbox allow` / `agbox deny` |
+| `~/.config/agbox/outbound/<hash>/domains` | The effective list, mounted read-only into the sandbox | agbox, at every change and start |
+| Docker volume `agbox-<folder>-<hash>_<agent>-home` (global: `agbox-global-<agent>-home`) | The agent's login and settings | The agent |
+
+`XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move these, as usual.
+
+## Design decisions
+
+- **Same path inside as outside.** The folder is mounted at its host path, so
+  absolute paths, sibling folders and git worktree links resolve the same.
+- **Hiding by mounting over.** A hidden file is an empty read-only file
+  mounted over the real one; a hidden folder an in-memory one. The real files
+  are never touched, and the patterns are matched again at each start.
+- **Nothing the agent can widen lives in its folder unprotected.** The
+  settings files and the hooks and config of every git directory in the
+  folder are mounted read-only, and what git would run is checked after each
+  session and before the next start; the
+  outbound list, the approved settings and the generated files live on the
+  host, outside the folder; the agent's managed settings are root-owned in the
+  image; the firewall is set before privileges are dropped.
+- **Nothing in the folder steers the host.** Paths agbox mounts from the
+  folder are refused when they are symbolic links; compose runs with the
+  approved settings copies and without the folder's `.env`; `host_values`
+  commands run outside the folder; the base image is built only from approved
+  inputs, and `services:` reaches the approved compose project.
+- **Settings run code on the host** (`host_values`), so they run only once
+  approved.
+- **One image per settings folder and agent.** Global settings share one image
+  and one login across every folder that uses them.
+- **Standard library inside the sandbox.** The proxy and the SSH agent filter
+  run on whatever Python the base image has, with no packages.
