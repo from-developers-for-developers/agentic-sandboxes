@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-06
 
-- Added: `agent_credentials: proxy` keeps the agent's login out of the sandbox: store a token from `claude setup-token` with `agbox token set` (macOS Keychain, elsewhere ~/.config/agbox), and agbox's proxy adds it to the agent's API calls, so the agent holds only a placeholder and can't take the token with it.
+- Added: `agent_credentials: proxy` keeps the agent's Claude token on your machine (`agbox token set`); the sandbox's proxy adds it to the agent's API calls, so the agent can't take it. `5ca290d`
 - Changed: a harder sandbox: root keeps only its setup capabilities, risky `agbox.local.yaml` settings are named before you confirm, strict outbound checks the TLS name and allows ports 443, 80 and 22 only, upload hosts are refused by default, memory is limited, and your terminal's `TERM` variables reach the agent. `86373ce`
 - Changed: changing `agent_settings` no longer rebuilds the sandbox image; the new settings apply at the next start, still read-only to the agent. `2859bc7`
 - Changed: with `outbound: strict`, the sandbox resolves only the names of its services and containers (and `host.docker.internal` with `host_access`); any other lookup is "not found", so DNS can no longer carry data out. The proxy no longer looks up a name off the outbound list unless it is a service's, so asking it for one can't either. Tools reach websites through the proxy as before.
