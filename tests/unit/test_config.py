@@ -154,3 +154,12 @@ def test_unknown_agents_and_a_default_outside_agents_are_refused(root: Path) -> 
     edit_config(root, "default_agent: claude", "default_agent: codex")
     with pytest.raises(cfg.ConfigError, match="default_agent"):
         cfg.load(root)
+
+
+def test_agent_credentials_is_empty_or_proxy(root: Path) -> None:
+    assert cfg.load(root).agent_credentials is None
+    edit_config(root, "agent_credentials:\n", "agent_credentials: proxy\n")
+    assert cfg.load(root).agent_credentials == "proxy"
+    edit_config(root, "agent_credentials: proxy\n", "agent_credentials: vault\n")
+    with pytest.raises(cfg.ConfigError, match="agent_credentials"):
+        cfg.load(root)

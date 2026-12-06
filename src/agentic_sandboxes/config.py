@@ -39,6 +39,7 @@ KEYS = (
     "replace",
     "host_values",
     "agent_settings",
+    "agent_credentials",
     "install",
     "self_analysis",
 )
@@ -145,6 +146,14 @@ replace: {{}}
 #         deny: ["Bash(git push:*)"]
 agent_settings: {{}}
 
+# Where the agent's login lives. Empty: in the sandbox, as the agent stores it
+# (the agent can read it, and so could send it anywhere it may connect).
+# proxy: on this machine only (the macOS Keychain, or ~/.config/agbox); the
+# agent gets a placeholder and agbox's proxy adds the real token on the way to
+# the agent's API, so it can use the login while it runs but never take it.
+# Store the token with `agbox token set` (for Claude, from `claude setup-token`).
+agent_credentials:
+
 # Values read on this machine at every start, usable in `install` as $NAME.
 # The commands run in agbox's settings folder, not in this one: don't make
 # them read or run files from this folder, which the agent can change.
@@ -183,6 +192,7 @@ class Config:
     replace: dict[str, str] = field(default_factory=dict)
     host_values: dict[str, str] = field(default_factory=dict)
     agent_settings: dict[str, dict] = field(default_factory=dict)
+    agent_credentials: str | None = None
     install: list[str] = field(default_factory=list)
     self_analysis: bool = True
     # Where agbox.yaml lives when it is not in the folder: your global settings.
@@ -380,6 +390,7 @@ def load(root: Path, settings: Path | None = None) -> Config:
         replace=_str_map(data, "replace", path),
         host_values=_host_values(data, path),
         agent_settings=_agent_settings(data, path),
+        agent_credentials=_agent_credentials(data, agents, path),
         install=_str_list(data, "install", path),
         self_analysis=_bool(data, "self_analysis", path, default=True),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
@@ -590,6 +601,23 @@ def _git_identity(data: dict[str, Any], path: Path) -> dict[str, str]:
             f"{path}: git_identity: only `name` and `email` (not {', '.join(unknown)})"
         )
     return {k: v for k, v in values.items() if v}
+
+
+def _agent_credentials(
+    data: dict[str, Any], agents: list[str], path: Path
+) -> str | None:
+    value = data.get("agent_credentials")
+    if value is None or value == "":
+        return None
+    if value != "proxy":
+        raise ConfigError(f"{path}: `agent_credentials` must be empty or `proxy`")
+    unable = [name for name in agents if AGENTS[name].credential is None]
+    if unable:
+        raise ConfigError(
+            f"{path}: `agent_credentials: proxy` is not available for "
+            + ", ".join(unable)
+        )
+    return "proxy"
 
 
 def _bool(data: dict[str, Any], key: str, path: Path, default: bool = False) -> bool:

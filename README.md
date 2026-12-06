@@ -19,6 +19,7 @@ agbox bash             # a shell in the running sandbox (or a new one); --new fo
 agbox approve          # accept changed sandbox settings (and new git hooks/settings, and what the image is built from) after reviewing them
 agbox allow laravel.com            # let the sandbox reach a domain (applies at once)
 agbox blocked          # what the running sandbox tried to reach and was refused
+agbox token set        # keep the agent's token on this machine (with agent_credentials: proxy)
 ```
 
 ## Beta
@@ -233,6 +234,30 @@ anything else (other keys, adding or removing keys, locking). ssh offers the
 public keys you listed, in order, so your agent asks about the right key at
 once; your agent's own approval prompt still decides each use. Use
 `ssh_key` or `ssh_agent`, not both.
+
+### Keeping the agent's login out of the sandbox
+
+By default the agent logs in inside the sandbox and keeps its login there,
+where it can read it, and could send it anywhere it may connect. With
+`agent_credentials: proxy` in `agbox.yaml`, the login stays on your machine:
+
+```console
+claude setup-token    # on your machine: a long-lived token for your subscription
+agbox token set       # paste it; kept in the macOS Keychain (elsewhere ~/.config/agbox)
+agbox token           # whether one is stored; `agbox token clear` removes it
+```
+
+The agent then holds a placeholder, and calls agbox's proxy in the sandbox
+instead of the API; the proxy, running as a user of its own, puts your token
+in its place on the way to `api.anthropic.com`. The token is mounted for the
+proxy alone at each start and removed from agbox's state folder once no
+sandbox of the folder runs. The agent can use your subscription while it
+runs, but can't take the token with it. Only the API calls Claude Code makes
+(`GET` and `POST` to `/v1/messages`, `/v1/models`) go through; anything else
+on that port is refused, and with `outbound: strict` the outbound list still
+decides whether the API is reachable. Without a stored token the sandbox doesn't start. If a login is
+still stored in the sandbox from before, each start says so and how to
+remove it.
 
 ### The image keeps itself up to date
 

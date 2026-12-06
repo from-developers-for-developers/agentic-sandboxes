@@ -474,3 +474,129 @@ def test_a_tunnel_must_ask_tls_for_the_site_it_was_allowed(
         threading.Event().wait(0.05)
     # Refused: the upstream connection is closed before anything is sent.
     assert [r for r in upstream.requests if r] == ([hello] if passed else [])
+
+
+@pytest.fixture
+def credential_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
+    """The proxy's credential port, sending on to a local web server in place
+    of the API."""
+    upstream = Upstream()
+
+    class Handler(sandbox_proxy.CredentialHandler):
+        token = "sk-ant-oat01-real"
+        host = "api.anthropic.com"
+        paths = ("/v1/messages", "/v1/models")
+
+        def open_upstream(self) -> socket.socket:
+            return socket.create_connection(("127.0.0.1", upstream.port))
+
+    with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
+        server = sandbox_proxy.Server(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server.server_address[:2], upstream
+        server.shutdown()
+        server.server_close()
+
+
+def test_the_token_replaces_the_placeholder_on_the_way_to_the_api(
+    credential_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = credential_port
+    response = exchange(
+        address,
+        b"POST /v1/messages?beta=true HTTP/1.1\r\nHost: 127.0.0.1:3129\r\n"
+        b"Authorization: Bearer sk-ant-oat01-placeholder\r\nX-Api-Key: nope\r\n"
+        b"anthropic-beta: oauth-2025-04-20\r\nContent-Length: 4\r\n"
+        b"Connection: keep-alive\r\n\r\nbody",
+    )
+    assert response.startswith(b"HTTP/1.1 200")
+    assert b"connection: close" in response.lower()
+    [sent] = upstream.requests
+    head = sent.split(b"\r\n\r\n")[0].decode()
+    assert head.startswith("POST /v1/messages?beta=true HTTP/1.1\r\n")
+    assert "Authorization: Bearer sk-ant-oat01-real" in head
+    assert "placeholder" not in head
+    assert "x-api-key" not in head.lower()
+    assert "Host: api.anthropic.com" in head
+    assert "anthropic-beta: oauth-2025-04-20" in head
+    assert sent.endswith(b"\r\n\r\nbody")
+
+
+def test_a_chunked_body_is_sent_on_whole_and_alone(
+    credential_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = credential_port
+    body = b"4\r\nab\r\n\r\n3;x=1\r\ncde\r\n0\r\n\r\n"
+    exchange(
+        address,
+        b"POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+        + body
+        + b"GET /v1/models HTTP/1.1\r\n\r\n",
+    )
+    [sent] = upstream.requests
+    assert sent.endswith(b"\r\n\r\n" + body)
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        "/api/oauth/claude_cli/create_api_key",
+        "/v1/messagesx",
+        "/",
+        "/v1/messages/../../api/oauth/profile",
+        "/v1/messages/%2E%2E/x",
+        "http://example.com/v1/messages",
+    ],
+)
+def test_only_the_agents_api_paths_go_through(
+    credential_port: tuple[tuple[str, int], Upstream], target: str
+) -> None:
+    address, upstream = credential_port
+    response = exchange(address, f"POST {target} HTTP/1.1\r\n\r\n".encode())
+    assert response.startswith(b"HTTP/1.1 403")
+    assert upstream.requests == []
+
+
+@pytest.mark.parametrize("method", ["TRACE", "PUT", "DELETE", "CONNECT"])
+def test_only_get_and_post_go_through(
+    credential_port: tuple[tuple[str, int], Upstream], method: str
+) -> None:
+    address, upstream = credential_port
+    response = exchange(address, f"{method} /v1/messages HTTP/1.1\r\n\r\n".encode())
+    assert response.startswith(b"HTTP/1.1 405")
+    assert upstream.requests == []
+
+
+def test_strict_outbound_keeps_a_denied_api_denied(
+    credential_port: tuple[tuple[str, int], Upstream], tmp_path: Path
+) -> None:
+    address, upstream = credential_port
+    listed = tmp_path / "list"
+    listed.write_text("anthropic.com\n-api.anthropic.com\n")
+    rules = sandbox_proxy.Rules(str(listed))
+    with (
+        mock.patch.object(sandbox_proxy.CredentialHandler, "strict", True),
+        mock.patch.object(sandbox_proxy.CredentialHandler, "rules", rules, create=True),
+    ):
+        response = exchange(address, b"POST /v1/messages HTTP/1.1\r\n\r\n")
+        assert response.startswith(b"HTTP/1.1 403")
+        listed.write_text("anthropic.com\n")
+        response = exchange(address, b"POST /v1/messages HTTP/1.1\r\n\r\n")
+        assert response.startswith(b"HTTP/1.1 200")
+    assert len(upstream.requests) == 1
+
+
+def test_the_credential_port_is_served_only_with_a_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = tmp_path / "credential"
+    empty.write_text("\n")
+    monkeypatch.setenv("AGBOX_CREDENTIAL_HOST", "api.anthropic.com")
+    with (
+        mock.patch.object(sandbox_proxy, "CREDENTIAL_FILE", str(empty)),
+        mock.patch.object(sandbox_proxy, "upstream_dns", return_value="127.0.0.1"),
+        mock.patch.object(sandbox_proxy, "DnsUdpServer"),
+        mock.patch.object(sandbox_proxy, "Server"),
+        pytest.raises(SystemExit),
+    ):
+        sandbox_proxy.serve()

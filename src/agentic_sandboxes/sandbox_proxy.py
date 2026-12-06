@@ -22,6 +22,11 @@ lookup of any other name could carry data to whoever runs that name's DNS
 server, without a connection ever being made; the proxy resolves the domains
 it connects to itself.
 
+With `agent_credentials: proxy` it also listens on a port of its own for the
+agent's API calls, in plain HTTP: it sends each one on to the agent's API
+over HTTPS with the agent's token, which only the proxy's user can read, in
+place of the placeholder the agent holds.
+
   agbox-proxy serve               run the proxy (as its own user, from the entrypoint)
   agbox-proxy wait                return once the proxy accepts connections
   agbox-proxy connect HOST PORT   tunnel stdin/stdout through it (ssh ProxyCommand)
@@ -36,6 +41,7 @@ import re
 import select
 import socket
 import socketserver
+import ssl
 import sys
 import threading
 import time
@@ -72,6 +78,10 @@ TLS_RECORD_HEADER = 5
 # A handshake message's type and length.
 TLS_MESSAGE_HEADER = 4
 DNS_LISTEN = ("127.0.0.1", 3053)
+# The agent's API calls (generate.CREDENTIAL_PORT), and the token for them,
+# put there by the entrypoint for the proxy's user alone.
+CREDENTIAL_LISTEN = ("127.0.0.1", 3129)
+CREDENTIAL_FILE = "/run/agbox-proxy/credential"
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
 DNS_TIMEOUT = 5
@@ -343,7 +353,12 @@ class Handler(socketserver.BaseRequestHandler):
             relay_response(upstream, client)
 
     def reply(self, status: int, message: str) -> None:
-        reason = {400: "Bad Request", 403: "Forbidden", 502: "Bad Gateway"}[status]
+        reason = {
+            400: "Bad Request",
+            403: "Forbidden",
+            405: "Method Not Allowed",
+            502: "Bad Gateway",
+        }[status]
         body = f"agbox: {message}\n".encode()
         with contextlib.suppress(OSError):
             self.request.sendall(
@@ -680,6 +695,191 @@ class DnsTcpHandler(socketserver.BaseRequestHandler):
             return
 
 
+class CredentialHandler(Handler):
+    """One API call of the agent, sent on with the agent's token."""
+
+    token = ""  # set by serve()
+    host = ""
+    paths: tuple[str, ...] = ()
+    # Strict outbound: the outbound list still decides whether the API is
+    # reachable (a denied one stays denied).
+    strict = False
+
+    def handle(self) -> None:
+        client = self.request
+        client.settimeout(30)
+        try:
+            read = read_head(client)
+        except OSError:
+            return
+        if read is None:
+            self.reply(400, "request head too large or cut short")
+            return
+        lines, rest = read
+        try:
+            method, target, version = lines[0].split(" ", 2)
+        except ValueError:
+            self.reply(400, "not an HTTP request")
+            return
+        # Only what the agent's API calls use: no TRACE, which would echo the
+        # token back, and no dot segments, which could lead off the paths.
+        if method not in ("GET", "POST"):
+            self.reply(405, "only GET and POST go through agbox's credential port")
+            return
+        path = target.split("?", 1)[0]
+        segments = path.lower().replace("%2e", ".").split("/")
+        if (
+            "." in segments
+            or ".." in segments
+            or not any(path == p or path.startswith(p + "/") for p in self.paths)
+        ):
+            self.log_blocked(f"{self.host}{path} (credential port)")
+            self.reply(
+                403,
+                f"only {', '.join(self.paths)} of {self.host} go through "
+                "agbox's credential port",
+            )
+            return
+        if self.strict and self.rules.address(self.host) is None:
+            self.log_blocked(self.host)
+            self.reply(403, f"{self.host} is not on the outbound list")
+            return
+        if any(line[:1] in (" ", "\t") for line in lines[1:]):
+            self.reply(400, "folded header lines")
+            return
+        if _repeated(lines[1:]) & {"content-length", "transfer-encoding"}:
+            self.reply(400, "repeated Content-Length or Transfer-Encoding header")
+            return
+        fields = _fields(lines[1:])
+        chunked = fields.get("transfer-encoding", "").lower() == "chunked"
+        if "transfer-encoding" in fields and not chunked:
+            self.reply(400, "unsupported Transfer-Encoding")
+            return
+        if chunked and "content-length" in fields:
+            self.reply(400, "both Content-Length and Transfer-Encoding")
+            return
+        try:
+            length = int(fields.get("content-length", "0"))
+        except ValueError:
+            length = -1
+        if length < 0:
+            self.reply(400, "bad Content-Length")
+            return
+        headers = [
+            h
+            for h in lines[1:]
+            if not h.lower().startswith(
+                HOP_HEADERS + ("host:", "authorization:", "x-api-key:")
+            )
+        ]
+        headers += [
+            f"Host: {self.host}",
+            f"Authorization: Bearer {self.token}",
+            "Connection: close",
+        ]
+        try:
+            upstream = self.open_upstream()
+        except (OSError, ssl.SSLError) as error:
+            self.reply(502, f"could not connect to {self.host} ({error})")
+            return
+        client.settimeout(None)
+        try:
+            upstream.sendall(
+                (
+                    f"{method} {target} {version}\r\n"
+                    + "".join(h + "\r\n" for h in headers)
+                    + "\r\n"
+                ).encode("latin-1")
+            )
+            if chunked:
+                forward_chunked(client, upstream, rest)
+            else:
+                forward_body(client, upstream, rest, length)
+        except OSError:
+            client.close()
+            upstream.close()
+            return
+        relay_response(upstream, client)
+
+    def open_upstream(self) -> socket.socket:
+        """A TLS connection to the API, its certificate checked."""
+        raw = socket.create_connection((self.host, 443), timeout=15)
+        try:
+            tls = ssl.create_default_context().wrap_socket(
+                raw, server_hostname=self.host
+            )
+        except BaseException:
+            raw.close()
+            raise
+        tls.settimeout(None)
+        return tls
+
+
+def read_head(sock: socket.socket) -> tuple[list[str], bytes] | None:
+    """The request's head as lines, and what came after it; None when it is
+    too large or the connection ends first."""
+    head = b""
+    while b"\r\n\r\n" not in head:
+        chunk = sock.recv(65536)
+        if not chunk:
+            return None
+        head += chunk
+        if len(head) > HEAD_LIMIT:
+            return None
+    header, rest = head.split(b"\r\n\r\n", 1)
+    return header.decode("latin-1").split("\r\n"), rest
+
+
+class _Reader:
+    """Bytes from a socket, after some already read."""
+
+    def __init__(self, sock: socket.socket, data: bytes) -> None:
+        self.sock = sock
+        self.data = data
+
+    def line(self) -> bytes:
+        while b"\r\n" not in self.data:
+            if len(self.data) > HEAD_LIMIT:
+                raise OSError("a line of the request body is too long")
+            self._more()
+        line, _, self.data = self.data.partition(b"\r\n")
+        return line
+
+    def exactly(self, size: int) -> bytes:
+        while len(self.data) < size:
+            self._more()
+        data, self.data = self.data[:size], self.data[size:]
+        return data
+
+    def _more(self) -> None:
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise OSError("client closed during the request body")
+        self.data += chunk
+
+
+def forward_chunked(
+    client: socket.socket, upstream: socket.socket, start: bytes
+) -> None:
+    """Send one chunked request body, up to its last chunk and trailers; what
+    follows (another request) is not sent."""
+    reader = _Reader(client, start)
+    while True:
+        line = reader.line()
+        try:
+            size = int(line.split(b";", 1)[0].strip(), 16)
+        except ValueError:
+            raise OSError("bad chunk size") from None
+        upstream.sendall(line + b"\r\n")
+        if size == 0:
+            while True:
+                trailer = reader.line()
+                upstream.sendall(trailer + b"\r\n")
+                if not trailer:
+                    return
+        upstream.sendall(reader.exactly(size + 2))
+
+
 class DnsUdpServer(socketserver.ThreadingUDPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -698,10 +898,24 @@ def serve() -> None:
     )
     dns = Dns(upstream_dns(), os.environ.get("AGBOX_HOST_ACCESS") == "1")
     DnsUdpHandler.dns = DnsTcpHandler.dns = dns
-    for server in (
+    servers: list[socketserver.BaseServer] = [
         DnsUdpServer(DNS_LISTEN, DnsUdpHandler),
         Server(DNS_LISTEN, DnsTcpHandler),
-    ):
+    ]
+    host = os.environ.get("AGBOX_CREDENTIAL_HOST", "")
+    if host:
+        # Unreadable or empty: the proxy stops, and the sandbox doesn't start.
+        CredentialHandler.token = Path(CREDENTIAL_FILE).read_text().strip()
+        if not CredentialHandler.token:
+            sys.exit("agbox: the agent's token is empty")
+        CredentialHandler.host = host
+        CredentialHandler.paths = tuple(
+            os.environ.get("AGBOX_CREDENTIAL_PATHS", "").split()
+        )
+        CredentialHandler.rules = Handler.rules
+        CredentialHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
+        servers.append(Server(CREDENTIAL_LISTEN, CredentialHandler))
+    for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     with Server(LISTEN, Handler) as server:
         server.serve_forever()
@@ -713,6 +927,8 @@ def wait(seconds: float = 10) -> None:
         try:
             socket.create_connection(LISTEN, timeout=1).close()
             socket.create_connection(DNS_LISTEN, timeout=1).close()
+            if os.environ.get("AGBOX_CREDENTIAL_HOST"):
+                socket.create_connection(CREDENTIAL_LISTEN, timeout=1).close()
             return
         except OSError:
             if time.monotonic() > deadline:

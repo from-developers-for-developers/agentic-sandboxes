@@ -10,6 +10,7 @@ from pathlib import Path
 from .. import (
     approval,
     buildguard,
+    credentials,
     docker,
     generate,
     gitguard,
@@ -123,6 +124,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         networks=networks,
         gateways=docker.network_gateways(networks),
         memory=docker.memory_total(),
+        token=_token(config, agent),
     )
     files, dirs, replaced = generate.covered(config)
     hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
@@ -136,27 +138,57 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     return compose
 
 
+def _token(config: cfg.Config, agent: Agent) -> str | None:
+    """The agent's stored token, with `agent_credentials: proxy`."""
+    if config.agent_credentials != "proxy" or agent.credential is None:
+        return None
+    token = credentials.load(agent.name)
+    if token is None:
+        raise AgboxError(
+            f"`agent_credentials: proxy` needs {agent.title}'s token, and none is "
+            f"stored: {agent.credential.how_to_get}"
+        )
+    return token
+
+
+def _drop_token(config: cfg.Config, agent: Agent) -> None:
+    """Remove the copy of the token mounted at the start, once no sandbox of
+    this folder runs (each one took its own copy as it started)."""
+    path = generate.credential_file(config, agent)
+    if not path.exists():
+        return
+    try:
+        running = docker.running_containers(generate.project_name(config), agent.name)
+    except OSError:  # no Docker: no sandbox runs either
+        running = []
+    if not running:
+        path.unlink(missing_ok=True)
+
+
 def run(
     config: cfg.Config, agent: Agent, command: list[str], analyse: bool = False
 ) -> int:
     """Start `command` in the sandbox. With analyse (the agent itself, no
     arguments of yours), its first message may be the self-analysis."""
-    compose = prepare(config, agent)
-    why = selfanalysis.reason(config) if analyse and agent.skills_dir else None
-    if why:
-        print(
-            "agbox: the agent starts by checking this sandbox ("
-            + ("first start" if why.startswith("first") else "settings changed")
-            + "); `self_analysis: false` in agbox.yaml turns it off",
-            file=sys.stderr,
-            flush=True,
-        )
-        command = [*command, selfanalysis.prompt(why)]
-        selfanalysis.record(config)
     try:
-        return _compose(config, compose, ["run", "--rm", agent.name] + command)
+        compose = prepare(config, agent)
+        why = selfanalysis.reason(config) if analyse and agent.skills_dir else None
+        if why:
+            print(
+                "agbox: the agent starts by checking this sandbox ("
+                + ("first start" if why.startswith("first") else "settings changed")
+                + "); `self_analysis: false` in agbox.yaml turns it off",
+                file=sys.stderr,
+                flush=True,
+            )
+            command = [*command, selfanalysis.prompt(why)]
+            selfanalysis.record(config)
+        try:
+            return _compose(config, compose, ["run", "--rm", agent.name] + command)
+        finally:
+            gitguard.report(config, approval.store(config))
     finally:
-        gitguard.report(config, approval.store(config))
+        _drop_token(config, agent)
 
 
 def bash(config: cfg.Config, agent: Agent, new: bool) -> int:

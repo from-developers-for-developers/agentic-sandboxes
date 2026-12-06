@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import approval, buildguard, docker, generate, gitguard, hiddenguard
 from .. import config as cfg
 from ..errors import AgboxError
-from . import domains, initialization, sandbox
+from . import domains, initialization, sandbox, token
 from .parser import build_parser, split_passthrough
 
 
@@ -26,6 +26,8 @@ def main(argv: list[str] | None = None) -> int:
     if not start.is_dir():
         parser.error(f"-C {args.directory}: no such folder")
     try:
+        if args.command == "token":  # yours, for every folder: needs none
+            return token.command(args.action, args.agent)
         if args.command == "init":
             interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
             if args.global_:

@@ -13,6 +13,26 @@ from typing import Any
 
 
 @dataclass(frozen=True)
+class Credential:
+    """How the agent's login reaches its API through agbox's proxy
+    (`agent_credentials: proxy`): the agent gets `placeholder` in
+    `token_variable` and the proxy's address in `base_url_variable`; the proxy
+    sends what it gets on to `api_host` over HTTPS, for `paths` only, with
+    `Authorization: Bearer <the stored token>` in place of the placeholder."""
+
+    api_host: str
+    base_url_variable: str
+    token_variable: str
+    placeholder: str
+    paths: tuple[str, ...]
+    # Shown when no token is stored: how to get one.
+    how_to_get: str
+    # Relative to /home/agent: where the agent keeps a login of its own, which
+    # the agent could read (a warning names it when it is still there).
+    stored_login: str
+
+
+@dataclass(frozen=True)
 class Agent:
     name: str
     title: str
@@ -32,6 +52,8 @@ class Agent:
     # agbox puts its own there at every start (agbox-self-analysis), and
     # starts the agent with `command + ["/<skill> <why>"]` to run one.
     skills_dir: str | None = None
+    # How the agent's login can stay out of the sandbox; None: it can't.
+    credential: Credential | None = None
 
 
 from .claude import CLAUDE  # noqa: E402

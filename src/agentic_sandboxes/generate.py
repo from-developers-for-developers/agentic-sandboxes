@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-from . import gitguard, hidden, outbound, spellings, sshagent
+from . import credentials, gitguard, hidden, outbound, spellings, sshagent
 from .agents import Agent
 from .config import (
     CONFIG_NAME,
@@ -50,6 +50,11 @@ SKILLS = {
     for name in ("agbox-self-analysis",)
 }
 PROXY_PORT = 3128
+# The proxy's port for the agent's API calls (sandbox_proxy.CREDENTIAL_LISTEN),
+# and where the agent's token is mounted: in a folder the entrypoint closes to
+# everyone but root before the agent starts.
+CREDENTIAL_PORT = 3129
+CREDENTIAL_TARGET = "/run/agbox-credential/token"
 # The proxy's DNS responder (sandbox_proxy.DNS_LISTEN).
 DNS_PORT = 3053
 PIDS_LIMIT = 4096
@@ -89,6 +94,7 @@ def _asset(name: str) -> str:
         .replace("@HOME@", HOME)
         .replace("@SKILLS_TARGET@", SKILLS_TARGET)
         .replace("@DNS_PORT@", str(DNS_PORT))
+        .replace("@CREDENTIAL_TARGET@", CREDENTIAL_TARGET)
     )
 
 
@@ -122,10 +128,12 @@ def write_all(
     git_identity: dict[str, str] | None = None,
     gateways: list[str] | None = None,
     memory: int | None = None,
+    token: str | None = None,
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
-    share of (None: no limit)."""
+    share of (None: no limit); `token`: the agent's, with `agent_credentials:
+    proxy`, to mount for the proxy."""
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
     if state.is_symlink():
@@ -143,6 +151,8 @@ def write_all(
         folder, _, text = managed
         folder.mkdir(parents=True, exist_ok=True)
         _write(folder / PurePosixPath(str(agent.managed_settings)).name, text)
+    if token is not None:
+        credentials.write_private(credential_file(config, agent), token + "\n")
     if dockerfile_text is not None:
         _write(state / f"{agent.name}.Dockerfile", dockerfile_text)
     if git_identity is None:
@@ -222,6 +232,11 @@ def dockerfile(
         (body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY).encode()
     ).hexdigest()[:16]
     return body + f'LABEL agbox.recipe="{digest}"\n', digest
+
+
+def credential_file(config: Config, agent: Agent) -> Path:
+    """Where the agent's token waits, on this machine, to be mounted."""
+    return config.state_dir / "credentials" / agent.name
 
 
 def managed_settings(config: Config, agent: Agent) -> tuple[Path, str, str] | None:
@@ -396,6 +411,25 @@ def compose_yaml(
         # unless host_access: the sandbox sees only its default route's.
         "AGBOX_GATEWAYS": " ".join(gateways or []),
     }
+    credential = agent.credential if config.agent_credentials == "proxy" else None
+    if credential is not None:
+        # The agent holds a placeholder and calls the proxy; the token stays
+        # with the proxy's user.
+        environment[credential.base_url_variable] = (
+            f"http://127.0.0.1:{CREDENTIAL_PORT}"
+        )
+        environment[credential.token_variable] = credential.placeholder
+        environment["AGBOX_CREDENTIAL_HOST"] = credential.api_host
+        environment["AGBOX_CREDENTIAL_PATHS"] = " ".join(credential.paths)
+        environment["AGBOX_STORED_LOGIN"] = f"{HOME}/{credential.stored_login}"
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(credential_file(config, agent)),
+                "target": CREDENTIAL_TARGET,
+                "read_only": True,
+            }
+        )
     if config.ssh_agent:
         environment["SSH_AUTH_SOCK"] = sshagent.SOCKET_TARGET
         environment["AGBOX_SSH_AGENT_KEYS"] = " ".join(k.fingerprint for k in allowed)
@@ -469,7 +503,7 @@ def capabilities(config: Config) -> list[str]:
     needed = list(START_CAPABILITIES)
     if not config.host_access or config.outbound == "strict":
         needed += FIREWALL_CAPABILITIES
-    if config.outbound == "strict" or config.ssh_agent:
+    if config.outbound == "strict" or config.ssh_agent or config.agent_credentials:
         needed += FILE_CAPABILITIES
     return needed
 

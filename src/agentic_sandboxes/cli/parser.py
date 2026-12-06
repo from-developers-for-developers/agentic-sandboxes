@@ -12,6 +12,7 @@ agbox allow DOMAIN… [--global]  let strict sandboxes reach it (applies at once
 agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once)
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
+agbox token [set|clear] [AGENT]  the agent's token for `agent_credentials: proxy`
 """
 
 from __future__ import annotations
@@ -56,6 +57,12 @@ def build_parser() -> argparse.ArgumentParser:
         ("deny", "take these domains off the outbound list; applies at once"),
         ("domains", "the outbound list in effect for this folder"),
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
+        (
+            "token",
+            "the agent's token for `agent_credentials: proxy`, kept on this "
+            "machine: whether one is stored, `set` (reads it from the terminal "
+            "or stdin), `clear`",
+        ),
     ):
         sub = commands.add_parser(
             name,
@@ -81,6 +88,16 @@ def build_parser() -> argparse.ArgumentParser:
                 dest="global_",
                 action="store_true",
                 help="for every folder, not only this one",
+            )
+        elif name == "token":
+            sub.add_argument(
+                "action", nargs="?", choices=("set", "clear"), help="set or clear"
+            )
+            sub.add_argument(
+                "agent",
+                nargs="?",
+                default="claude",
+                help=f"one of: {', '.join(AGENTS)} (default: claude)",
             )
         elif name not in ("approve", "domains", "blocked"):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")

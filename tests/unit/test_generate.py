@@ -490,3 +490,48 @@ def test_the_gateways_of_joined_networks_reach_the_sandbox(root: Path) -> None:
     )
     environment = yaml.safe_load(path.read_text())["services"]["claude"]["environment"]
     assert environment["AGBOX_GATEWAYS"] == "172.30.0.1 192.168.96.1"
+
+
+def test_with_agent_credentials_proxy_the_agent_holds_a_placeholder(
+    root: Path,
+) -> None:
+    config = cfg.load(root)
+    config.agent_credentials = "proxy"
+    path = generate.write_all(
+        config, CLAUDE, None, networks=[], git_identity={}, token="sk-ant-oat01-real"
+    )
+    text = path.read_text()
+    assert "sk-ant-oat01-real" not in text
+    service = yaml.safe_load(text)["services"]["claude"]
+    environment = service["environment"]
+    assert environment["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:3129"
+    assert environment["CLAUDE_CODE_OAUTH_TOKEN"] == CLAUDE.credential.placeholder
+    assert environment["AGBOX_CREDENTIAL_HOST"] == "api.anthropic.com"
+    assert environment["AGBOX_STORED_LOGIN"] == "/home/agent/.claude/.credentials.json"
+    source = generate.credential_file(config, CLAUDE)
+    assert bind(source, generate.CREDENTIAL_TARGET) in service["volumes"]
+    assert source.read_text() == "sk-ant-oat01-real\n"
+    assert config.state_dir in source.parents  # outside the folder
+    assert oct(source.stat().st_mode & 0o777) == oct(0o600)
+    assert {"CHOWN", "DAC_OVERRIDE"} <= set(service["cap_add"])
+
+
+def test_without_agent_credentials_nothing_changes(root: Path) -> None:
+    _, doc = compose(root)
+    environment = doc["services"]["claude"]["environment"]
+    assert "ANTHROPIC_BASE_URL" not in environment
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in environment
+    assert not any(
+        v["target"] == generate.CREDENTIAL_TARGET
+        for v in doc["services"]["claude"]["volumes"]
+    )
+
+
+def test_the_entrypoint_hands_the_token_to_the_proxy_only() -> None:
+    entrypoint = generate.ENTRYPOINT_SH
+    assert "@CREDENTIAL_TARGET@" not in entrypoint
+    assert 'chmod 700 "$folder"' in entrypoint
+    assert "cp /run/agbox-credential/token /run/agbox-proxy/credential" in entrypoint
+    assert "chown -R agbox-proxy:agbox-proxy /run/agbox-proxy" in entrypoint
+    # No token, no start.
+    assert "the agent's token did not reach the sandbox; not starting" in entrypoint

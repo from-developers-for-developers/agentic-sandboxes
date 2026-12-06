@@ -125,6 +125,13 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   that prompt is the check (some agents remember an approval for a while;
   a plain `ssh-agent` doesn't ask at all). List a key limited
   to the repositories the agent may push to, not your personal key.
+- **The agent's login can be used while it runs.** By default the login is
+  stored in the sandbox, where the agent can read it. With
+  `agent_credentials: proxy` the token stays out of its reach, but the agent
+  can still make API calls with it through agbox's proxy while the sandbox
+  runs (that is how it works). The token is also in agbox's state folder on
+  your machine, readable by you alone, from a start until no sandbox of the
+  folder runs.
 - **The container shares the host's kernel.** A kernel or container runtime
   vulnerability is outside what agbox can contain; a microVM-based sandbox
   isolates more.
@@ -135,7 +142,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `src/agentic_sandboxes/agents/`.
 - Control of a running stack through a filtered Docker API proxy (logs,
   restart; no create, no exec).
-- Credentials kept out of the sandbox behind an injecting proxy.
+- Other credentials than the agent's own (a GitHub token, an API key of your
+  app) kept out of the sandbox behind an injecting proxy, as
+  `agent_credentials: proxy` does for the agent's login.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 

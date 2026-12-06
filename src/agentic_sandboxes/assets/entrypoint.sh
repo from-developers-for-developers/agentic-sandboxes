@@ -87,7 +87,7 @@ start_proxy() {
   mkdir -p /run/agbox-proxy
   # chmod while root owns it: root has CHOWN but not FOWNER.
   chmod 700 /run/agbox-proxy
-  chown agbox-proxy:agbox-proxy /run/agbox-proxy
+  chown -R agbox-proxy:agbox-proxy /run/agbox-proxy
   blocked=""
   if [ "${AGBOX_HOST_ACCESS:-0}" != 1 ]; then
     blocked="$( (blocked_ips 4; has_ipv6 && blocked_ips 6) | sort -u | tr '\n' ' ')"
@@ -99,6 +99,23 @@ start_proxy() {
       -- python3 /usr/local/bin/agbox-proxy serve \
       </dev/null >/dev/null 2>>/run/agbox-proxy/errors &
   python3 /usr/local/bin/agbox-proxy wait
+}
+
+# agent_credentials: proxy. The agent's token is mounted in a folder that
+# only root may enter; it is copied where only the proxy's user can read it,
+# and the agent gets a placeholder (see agbox-proxy).
+take_credential() {
+  folder=$(dirname @CREDENTIAL_TARGET@)
+  chown root:root "$folder"
+  chmod 700 "$folder"
+  if [ ! -s @CREDENTIAL_TARGET@ ]; then
+    echo "agbox: the agent's token did not reach the sandbox; not starting" >&2
+    exit 1
+  fi
+  mkdir -p /run/agbox-proxy
+  chmod 700 /run/agbox-proxy
+  cp @CREDENTIAL_TARGET@ /run/agbox-proxy/credential
+  chmod 600 /run/agbox-proxy/credential
 }
 
 only_through_proxy() {
@@ -168,12 +185,17 @@ start_ssh_agent() {
 }
 
 if [ "$(id -u)" = 0 ]; then
+  if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
+    take_credential
+  fi
   trap 'echo "agbox: could not set up the sandbox network; not starting (if the image is old or its base lacks iptables, rebuild it: agbox install)" >&2' EXIT
   if [ "${AGBOX_HOST_ACCESS:-0}" != 1 ]; then
     block_local
   fi
-  if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
+  if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
     start_proxy
+  fi
+  if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
     only_through_proxy
   fi
   trap - EXIT
@@ -191,6 +213,11 @@ if [ "${AGBOX_SET_UP:-}" != 1 ]; then
   exit 1
 fi
 unset AGBOX_SET_UP
+if [ -n "${AGBOX_STORED_LOGIN:-}" ] && [ -f "$AGBOX_STORED_LOGIN" ]; then
+  echo "agbox: warning: a login of the agent's own is still stored in the sandbox" \
+    "($AGBOX_STORED_LOGIN), where the agent can read it; agbox's proxy adds your" \
+    "token now, so remove it: \`agbox bash\`, then \`rm $AGBOX_STORED_LOGIN\`" >&2
+fi
 
 if [ -f @SSH_KEY_TARGET@ ] || [ -n "${AGBOX_SSH_AGENT_KEYS:-}" ] ||
   [ "${AGBOX_OUTBOUND:-open}" = strict ]; then

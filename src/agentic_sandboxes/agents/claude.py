@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
-from . import Agent
+from . import Agent, Credential
 
 CLAUDE = Agent(
     name="claude",
@@ -29,4 +29,15 @@ CLAUDE = Agent(
     default_settings={"sandbox": {"enabled": False}},
     markers=[".claude", "CLAUDE.md", ".mcp.json"],
     skills_dir=".claude/skills",
+    # A subscription token from `claude setup-token`, which Claude Code sends
+    # as a Bearer token; it needs no refreshing.
+    credential=Credential(
+        api_host="api.anthropic.com",
+        base_url_variable="ANTHROPIC_BASE_URL",
+        token_variable="CLAUDE_CODE_OAUTH_TOKEN",
+        placeholder="sk-ant-oat01-agbox-placeholder-the-proxy-adds-the-token",
+        paths=("/v1/messages", "/v1/models"),
+        how_to_get="run `claude setup-token` on this machine, then `agbox token set`",
+        stored_login=".claude/.credentials.json",
+    ),
 )

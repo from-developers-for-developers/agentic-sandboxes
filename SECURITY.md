@@ -52,6 +52,17 @@ runs as root with no capability but reading that socket, and passes on only
 listing and signing with the keys you named. The private keys stay in your
 agent.
 
+**The agent's token, when you ask for it.** With `agent_credentials: proxy`,
+`agbox token set` keeps the agent's token in the macOS Keychain (elsewhere a
+file only you can read in `~/.config/agbox/credentials/`). At each start agbox
+copies it to its state folder in `~/.cache/agbox/`, also yours alone, mounts
+it read-only into a folder only root can enter, and removes the copy once no
+sandbox of the folder runs. In the sandbox the entrypoint hands it to the
+proxy's user alone; the agent holds a placeholder, and the proxy puts the
+token into the agent's `GET` and `POST` calls to its API paths on
+`api.anthropic.com`, over HTTPS with the certificate checked, and nowhere
+else.
+
 **agbox runs Docker for you.** It builds images, creates networks, connects
 the services you list to the sandbox's network, and runs containers, all
 named after the folder and a hash of its path. The container drops every
@@ -67,7 +78,10 @@ allow it to; building the image fetches the agent's CLI and the packages your
 `install` commands name.
 
 **State on your machine**: approved settings, build inputs, git settings,
-the device and inode of each hidden path, and outbound lists in `~/.config/agbox/`, generated files in `~/.cache/agbox/`. agbox writes
+the device and inode of each hidden path, outbound lists, and the agent's token
+outside the macOS Keychain in `~/.config/agbox/`, generated files (and, while
+a sandbox with `agent_credentials: proxy` runs, a copy of the token) in
+`~/.cache/agbox/`. agbox writes
 nothing into the folder except `agbox.yaml` (and `.gitignore`, when `agbox
 init` asks you). None of them holds the contents of a hidden file.
 
