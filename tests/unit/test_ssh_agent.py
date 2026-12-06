@@ -172,7 +172,13 @@ def test_an_oversized_message_closes_the_connection(
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.connect(str(listen))
         conn.sendall(struct.pack(">I", filt.MAX_MESSAGE + 1) + b"\x0b")
-        assert conn.recv(16) == b""
+        try:
+            answer = conn.recv(16)
+        except ConnectionResetError:
+            # The filter closes without reading the byte after the header;
+            # Linux resets such a connection, macOS ends it cleanly.
+            answer = b""
+        assert answer == b""
     assert fake.requests == []
 
 
