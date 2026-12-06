@@ -28,7 +28,7 @@ changelog and in [limitations.md](limitations.md):
 - Nothing the agent can write decides what the sandbox may do. Settings files,
   `.git/hooks` and `.git/config` are read-only inside; the outbound list and
   the approved settings live on the host; the agent's managed settings are
-  root-owned in the image.
+  generated there too and mounted read-only.
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`.

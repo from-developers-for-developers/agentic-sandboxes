@@ -129,10 +129,11 @@ hidden:
 #     .env: .env.agbox
 replace: {{}}
 
-# Settings each agent must run with, enforced from a root-owned file in the
-# image: they win over the folder's own settings (e.g. .claude/settings.json)
-# and the agent cannot change them. Claude's own command sandbox is already
-# off (agbox is the sandbox); permission prompts stay on unless you say so:
+# Settings each agent must run with, enforced from a read-only file agbox
+# mounts at each start (a change needs no rebuild): they win over the folder's
+# own settings (e.g. .claude/settings.json) and the agent cannot change them.
+# Claude's own command sandbox is already off (agbox is the sandbox);
+# permission prompts stay on unless you say so:
 #   agent_settings:
 #     claude:
 #       permissions:

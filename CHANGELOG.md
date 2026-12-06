@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-06
 
+- Changed: `agent_settings` (permissions and the rest of the agent's managed settings) are no longer built into the image: agbox writes them outside the folder at each start and mounts them read-only, so changing them no longer rebuilds the image. The agent still can't change them.
 - Changed: with `outbound: strict`, the sandbox resolves only the names of its services and containers (and `host.docker.internal` with `host_access`); any other lookup is "not found", so DNS can no longer carry data out. The proxy no longer looks up a name off the outbound list unless it is a service's, so asking it for one can't either. Tools reach websites through the proxy as before.
 - Added: the sandbox runs at most 4096 processes, so a runaway agent can't freeze Docker; raise it with `pids_limit` in `agbox.local.yaml`.
 - Changed: a hidden file whose name has too many spellings now says why in plain words and which folder to add to `hidden` instead (e.g. `/config/`).

@@ -21,8 +21,9 @@ class Agent:
     env: dict[str, str] = field(default_factory=dict)
     # Relative to /home/agent; kept between sessions.
     home_dirs: list[str] = field(default_factory=list)
-    # Where the agent reads settings an administrator enforces (root-owned in
-    # the image, so the agent cannot change them), and agbox's defaults there.
+    # Where the agent reads settings an administrator enforces (its folder is
+    # mounted read-only from agbox's state, so the agent cannot change them),
+    # and agbox's defaults there.
     managed_settings: str | None = None
     default_settings: dict[str, Any] = field(default_factory=dict)
     # Files or folders in a project that show it is used there (for `agbox init`).

@@ -42,7 +42,7 @@ All under `src/agentic_sandboxes/`:
 | `hiddenguard.py` | Hidden files stay hidden when moved: the device and inode of everything covered, kept in the approval store per folder; one moved where nothing covers it stops the next start. |
 | `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
-| `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings, the git identity. |
+| `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings (mounted, not in the image), the git identity. |
 | `docker.py` | Talking to Docker: the base image (including `image: service:…`), networks, the services network, running containers, exposure warnings. |
 | `approval.py` | Approved copies of the settings, and the prompt when they changed; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
@@ -78,7 +78,8 @@ All under `src/agentic_sandboxes/`:
 4. Publishes the effective outbound list.
 5. Connects the listed services to the sandbox's private network.
 6. Writes the compose file again, so newly matching hidden paths are covered,
-   and warns about reachable containers that mount a hidden path.
+   and the agent's managed settings, which the sandbox mounts read-only (a
+   change needs no rebuild), and warns about reachable containers that mount a hidden path.
 7. Runs the container. Its entrypoint starts as root, sets the firewall rules
    (host, the gateway of every network joined, as agbox read them on the host
    (`AGBOX_GATEWAYS`), and the local network blocked; with `outbound: strict`,
@@ -131,8 +132,8 @@ on every start:
   folder are mounted read-only, and what git would run is checked after each
   session and before the next start; the
   outbound list, the approved settings and the generated files live on the
-  host, outside the folder; the agent's managed settings are root-owned in the
-  image; the firewall is set before privileges are dropped.
+  host, outside the folder; the agent's managed settings are generated there
+  and mounted read-only; the firewall is set before privileges are dropped.
 - **Nothing in the folder steers the host.** Paths agbox mounts from the
   folder are refused when they are symbolic links; compose runs with the
   approved settings copies and without the folder's `.env`; `host_values`

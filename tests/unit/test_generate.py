@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from collections.abc import Sequence
@@ -212,26 +213,34 @@ def test_recipe_hash_follows_everything_the_image_depends_on(root: Path) -> None
 
 
 def test_claude_settings_are_enforced_with_prompts_on_by_default(root: Path) -> None:
-    config = cfg.load(root)
-    text, digest = generate.dockerfile(config, CLAUDE, "x")
-    assert "cat > /etc/claude-code/managed-settings.json <<'JSON'" in text
-    assert generate.agent_settings(config, CLAUDE) == {"sandbox": {"enabled": False}}
-    assert "defaultMode" not in text
-    assert "chmod 644 /etc/claude-code/managed-settings.json" in text
+    config, doc = compose(root)
+    folder = config.state_dir / "managed" / "claude"
+    assert bind(folder, "/etc/claude-code") in doc["services"]["claude"]["volumes"]
+    written = json.loads((folder / "managed-settings.json").read_text())
+    assert written == {"sandbox": {"enabled": False}}
 
-    config.agent_settings = {
-        "claude": {
-            "permissions": {"defaultMode": "bypassPermissions"},
-            "sandbox": {"autoAllowBashIfSandboxed": True},
-        }
-    }
-    assert generate.agent_settings(config, CLAUDE) == {
+    config, doc = compose(
+        root,
+        agent_settings={
+            "claude": {
+                "permissions": {"defaultMode": "bypassPermissions"},
+                "sandbox": {"autoAllowBashIfSandboxed": True},
+            }
+        },
+    )
+    written = json.loads((folder / "managed-settings.json").read_text())
+    assert written == {
         "permissions": {"defaultMode": "bypassPermissions"},
         "sandbox": {"enabled": False, "autoAllowBashIfSandboxed": True},
     }
-    changed, changed_digest = generate.dockerfile(config, CLAUDE, "x")
-    assert '"defaultMode": "bypassPermissions"' in changed
-    assert changed_digest != digest
+
+
+def test_changing_agent_settings_keeps_the_image(root: Path) -> None:
+    config = cfg.load(root)
+    text, digest = generate.dockerfile(config, CLAUDE, "x")
+    assert "managed-settings" not in text
+    config.agent_settings = {"claude": {"permissions": {"deny": ["Bash(rm:*)"]}}}
+    assert generate.dockerfile(config, CLAUDE, "x")[1] == digest
 
 
 def test_proxy_is_in_the_image_and_the_recipe(root: Path) -> None:

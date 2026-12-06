@@ -113,6 +113,11 @@ def write_all(
     for name, text in SKILLS.items():
         (state / "skills" / name).mkdir(parents=True, exist_ok=True)
         _write(state / "skills" / name / "SKILL.md", text)
+    managed = managed_settings(config, agent)
+    if managed is not None:
+        folder, _, text = managed
+        folder.mkdir(parents=True, exist_ok=True)
+        _write(folder / PurePosixPath(str(agent.managed_settings)).name, text)
     if dockerfile_text is not None:
         _write(state / f"{agent.name}.Dockerfile", dockerfile_text)
     if git_identity is None:
@@ -150,23 +155,6 @@ def dockerfile(
         f"# {agent.title}",
         "RUN set -e; " + " && ".join(agent.install),
     ]
-    settings = agent_settings(config, agent)
-    if agent.managed_settings and settings:
-        folder = str(PurePosixPath(agent.managed_settings).parent)
-        lines += [
-            "",
-            f"# {agent.title} settings, enforced: root-owned, the agent can read but "
-            "not change them",
-            "RUN <<'AGBOX_SETTINGS'",
-            "set -e",
-            f"mkdir -p {folder}",
-            f"cat > {agent.managed_settings} <<'JSON'",
-            json.dumps(settings, indent=2, sort_keys=True),
-            "JSON",
-            f"chown -R root:root {folder} && chmod 755 {folder} && chmod 644 "
-            f"{agent.managed_settings}",
-            "AGBOX_SETTINGS",
-        ]
     if values:
         lines += ["", f"# host_values: from {CONFIG_NAME}, read on the host"]
         for name, value in values.items():
@@ -206,6 +194,21 @@ def dockerfile(
         (body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY).encode()
     ).hexdigest()[:16]
     return body + f'LABEL agbox.recipe="{digest}"\n', digest
+
+
+def managed_settings(config: Config, agent: Agent) -> tuple[Path, str, str] | None:
+    """(folder on the host, folder in the sandbox, file text) of the agent's
+    managed settings, or None when it has none. The folder is mounted
+    read-only, so a change applies at the next start without a rebuild and the
+    agent can read the settings but never change them."""
+    settings = agent_settings(config, agent)
+    if not agent.managed_settings or not settings:
+        return None
+    return (
+        config.state_dir / "managed" / agent.name,
+        str(PurePosixPath(agent.managed_settings).parent),
+        json.dumps(settings, indent=2, sort_keys=True) + "\n",
+    )
 
 
 def agent_settings(config: Config, agent: Agent) -> dict:
@@ -295,6 +298,19 @@ def compose_yaml(
                     "read_only": True,
                 }
             )
+    # The whole folder, not the file: a file mount keeps the file it found, so
+    # a sandbox still running would hold on to settings since replaced.
+    managed = managed_settings(config, agent)
+    if managed is not None:
+        source, target, _ = managed
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(source),
+                "target": target,
+                "read_only": True,
+            }
+        )
     if config.ssh_key:
         key = ssh_key_path(config)
         volumes.append(

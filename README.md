@@ -235,6 +235,9 @@ it was built from changed:
 - the base image (e.g. you rebuilt your app's dev image),
 - the recipe: `image`, `install`, or a new agbox version.
 
+Other settings, `agent_settings` among them, apply at the next start without
+a rebuild.
+
 ### Settings the agent can't change
 
 `agbox.yaml` and `agbox.local.yaml` are in the folder the agent works in,
@@ -260,10 +263,11 @@ refused, since mounting it would expose whatever it points to. The public
 keys and the socket `ssh_agent` uses are refused anywhere in the folder.
 
 The same goes for the agent's own settings. `agent_settings:` in
-`agbox.yaml` is written into the image as the agent's managed settings
-(for Claude: `/etc/claude-code/managed-settings.json`), owned by root. They
-win over the folder's own settings, such as a committed `.claude/settings.json`,
-and the agent can read them but not change them. agbox's only default is
+`agbox.yaml` become the agent's managed settings (for Claude:
+`/etc/claude-code/managed-settings.json`), written by agbox outside the folder
+at each start and mounted read-only, so a change applies at the next start
+without rebuilding the image. They win over the folder's own settings, such
+as a committed `.claude/settings.json`, and the agent can read them but not change them. agbox's only default is
 turning off Claude's own command sandbox, since agbox already is the sandbox;
 permission prompts stay on unless you set otherwise.
 
