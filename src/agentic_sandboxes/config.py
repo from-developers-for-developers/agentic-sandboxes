@@ -47,7 +47,9 @@ TEMPLATE = """\
 # agbox: what the agent's sandbox gets. Only this folder is mounted into it.
 # Anything else is plain Docker Compose: put it in agbox.local.yaml, your
 # personal additions, kept out of git (relative paths there resolve from this
-# folder).
+# folder), such as a higher mem_limit or pids_limit. Settings there that take
+# a protection away (privileged, cap_add, the Docker socket, …) are named
+# when you approve it.
 
 # The agents this folder may run (see `agbox init NAME`); default_agent is one
 # of them.
@@ -82,6 +84,8 @@ host_access: false
 #     this folder, so neither the agent nor a commit can widen it. Change it
 #     with `agbox allow DOMAIN` / `agbox deny DOMAIN` (applies at once), see it
 #     with `agbox domains`, and see what was refused with `agbox blocked`.
+#     Domains are reachable on ports 443, 80 and 22; `agbox allow DOMAIN:PORT`
+#     adds another. Upload hosts (upload.pypi.org, …) are refused by default.
 #   open: the whole internet.
 # The services and networks above are reachable either way; building the
 # image (install) always has the whole internet.

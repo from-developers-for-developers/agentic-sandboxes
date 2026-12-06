@@ -31,7 +31,8 @@ changelog and in [limitations.md](limitations.md):
   generated there too and mounted read-only.
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
-  `no-new-privileges`.
+  `no-new-privileges`; root, while setting up, has only the capabilities that
+  takes.
 - Settings run code on the host (`host_values`) only once the user approved
   them.
 - Fail closed: when agbox cannot set up a protection, the sandbox does not

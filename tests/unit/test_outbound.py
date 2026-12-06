@@ -32,16 +32,30 @@ def test_defaults_are_shipped(config: cfg.Config) -> None:
         ("https://API.Example.com:443/x?y", "api.example.com"),
         ("*.example.com", "example.com"),
         ("example.com.", "example.com"),
+        ("example.com:22", "example.com"),
+        ("https://example.com:8443/x", "example.com:8443"),
+        ("example.com:08443", "example.com:8443"),
     ],
 )
 def test_normalize(text: str, domain: str) -> None:
     assert outbound.normalize(text) == domain
 
 
-@pytest.mark.parametrize("text", ["", "exa mple.com", "*", "-x.com"])
+@pytest.mark.parametrize(
+    "text", ["", "exa mple.com", "*", "-x.com", "x.com:0", "x.com:99999", "x.com:a"]
+)
 def test_normalize_refuses_what_is_not_a_domain(text: str) -> None:
     with pytest.raises(cfg.ConfigError):
         outbound.normalize(text)
+
+
+def test_publishing_hosts_are_refused_until_allowed(config: cfg.Config) -> None:
+    lines = published(config)
+    for domain in ("upload.pypi.org", "test.pypi.org", "uploads.github.com"):
+        assert f"-{domain}" in lines
+    outbound.change(config, ["upload.pypi.org"], allow=True, global_=False)
+    assert "upload.pypi.org" in published(config)
+    assert "-upload.pypi.org" not in published(config)
 
 
 def test_allow_deny_and_layers(config: cfg.Config) -> None:

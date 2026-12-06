@@ -8,6 +8,12 @@ what agbox does not do yet, is in
 
 ## 2026-12-06
 
+- Changed: the sandbox starts with only the capabilities its setup needs, and a `docker exec` session gets none; started as another user than root (a `user:` in `agbox.local.yaml`), it refuses to start instead of running without its network rules.
+- Added: approving an `agbox.local.yaml` names each setting that takes a protection away (`privileged`, `cap_add`, the Docker socket, `network_mode: host`, `user`, `entrypoint`, `AGBOX_` variables, …), and the question says so.
+- Changed: with `outbound: strict`, the proxy refuses a TLS connection whose handshake asks for another site than the domain allowed, and listed domains are reachable on ports 443, 80 and 22 only; `agbox allow example.com:8443` adds a port.
+- Changed: the hosts packages are published to (`upload.pypi.org`, `test.pypi.org`, `uploads.github.com`) are refused by default; `agbox allow` lifts that.
+- Added: the sandbox may use at most three quarters of Docker's memory; raise it with `mem_limit` in `agbox.local.yaml`.
+- Added: your terminal's `TERM`, `TERM_PROGRAM`, `COLORTERM` and `LC_TERMINAL` reach the sandbox, so the agent recognises the terminal (Shift+Enter for a new line, colours).
 - Changed: changing `agent_settings` no longer rebuilds the sandbox image; the new settings apply at the next start, still read-only to the agent. `2859bc7`
 - Changed: with `outbound: strict`, the sandbox resolves only the names of its services and containers (and `host.docker.internal` with `host_access`); any other lookup is "not found", so DNS can no longer carry data out. The proxy no longer looks up a name off the outbound list unless it is a service's, so asking it for one can't either. Tools reach websites through the proxy as before.
 - Added: the sandbox runs at most 4096 processes, so a runaway agent can't freeze Docker; raise it with `pids_limit` in `agbox.local.yaml`.

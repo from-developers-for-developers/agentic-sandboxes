@@ -142,6 +142,9 @@ sign the agent in; both are kept for the next start.
   (`ssh_agent`), without the private key entering the sandbox.
 - **An unprivileged user** with your user and group ids, so the files it
   creates belong to you.
+- **Your terminal's name**: `TERM`, `TERM_PROGRAM`, `COLORTERM` and
+  `LC_TERMINAL` (with their versions) when set, so the agent's CLI recognises
+  the terminal (Shift+Enter for a new line, colours).
 - **Only the internet you allow, and never your machine**: `host.docker.internal`,
   the gateway of every network the sandbox joins (on Docker Desktop, a way to
   ports published on your machine), the local network and link-local and
@@ -166,7 +169,13 @@ sign the agent in; both are kept for the next start.
   the working tree (husky, pre-commit, lefthook) still run what the agent
   changed: review before committing.
 - **No way to become root**: the agent runs with no capabilities, no sudo, and
-  `no-new-privileges`, so it cannot change the firewall rule.
+  `no-new-privileges`, so it cannot change the firewall rule. Root itself
+  gets only the few capabilities setting the sandbox up takes, and a session
+  opened with `docker exec` none. Started any other way than as root (a
+  `user:` in `agbox.local.yaml`), the sandbox refuses to start rather than
+  run without its network rules.
+- **Bounded**: at most 4096 processes and three quarters of Docker's memory,
+  so a runaway build can't freeze Docker or the services beside it.
 
 ### agbox.yaml
 
@@ -308,11 +317,16 @@ With `outbound: strict` (the default), the sandbox reaches the internet only
 through a small proxy inside it, and only for domains on your list. The
 firewall lets nothing else out, so a tool that ignores the proxy fails rather
 than slips past it. HTTPS is not decrypted: the proxy sees which domain a
-connection is for, not what is sent.
+connection is for, not what is sent, and checks that the TLS handshake asks
+for that same domain, so a connection to an allowed server can't be turned to
+another site it hosts.
 
 The list ships with what an agent usually needs: Claude (`anthropic.com`,
 `claude.ai`, `claude.com`), the git hosts, GitHub downloads and the PHP, JS and
-Python package registries. A domain includes its subdomains.
+Python package registries. A domain includes its subdomains, on ports 443, 80
+and 22 (git over SSH); `agbox allow example.com:8443` adds another port. The
+hosts packages are published to (`upload.pypi.org`, `test.pypi.org`,
+`uploads.github.com`) are refused by default; `agbox allow` lifts that.
 
 ```console
 agbox domains                    # the list in effect here, and where each entry comes from
@@ -353,11 +367,16 @@ from the folder it is in. With global settings, it is
 it: compose gets the approved copy, never the folder's file. `${VAR}` in it
 takes values from your shell environment only, not from the folder's `.env`.
 
+Settings there that take a protection away (`privileged`, `cap_add`, the
+Docker socket, `network_mode: host`, `user`, `entrypoint`, an `AGBOX_`
+variable, …) are named when you approve them, and the question says so.
+
 ```yaml
 services:
   claude:
     environment:
       APP_ENV: testing
+    mem_limit: 16g      # more than three quarters of Docker's memory
     volumes:
       - type: bind
         source: /Users/me/Projects/shared-lib

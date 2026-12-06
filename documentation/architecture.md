@@ -44,10 +44,10 @@ All under `src/agentic_sandboxes/`:
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
 | `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings (mounted, not in the image), the git identity. |
 | `docker.py` | Talking to Docker: the base image (including `image: service:…`), networks, the services network, running containers, exposure warnings. |
-| `approval.py` | Approved copies of the settings, and the prompt when they changed; `shown` prints text the agent may have written with its control characters as visible codes. |
+| `approval.py` | Approved copies of the settings, and the prompt when they changed; `risks` names what `agbox.local.yaml` takes away (`privileged`, `cap_add`, a Docker socket, host namespaces, compose's `!reset` of `cap_drop`, …) before asking; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
-| `outbound.py` | The outbound list on the host: defaults, per-folder and global changes, and the effective list published for running sandboxes. |
-| `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. |
+| `outbound.py` | The outbound list on the host: defaults (and the upload hosts refused by default), per-folder and global changes, `domain:port` entries, and the effective list published for running sandboxes. |
+| `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. Listed domains on ports 443, 80 and 22 (others only as `domain:port`); on 443 the TLS ClientHello's SNI must name the domain asked for. |
 | `sshagent.py` | `ssh_agent` on the host: the allowed keys (public keys or fingerprints) and the agent's socket (`ssh_agent_socket`, `IdentityAgent`, `SSH_AUTH_SOCK`), refused inside the folder. |
 | `sandbox_ssh_agent.py` | The SSH agent filter inside the sandbox (standard library, Python 3.7), run as root with only `CAP_DAC_OVERRIDE`; copied into the image as `/usr/local/bin/agbox-ssh-agent`. Lists and signs with the allowed keys only. |
 | `detect.py` | What `agbox init` proposes: agents, the compose stack, secret-looking files. |
@@ -86,7 +86,9 @@ All under `src/agentic_sandboxes/`:
    only the proxy's user may leave), starts the proxy as its own user, with
    `ssh_agent` starts the SSH agent filter (the host agent's socket is mounted
    in a folder only root can enter), and then runs the agent as `agent` with
-   no capabilities and `no-new-privileges`. The entrypoint's shell stays the
+   no capabilities and `no-new-privileges`. Root has only the capabilities
+   this takes (`generate.capabilities`); started as anyone else, the
+   entrypoint refuses to go on. The entrypoint's shell stays the
    container's main process with the agent as its child: it ignores SIGIO
    (signal 29, which Compose can forward from macOS's SIGINFO), passes on
    `docker stop` (TERM) and a closed terminal (HUP), and exits with the
@@ -103,7 +105,7 @@ on every start:
 
 | File | What it is |
 | --- | --- |
-| `compose.<agent>.yaml` | The service: mounts, environment, networks, user, capabilities. `agbox.local.yaml` is merged over it. |
+| `compose.<agent>.yaml` | The service: mounts, environment (with this terminal's `TERM`, `TERM_PROGRAM`, … when set), networks, user, capabilities, process and memory limits. `agbox.local.yaml` is merged over it. |
 | `<agent>.Dockerfile` | The image recipe, ending in its `agbox.recipe` label. |
 | `setup.sh`, `entrypoint.sh`, `proxy.py`, `ssh_agent.py` | Copied into the image. |
 | `empty` | The empty file mounted over hidden files. |

@@ -37,7 +37,8 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
    paths do not run here.
 4. **The network.** `AGBOX_OUTBOUND` is `strict` or `open`. With `strict`,
    only the domains in `/run/agbox/outbound/domains` are reachable (each
-   covers its subdomains, `-` marks a refused one). Which registries, APIs and
+   covers its subdomains on ports 443, 80 and 22, `:PORT` adds a port, `-`
+   marks a refused one). Which registries, APIs and
    download hosts does the project need that are not listed? A refused request
    answers 403 "not on this sandbox's outbound list"; one quick request each is
    enough to confirm. With `strict`, only service names resolve

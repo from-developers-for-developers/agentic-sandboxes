@@ -62,6 +62,17 @@ def image_labels(name: str) -> dict[str, str] | None:
     return json.loads(result.stdout or "null") or {}
 
 
+def memory_total() -> int | None:
+    """The memory Docker's containers share (its VM's on macOS), in bytes;
+    None when Docker doesn't say."""
+    try:
+        result = _quiet(["docker", "info", "--format", "{{.MemTotal}}"])
+    except OSError:
+        return None
+    text = result.stdout.strip() if result.returncode == 0 else ""
+    return int(text) if text.isdigit() and int(text) > 0 else None
+
+
 def image_exists(name: str) -> bool:
     return _quiet(["docker", "image", "inspect", name]).returncode == 0
 

@@ -122,6 +122,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         dockerfile_text=None,
         networks=networks,
         gateways=docker.network_gateways(networks),
+        memory=docker.memory_total(),
     )
     files, dirs, replaced = generate.covered(config)
     hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])

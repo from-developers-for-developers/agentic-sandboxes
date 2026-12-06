@@ -42,6 +42,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "approve":
             for line in gitguard.unapproved(config, approval.store(config)):
                 print(f"agbox: approving what git would run: {line}")
+            for risk in approval.risks(config.texts.get(cfg.OVERRIDE_NAME)):
+                print(
+                    f"agbox: warning: {cfg.OVERRIDE_NAME} takes a protection away: "
+                    + approval.shown(risk)
+                )
             approval.approve(config)
             files, dirs, replaced = generate.covered(config)
             hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])

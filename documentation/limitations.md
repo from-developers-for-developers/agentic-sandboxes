@@ -11,9 +11,19 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **What the agent sees can leave through what it may reach.** The outbound
   list narrows that to known services (with `outbound: open`, to anywhere).
   An allowed domain is still a way out: with GitHub allowed, an agent with
-  credentials could push code there. Keep only what you could afford to lose
-  inside: hide secrets, give it a repository-scoped key, and don't sign it in
-  to services it doesn't need.
+  credentials could push code there, and those may be someone else's (a
+  token planted in a page or file it reads). Keep only what you could afford
+  to lose inside: hide secrets, give it a repository-scoped key, and don't
+  sign it in to services it doesn't need.
+- **The proxy checks the name a TLS connection asks for, not what is sent in
+  it.** A handshake for another site than the one allowed is refused, but the
+  site named inside the encrypted request is not seen: a shared server (a CDN)
+  that serves whatever that names could be asked for another of its sites.
+  Clients that hide the handshake's name (Encrypted Client Hello), and TLS
+  to a bare IP address on port 443, are refused. Only port 443 is checked:
+  on port 22, 80 or a port added with `agbox allow DOMAIN:PORT` the server
+  speaks first or the traffic needn't be TLS, so the connection is let through
+  to the allowed domain without looking at it.
 - **A Linux host's own addresses are reachable** where they are not in a
   local range: the gateways, `host.docker.internal` and the local ranges are
   blocked, but a Linux host's public address is the internet as far as the

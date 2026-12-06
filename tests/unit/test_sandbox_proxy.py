@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import socket
+import ssl
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -138,8 +139,8 @@ class Upstream:
 @pytest.fixture
 def proxy(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
     listed = tmp_path / "domains"
-    listed.write_text("localhost\n")
     upstream = Upstream()
+    listed.write_text(f"localhost:{upstream.port}\n")
 
     class Handler(sandbox_proxy.Handler):
         rules = sandbox_proxy.Rules(str(listed))
@@ -385,3 +386,91 @@ def test_the_dns_server_comes_from_resolv_conf(tmp_path: Path) -> None:
     conf.write_text("search lan\nnameserver 127.0.0.11\noptions ndots:0\n")
     assert sandbox_proxy.upstream_dns(str(conf)) == "127.0.0.11"
     assert sandbox_proxy.upstream_dns(str(tmp_path / "none")) == "127.0.0.11"
+
+
+def test_listed_domains_are_reachable_on_the_usual_ports_only(tmp_path: Path) -> None:
+    listed = tmp_path / "domains"
+    listed.write_text("github.com\napi.example.com:8443\n-github.com:22\n")
+    rules = sandbox_proxy.Rules(str(listed), ["172.30.0.0/16"])
+    assert rules.address("github.com", 443) == "github.com"
+    assert rules.address("github.com", 80) == "github.com"
+    assert rules.address("github.com", 22) is None  # denied on that port
+    assert rules.address("github.com", 8080) is None
+    assert rules.address("api.example.com", 8443) == "api.example.com"
+    assert rules.address("api.example.com", 443) is None  # only the port listed
+    with mock.patch.object(
+        socket, "getaddrinfo", return_value=[(0, 0, 0, "", ("172.30.0.5", 0))]
+    ):
+        assert rules.address("mysql", 3306) == "172.30.0.5"  # services: any port
+
+
+def test_a_port_off_the_list_is_named_in_the_refusal(
+    proxy: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = proxy
+    response = exchange(address, b"CONNECT localhost:9 HTTP/1.1\r\n\r\n")
+    assert response.startswith(b"HTTP/1.1 403")
+    assert b"agbox allow localhost:9" in response
+
+
+def client_hello(name: str | None) -> bytes:
+    """What a TLS client sends first, asking for `name`."""
+    context = ssl.create_default_context()
+    if name is None:
+        context.check_hostname = False
+    incoming, outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+    tls = context.wrap_bio(incoming, outgoing, server_hostname=name)
+    with pytest.raises(ssl.SSLWantReadError):
+        tls.do_handshake()
+    return outgoing.read()
+
+
+def records(hello: bytes, size: int) -> bytes:
+    """`hello` again, its handshake split over records of `size` bytes."""
+    body = hello[5:]
+    return b"".join(
+        hello[:3] + len(part).to_bytes(2, "big") + part
+        for part in (body[i : i + size] for i in range(0, len(body), size))
+    )
+
+
+def test_the_tls_server_name_is_read_from_the_client_hello() -> None:
+    hello = client_hello("PyPI.org")
+    assert sandbox_proxy.tls_server_name(hello) == "pypi.org"
+    assert sandbox_proxy.tls_server_name(records(hello, 40)) == "pypi.org"
+    assert sandbox_proxy.tls_server_name(client_hello(None)) is None
+    assert sandbox_proxy.tls_server_name(b"SSH-2.0-OpenSSH_9.6\r\n") is None
+    assert sandbox_proxy.tls_server_name(hello[:60]) is None  # cut short
+
+
+def test_a_client_hello_is_read_whole_even_in_pieces() -> None:
+    hello = records(client_hello("pypi.org"), 40)
+    a, b = socket.socketpair()
+    with a, b:
+        a.settimeout(5)
+        b.sendall(hello[20:])
+        assert sandbox_proxy.client_hello(a, hello[:20]) == hello
+        b.sendall(b"GET / HTTP/1.1\r\n")
+        assert sandbox_proxy.client_hello(a, b"") == b"GET / HTTP/1.1\r\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "passed"), [("localhost", True), ("example.com", False), (None, False)]
+)
+def test_a_tunnel_must_ask_tls_for_the_site_it_was_allowed(
+    proxy: tuple[tuple[str, int], Upstream], name: str | None, passed: bool
+) -> None:
+    address, upstream = proxy
+    hello = client_hello(name)
+    with mock.patch.object(sandbox_proxy, "HTTPS_PORT", upstream.port):
+        response = exchange(
+            address,
+            f"CONNECT localhost:{upstream.port} HTTP/1.1\r\n\r\n".encode() + hello,
+        )
+    assert response.startswith(b"HTTP/1.1 200")
+    for _ in range(100):
+        if upstream.requests:
+            break
+        threading.Event().wait(0.05)
+    # Refused: the upstream connection is closed before anything is sent.
+    assert [r for r in upstream.requests if r] == ([hello] if passed else [])

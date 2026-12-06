@@ -85,8 +85,9 @@ block_local() {
 # service names only (see agbox-proxy).
 start_proxy() {
   mkdir -p /run/agbox-proxy
-  chown agbox-proxy:agbox-proxy /run/agbox-proxy
+  # chmod while root owns it: root has CHOWN but not FOWNER.
   chmod 700 /run/agbox-proxy
+  chown agbox-proxy:agbox-proxy /run/agbox-proxy
   blocked=""
   if [ "${AGBOX_HOST_ACCESS:-0}" != 1 ]; then
     blocked="$( (blocked_ips 4; has_ipv6 && blocked_ips 6) | sort -u | tr '\n' ' ')"
@@ -179,10 +180,17 @@ if [ "$(id -u)" = 0 ]; then
   if [ -n "${AGBOX_SSH_AGENT_KEYS:-}" ]; then
     start_ssh_agent
   fi
-  exec setpriv --reuid=agent --regid="$(id -g agent)" --init-groups \
+  AGBOX_SET_UP=1 exec setpriv --reuid=agent --regid="$(id -g agent)" --init-groups \
     --inh-caps=-all --bounding-set=-all \
     -- /usr/local/bin/agbox-entrypoint "$@"
 fi
+# Fail closed: started as another user (say, `user:` in agbox.local.yaml), the
+# network rules and the proxy above were never set up.
+if [ "${AGBOX_SET_UP:-}" != 1 ]; then
+  echo "agbox: the sandbox must start as root to set up its network; not starting" >&2
+  exit 1
+fi
+unset AGBOX_SET_UP
 
 if [ -f @SSH_KEY_TARGET@ ] || [ -n "${AGBOX_SSH_AGENT_KEYS:-}" ] ||
   [ "${AGBOX_OUTBOUND:-open}" = strict ]; then

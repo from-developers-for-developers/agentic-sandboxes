@@ -99,7 +99,8 @@ def test_blocks_host_by_default_and_never_gains_privileges(root: Path) -> None:
     assert service["user"] == "0:0"
     assert service["security_opt"] == ["no-new-privileges:true"]
     assert service["pids_limit"] == generate.PIDS_LIMIT == 4096
-    assert service["cap_add"] == ["NET_ADMIN"]
+    assert service["cap_drop"] == ["ALL"]
+    assert "NET_ADMIN" in service["cap_add"]
     assert service["environment"]["AGBOX_HOST_ACCESS"] == "0"
     # Scripts tell the sandbox from the host by it (documentation/AGBOX.md).
     assert service["environment"]["AGBOX"] == "1"
@@ -125,8 +126,72 @@ def test_agboxs_skills_are_mounted_read_only_and_copied_for_the_agent(
 def test_host_access_skips_the_block(root: Path) -> None:
     _, doc = compose(root, host_access=True, outbound="open")
     service = doc["services"]["claude"]
-    assert "cap_add" not in service
+    # Only switching to the agent user: no firewall, no proxy.
+    assert service["cap_drop"] == ["ALL"]
+    assert service["cap_add"] == ["SETUID", "SETGID", "SETPCAP"]
     assert service["environment"]["AGBOX_HOST_ACCESS"] == "1"
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        (
+            {},
+            {"SETUID", "SETGID", "SETPCAP", "NET_ADMIN", "NET_RAW", "CHOWN"}
+            | {"DAC_OVERRIDE"},
+        ),
+        (
+            {"outbound": "open"},
+            {"SETUID", "SETGID", "SETPCAP", "NET_ADMIN", "NET_RAW"},
+        ),
+        (
+            {"outbound": "open", "host_access": True, "ssh_agent": ["k.pub"]},
+            {"SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE"},
+        ),
+    ],
+)
+def test_root_gets_only_the_capabilities_its_setup_needs(
+    root: Path, settings: dict[str, Any], expected: set[str]
+) -> None:
+    config = cfg.load(root)
+    for key, value in settings.items():
+        setattr(config, key, value)
+    assert set(generate.capabilities(config)) == expected
+    # Never the ones Docker gives by default for nothing agbox does.
+    assert not {"MKNOD", "SYS_CHROOT", "KILL", "FSETID"} & expected
+
+
+def test_memory_is_limited_to_a_share_of_dockers(root: Path) -> None:
+    config = cfg.load(root)
+    path = generate.write_all(
+        config, CLAUDE, None, networks=[], git_identity={}, memory=8 * 2**30
+    )
+    assert yaml.safe_load(path.read_text())["services"]["claude"]["mem_limit"] == (
+        "6144m"
+    )
+    path = generate.write_all(config, CLAUDE, None, networks=[], git_identity={})
+    assert "mem_limit" not in yaml.safe_load(path.read_text())["services"]["claude"]
+
+
+def test_the_terminal_is_named_to_the_agent(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TERM", "xterm-256color")
+    monkeypatch.setenv("TERM_PROGRAM", "iTerm.app")
+    monkeypatch.delenv("COLORTERM", raising=False)
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "x")
+    _, doc = compose(root)
+    environment = doc["services"]["claude"]["environment"]
+    assert environment["TERM"] == "xterm-256color"
+    assert environment["TERM_PROGRAM"] == "iTerm.app"
+    assert "COLORTERM" not in environment
+    assert "AWS_SECRET_ACCESS_KEY" not in environment
+
+
+def test_the_entrypoint_refuses_to_start_without_its_root_setup() -> None:
+    entrypoint = generate.ENTRYPOINT_SH
+    assert "AGBOX_SET_UP=1 exec setpriv --reuid=agent" in entrypoint
+    assert 'if [ "${AGBOX_SET_UP:-}" != 1 ]; then' in entrypoint
 
 
 def test_strict_outbound_goes_through_the_proxy_with_the_list_read_only(
@@ -142,7 +207,7 @@ def test_strict_outbound_goes_through_the_proxy_with_the_list_read_only(
         bind(outbound.published_dir(config), "/run/agbox/outbound")
         in (service["volumes"])
     )
-    assert service["cap_add"] == ["NET_ADMIN"]
+    assert "NET_ADMIN" in service["cap_add"]
 
 
 def test_open_outbound_has_no_proxy(root: Path) -> None:

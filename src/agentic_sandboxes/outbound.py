@@ -41,7 +41,18 @@ DEFAULTS = (
     "pypi.org",
     "pythonhosted.org",
 )
+# Shipped refusals: where packages are published, not fetched from. An agent
+# handed someone's token could otherwise publish what it read. `agbox allow`
+# lifts one.
+DEFAULT_DENIED = (
+    "upload.pypi.org",
+    "test.pypi.org",
+    "uploads.github.com",
+)
 MOUNT_TARGET = "/run/agbox/outbound"
+# The ports the proxy allows without one in the list (sandbox_proxy.USUAL_PORTS).
+USUAL_PORTS = ("80", "443", "22")
+MAX_PORT = 65535
 DOMAIN = re.compile(
     r"(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9][a-z0-9-]*[a-z0-9]|[a-z0-9-]+"
 )
@@ -64,17 +75,23 @@ def normalize(text: str) -> str:
     """A domain from what people paste.
 
     `https://API.Example.com:443/x` -> `api.example.com`,
-    `*.example.com` -> `example.com`."""
+    `*.example.com` -> `example.com`, `example.com:8443` stays (a port the
+    proxy does not allow by itself)."""
     value = text.strip().lower()
     value = re.sub(r"^[a-z][a-z0-9+.-]*://", "", value)
     value = value.split("/", 1)[0].split("@")[-1]
+    port = ""
     if value.startswith("["):
         value = value[1:].split("]", 1)[0]
     elif value.count(":") == 1:
-        value = value.split(":", 1)[0]
+        value, port = value.split(":", 1)
     value = value.removeprefix("*.").strip(".")
     if not DOMAIN.fullmatch(value) and not _is_ip(value):
         raise ConfigError(f"`{text}` is not a domain")
+    if port and not (port.isdigit() and 0 < int(port) <= MAX_PORT):
+        raise ConfigError(f"`{text}`: `{port}` is not a port")
+    if port and port.lstrip("0") not in USUAL_PORTS and not _is_ip(value):
+        return f"{value}:{int(port)}"
     return value
 
 
@@ -150,7 +167,7 @@ def change(
 def effective(config: Config) -> tuple[dict[str, str], dict[str, str]]:
     """(allowed, denied), each domain -> where it comes from."""
     allowed = {d: "default" for d in DEFAULTS}
-    denied: dict[str, str] = {}
+    denied = {d: "default" for d in DEFAULT_DENIED}
     for global_, source in ((True, "global"), (False, "this folder")):
         for domain, allow in _read(_list_file(config, global_)).items():
             if allow:

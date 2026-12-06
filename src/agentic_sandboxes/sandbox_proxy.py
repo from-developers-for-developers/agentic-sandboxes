@@ -8,7 +8,12 @@ the list mounted read-only at /run/agbox/outbound/domains. That list is
 re-read whenever it changes, so `agbox allow` on the host applies at once.
 
 HTTPS is not decrypted: the proxy sees the domain a connection is for, not
-what is sent. Standard library only; it runs on whatever Python the image has.
+what is sent; it checks that the TLS handshake names that same domain, so a
+connection to an allowed server can't ask it for another site it hosts.
+Listed domains are reachable on the usual ports (443, 80 and 22, for git over
+SSH) only; a line `example.com:8443` adds another port. The sandbox's own
+services are reachable on any port. Standard library only; it runs on whatever
+Python the image has.
 
 It also answers the sandbox's DNS lookups (the firewall sends every other
 user's DNS traffic to it): only names of one label, the sandbox's services
@@ -56,6 +61,16 @@ HOP_HEADERS = (
     "proxy-authorization:",
 )
 HTTP_PORT = 80
+HTTPS_PORT = 443
+# The ports a listed domain is reachable on without a port of its own.
+USUAL_PORTS = frozenset((HTTPS_PORT, HTTP_PORT, 22))
+# A TLS handshake record, and the handshake message that opens one.
+TLS_HANDSHAKE = 0x16
+TLS_CLIENT_HELLO = 0x01
+TLS_SERVER_NAME = 0x0000
+TLS_RECORD_HEADER = 5
+# A handshake message's type and length.
+TLS_MESSAGE_HEADER = 4
 DNS_LISTEN = ("127.0.0.1", 3053)
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
@@ -69,9 +84,11 @@ HOST_NAMES = ("host.docker.internal", "gateway.docker.internal")
 class Rules:
     """The allowed and denied domains, reloaded when the list file changes.
 
-    A line `example.com` allows it and its subdomains; `-gist.example.com`
-    denies that name and its subdomains even when a parent is allowed. Hosts
-    that resolve into the sandbox's own networks (its services) are allowed.
+    A line `example.com` allows it and its subdomains on the usual ports;
+    `example.com:8443` on that port too; `-gist.example.com` denies that name
+    and its subdomains (on every port, or with `:port` on that one) even when a
+    parent is allowed. Hosts that resolve into the sandbox's own networks (its
+    services) are allowed on any port.
     """
 
     def __init__(
@@ -82,8 +99,9 @@ class Rules:
         # The host and the networks' gateways: never, even in a local network.
         self.blocked = {ipaddress.ip_address(ip) for ip in blocked}
         self.stamp: tuple[int, int, int] | None = None
-        self.allowed: frozenset[str] = frozenset()
-        self.denied: frozenset[str] = frozenset()
+        # (domain, port); port 0: the usual ports (allowed) or every port (denied).
+        self.allowed: frozenset[tuple[str, int]] = frozenset()
+        self.denied: frozenset[tuple[str, int]] = frozenset()
         self.lock = threading.Lock()
 
     def reload(self) -> None:
@@ -94,8 +112,8 @@ class Rules:
             stamp = None
         if stamp == self.stamp:
             return
-        allowed: set[str] = set()
-        denied: set[str] = set()
+        allowed: set[tuple[str, int]] = set()
+        denied: set[tuple[str, int]] = set()
         if stamp is not None:
             try:
                 lines = Path(self.path).read_text(encoding="utf-8").splitlines()
@@ -105,7 +123,9 @@ class Rules:
                 line = line.strip().lower().rstrip(".")
                 if not line or line.startswith("#"):
                     continue
-                (denied if line.startswith("-") else allowed).add(line.lstrip("-"))
+                entry = _entry(line.lstrip("-"))
+                if entry is not None:
+                    (denied if line.startswith("-") else allowed).add(entry)
         with self.lock:
             self.allowed, self.denied, self.stamp = (
                 frozenset(allowed),
@@ -113,15 +133,18 @@ class Rules:
                 stamp,
             )
 
-    def address(self, host: str) -> str | None:
-        """Where to connect for `host`, or None when it is not allowed."""
+    def address(self, host: str, port: int = HTTPS_PORT) -> str | None:
+        """Where to connect for `host` on `port`, or None when it is not allowed."""
         self.reload()
         host = host.lower().rstrip(".")
         if not host:
             return None
-        if _matches(host, self.denied):
+        if any(p in (0, port) and _matches(host, (d,)) for d, p in self.denied):
             return None
-        if _matches(host, self.allowed):
+        if any(
+            (p == port or (p == 0 and port in USUAL_PORTS)) and _matches(host, (d,))
+            for d, p in self.allowed
+        ):
             return host
         # A service of the sandbox (e.g. `mysql`), asked for through the proxy.
         # Connect to the address checked here, never to a second lookup.
@@ -140,6 +163,16 @@ class Rules:
             if any(ip in net for net in self.local):
                 return str(ip)
         return None
+
+
+def _entry(line: str) -> tuple[str, int] | None:
+    """`example.com` or `example.com:8443` from the list, as (domain, port)."""
+    domain, sep, port = line.partition(":")
+    if not sep:
+        return domain, 0
+    if not port.isdigit() or not 0 < int(port) <= MAX_PORT:
+        return None  # an IPv6 address or a typo: not a rule
+    return domain, int(port)
 
 
 def _is_address(host: str) -> bool:
@@ -240,14 +273,23 @@ class Handler(socketserver.BaseRequestHandler):
                 self.reply(400, "bad Content-Length")
                 return
 
-        address = self.rules.address(host)
+        address = self.rules.address(host, port)
         if address is None:
-            self.log_blocked(host)
-            self.reply(
-                403,
-                f"{host} is not on this sandbox's outbound list. "
-                f"On your machine: agbox allow {host}",
-            )
+            # Off the usual ports, allowing the bare domain would not help.
+            if port in USUAL_PORTS:
+                self.log_blocked(host)
+                self.reply(
+                    403,
+                    f"{host} is not on this sandbox's outbound list. "
+                    f"On your machine: agbox allow {host}",
+                )
+            else:
+                self.log_blocked(f"{host}:{port}")
+                self.reply(
+                    403,
+                    f"port {port} of {host} is not on this sandbox's outbound "
+                    f"list. On your machine: agbox allow {host}:{port}",
+                )
             return
         try:
             upstream = socket.create_connection((address, port), timeout=15)
@@ -259,6 +301,18 @@ class Handler(socketserver.BaseRequestHandler):
         try:
             if tunnel:
                 client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+                if port == HTTPS_PORT:
+                    client.settimeout(30)
+                    rest = client_hello(client, rest)
+                    client.settimeout(None)
+                    named = tls_server_name(rest)
+                    if named != host.lower().rstrip("."):
+                        # The server would serve the site the handshake names,
+                        # not the one checked here.
+                        self.log_blocked(f"{host} (TLS for {named or 'no name'})")
+                        client.close()
+                        upstream.close()
+                        return
                 if rest:
                     upstream.sendall(rest)
             else:
@@ -302,6 +356,103 @@ class Handler(socketserver.BaseRequestHandler):
         with self.log_lock, contextlib.suppress(OSError):  # noqa: SIM117
             with Path(BLOCKED_LOG).open("a", encoding="utf-8") as handle:
                 handle.write(f"{int(time.time())} {host}\n")
+
+
+def client_hello(client: socket.socket, start: bytes) -> bytes:
+    """What the client sends first, read until its TLS ClientHello is whole
+    (it may span records). Returns what was read; anything that isn't a TLS
+    handshake is returned as soon as that is clear."""
+    data = start
+    while len(data) <= HEAD_LIMIT:
+        needed = _hello_length(data)
+        if needed is None or len(data) >= needed:
+            break
+        chunk = client.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    return data
+
+
+def _handshake(data: bytes) -> tuple[bytes, int] | None:
+    """The handshake bytes in the TLS records `data` starts with, and where the
+    last whole record ends; None when `data` does not start with one."""
+    body = b""
+    offset = 0
+    while len(data) >= offset + TLS_RECORD_HEADER:
+        if data[offset] != TLS_HANDSHAKE:
+            return None if offset == 0 else (body, offset)
+        length = int.from_bytes(data[offset + 3 : offset + 5], "big")
+        if len(data) < offset + TLS_RECORD_HEADER + length:
+            break
+        body += data[offset + TLS_RECORD_HEADER : offset + TLS_RECORD_HEADER + length]
+        offset += TLS_RECORD_HEADER + length
+    if data[:1] and data[0] != TLS_HANDSHAKE:
+        return None
+    return body, offset
+
+
+def _hello_length(data: bytes) -> int | None:
+    """How many bytes `data` must hold for the ClientHello to be whole, as far
+    as it tells (more may be asked for again); None when it is not one."""
+    found = _handshake(data)
+    if found is None:
+        return None
+    body, offset = found
+    if len(body) >= TLS_MESSAGE_HEADER:
+        if body[0] != TLS_CLIENT_HELLO:
+            return None
+        if len(body) >= TLS_MESSAGE_HEADER + int.from_bytes(body[1:4], "big"):
+            return offset
+    # The next record: its header, then its body once the header is in.
+    if len(data) < offset + TLS_RECORD_HEADER:
+        return offset + TLS_RECORD_HEADER
+    return (
+        offset
+        + TLS_RECORD_HEADER
+        + int.from_bytes(data[offset + 3 : offset + 5], "big")
+    )
+
+
+def tls_server_name(data: bytes) -> str | None:
+    """The host name a TLS ClientHello asks for (its SNI), lower case without
+    a trailing dot; None when `data` is not one or names no host."""
+    found = _handshake(data)
+    if found is None:
+        return None
+    body = found[0]
+    try:
+        if body[0] != TLS_CLIENT_HELLO:
+            return None
+        end = TLS_MESSAGE_HEADER + int.from_bytes(body[1:4], "big")
+        at = TLS_MESSAGE_HEADER + 2 + 32  # version, random
+        at += 1 + body[at]  # session id
+        at += 2 + int.from_bytes(body[at : at + 2], "big")  # cipher suites
+        at += 1 + body[at]  # compression methods
+        extensions_end = at + 2 + int.from_bytes(body[at : at + 2], "big")
+        at += 2
+        if extensions_end > end or end > len(body):
+            return None
+        while at + 4 <= extensions_end:
+            kind = int.from_bytes(body[at : at + 2], "big")
+            size = int.from_bytes(body[at + 2 : at + 4], "big")
+            at += 4
+            if kind == TLS_SERVER_NAME:
+                names_end = at + 2 + int.from_bytes(body[at : at + 2], "big")
+                at += 2
+                while at + 3 <= names_end:
+                    name_type = body[at]
+                    name_length = int.from_bytes(body[at + 1 : at + 3], "big")
+                    at += 3
+                    if name_type == 0:
+                        name = body[at : at + name_length].decode("ascii")
+                        return name.lower().rstrip(".") or None
+                    at += name_length
+                return None
+            at += size
+    except (IndexError, UnicodeDecodeError):
+        return None
+    return None
 
 
 def _fields(header_lines: Iterable[str]) -> dict[str, str]:

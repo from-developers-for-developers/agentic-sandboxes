@@ -54,9 +54,13 @@ agent.
 
 **agbox runs Docker for you.** It builds images, creates networks, connects
 the services you list to the sandbox's network, and runs containers, all
-named after the folder and a hash of its path. The container gets
-`NET_ADMIN` only to set its firewall rules before the agent starts without
-it.
+named after the folder and a hash of its path. The container drops every
+capability but the few its setup as root takes (switching user, and
+`NET_ADMIN` for the firewall rules, with the proxy or the SSH agent filter
+changing folder owners); the agent and a `docker exec` session as `agent`
+get none. Settings in `agbox.local.yaml` that take a protection away
+(`privileged`, `cap_add`, the Docker socket, host namespaces, …) are named
+when you approve them.
 
 **agbox makes no network requests of its own.** The sandbox reaches what you
 allow it to; building the image fetches the agent's CLI and the packages your
@@ -68,7 +72,7 @@ nothing into the folder except `agbox.yaml` (and `.gitignore`, when `agbox
 init` asks you). None of them holds the contents of a hidden file.
 
 **Dependencies.** One runtime dependency, `PyYAML`, with no transitive
-dependencies of its own. YAML is parsed with `safe_load` everywhere. The
+dependencies of its own. YAML is parsed with PyYAML's safe loader everywhere. The
 proxy inside the sandbox uses the standard library only. CI audits the
 installed set against known advisories on every run, and its GitHub Actions
 are pinned to commit SHAs rather than movable tags.
