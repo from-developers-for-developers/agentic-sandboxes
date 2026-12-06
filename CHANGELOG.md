@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-06
 
+- Changed: a hidden file whose name has too many spellings now says why in plain words and which folder to add to `hidden` instead (e.g. `/config/`).
 - Added: on a folder's first start, and after its settings change, the agent begins with `/agbox-self-analysis`: it checks the sandbox has what the project needs and tells you what to add to `agbox.yaml`, and why; `self_analysis: false` turns it off.
 - Added: `AGBOX=1` is set in the sandbox, so your project's scripts can tell it from your machine; documentation/AGBOX.md is a page to copy into your project that tells your agent and scripts what is different there.
 - Fixed: a hidden file the agent moves out of cover (say, by renaming its folder to `node_modules`) now stops the next start; `agbox approve` accepts a move of your own.

@@ -20,6 +20,7 @@ from __future__ import annotations
 import functools
 import itertools
 import math
+import os
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -86,7 +87,7 @@ def case_insensitive(path: Path) -> bool:
     return False
 
 
-def cover(paths: list[Path]) -> dict[Path, list[Path]]:
+def cover(paths: list[Path], root: Path | None = None) -> dict[Path, list[Path]]:
     """For each existing file in `paths` on a case-insensitive filesystem,
     every other spelling of it, sorted; refuses names with too many."""
     result: dict[Path, list[Path]] = {}
@@ -98,12 +99,10 @@ def cover(paths: list[Path]) -> dict[Path, list[Path]]:
             continue
         number = count(path.name)
         if number > MAX_PER_FILE:
-            raise ConfigError(_too_many(path, f"{number} spellings"))
+            raise ConfigError(_too_many(path, root, number))
         total += number
         if total > MAX_TOTAL:
-            raise ConfigError(
-                _too_many(path, f"more than {MAX_TOTAL} spellings in all")
-            )
+            raise ConfigError(_too_many(path, root, None))
         result[path] = [
             path.with_name(other)
             for other in spellings(path.name)
@@ -112,24 +111,49 @@ def cover(paths: list[Path]) -> dict[Path, list[Path]]:
     return result
 
 
-def _too_many(path: Path, why: str) -> str:
+def _too_many(path: Path, root: Path | None, number: int | None) -> str:
+    """Why `path` can't be hidden, and what to hide instead. `number`: its
+    own spellings; None when the total ran over."""
+    shown = os.path.relpath(path, root) if root else str(path)
+    if number is not None:
+        why = (
+            f"each of its {number} spellings ({path.name.upper()}, "
+            f"{path.name.capitalize()}, …) would need hiding, more than the "
+            f"{MAX_PER_FILE} agbox allows for one file"
+        )
+    else:
+        why = (
+            "every spelling of every hidden file needs hiding, and with this "
+            f"one they are more than the {MAX_TOTAL} agbox allows in all"
+        )
     message = (
-        f"not started: {path} must be covered under every spelling, because "
-        f"this folder ignores case (`{path.name.upper()}` opens the same file), "
-        f"and its name has too many ({why}). "
+        f"not started: {shown} can't be hidden: this disk ignores case, so {why}. "
     )
     installed = _installed_folder(path)
     if installed is not None:
-        return message + (
-            f"It is in `{installed}`, installed code: add `{installed.name}/` to "
-            "`hidden` to hide that folder whole (folders are covered whatever "
-            "their name), or keep the project on a case-sensitive APFS volume "
-            "(Disk Utility), which is the safest"
+        hint = (
+            f"It is in installed code: add `{installed.name}/` to `hidden` to "
+            "hide that whole folder, which works for any name inside"
         )
-    return message + (
-        "Move it into a hidden folder (folders are covered whatever their "
-        "name), give it a shorter name, or keep the project on a "
-        "case-sensitive APFS volume (Disk Utility), which is the safest"
+    elif root is not None and path.parent != root:
+        folder = os.path.relpath(path.parent, root)
+        hint = (
+            f"Hide its folder instead, which works for any name inside: add "
+            f"`/{folder}/` to `hidden`, or move the file into a folder of its "
+            "own and hide that"
+        )
+    else:
+        hint = (
+            "Move it into a folder of its own, e.g. `secrets/`, and hide that: "
+            "a hidden folder works for any name inside"
+        )
+    return (
+        message
+        + hint
+        + (
+            ". Or keep the project on a case-sensitive APFS volume (Disk Utility), "
+            "where one mount covers a file"
+        )
     )
 
 

@@ -142,10 +142,15 @@ def test_a_conda_environment_is_not_searched(tmp_path: Path) -> None:
 def test_too_many_spellings_under_installed_code_names_the_folder(
     tmp_path: Path,
 ) -> None:
+    root = tmp_path / "proj"
     path = touch(tmp_path, "proj/node_modules/pkg/certificates.pem")
-    message = spellings._too_many(path, "512 spellings")
+    message = spellings._too_many(path, root, 512)
     assert "add `node_modules/` to `hidden`" in message
-    other = touch(tmp_path, "proj/certs/certificates.pem")
-    message = spellings._too_many(other, "512 spellings")
-    assert "Move it into a hidden folder" in message
-    assert "to `hidden` to hide that folder" not in message
+    other = touch(tmp_path, "proj/config/certs/server.pem")
+    message = spellings._too_many(other, root, 768)
+    assert message.startswith("not started: config/certs/server.pem can't be hidden")
+    assert "768 spellings (SERVER.PEM, Server.pem, …)" in message
+    assert "add `/config/certs/` to `hidden`" in message
+    top = touch(tmp_path, "proj/server.pem")
+    assert "e.g. `secrets/`" in spellings._too_many(top, root, 768)
+    assert "in all" in spellings._too_many(top, root, None)

@@ -106,7 +106,10 @@ def test_a_name_with_too_many_spellings_is_refused_with_advice(
 ) -> None:
     root = project(tmp_path)
     touch(root, "server.key")
-    with pytest.raises(cfg.ConfigError, match="hidden folder.*case-sensitive APFS"):
+    with pytest.raises(
+        cfg.ConfigError,
+        match="server.key can.t be hidden.*e.g. `secrets/`.*case-sensitive APFS",
+    ):
         volumes(root)
 
 

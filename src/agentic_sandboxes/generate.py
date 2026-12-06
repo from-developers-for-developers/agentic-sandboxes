@@ -252,7 +252,9 @@ def compose_yaml(
     # covers one: cover them all (see spellings.py). Folders need no more
     # than one. agbox.yaml and agbox.local.yaml need none: a write under any
     # spelling changes their content, which approval catches.
-    others = spellings.cover(sorted({*files, *replaced, *protected} - set(dirs)))
+    others = spellings.cover(
+        sorted({*files, *replaced, *protected} - set(dirs)), config.root
+    )
 
     def over(target: Path, source: str) -> list[dict]:
         return [
