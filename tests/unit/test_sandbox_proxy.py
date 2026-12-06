@@ -263,3 +263,110 @@ def test_the_proxy_stays_valid_python_3_7() -> None:
         if isinstance(node, ast.With) and len(node.items) > 1:
             head = lines[node.lineno - 1].strip()
             assert not head.startswith("with ("), f"line {node.lineno}: {head}"
+
+
+def _query(name: str, flags: int = 0x0100, questions: int = 1) -> bytes:
+    """A DNS query for `name` (type A), recursion desired."""
+    labels = b"".join(
+        len(part).to_bytes(1, "big") + part.encode() for part in name.split(".") if part
+    )
+    return (
+        b"\x12\x34"
+        + flags.to_bytes(2, "big")
+        + questions.to_bytes(2, "big")
+        + bytes(6)
+        + labels
+        + b"\x00\x00\x01\x00\x01"
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "host_access", "allowed"),
+    [
+        ("mysql", False, True),
+        ("app-db_1", False, True),
+        ("MySQL", False, True),
+        ("github.com", False, False),  # the proxy resolves what it connects to
+        ("c2VjcmV0.attacker.example", False, False),  # data in a lookup
+        ("host.docker.internal", False, False),
+        ("host.docker.internal", True, True),
+        ("gateway.docker.internal", True, True),
+        ("attacker.example", True, False),
+        ("-x", False, False),
+        ("", False, False),
+    ],
+)
+def test_only_service_names_are_looked_up(
+    name: str, host_access: bool, allowed: bool
+) -> None:
+    assert sandbox_proxy.dns_allowed(name.lower(), host_access) is allowed
+
+
+def test_a_refused_lookup_gets_no_such_name() -> None:
+    query = _query("secret.attacker.example")
+    question = sandbox_proxy.dns_question(query)
+    assert question == ("secret.attacker.example", len(query))
+    answer = sandbox_proxy.Dns("192.0.2.1", host_access=False).answer(query, tcp=False)
+    assert answer is not None
+    assert answer[:2] == b"\x12\x34"  # the query's id
+    flags = int.from_bytes(answer[2:4], "big")
+    assert flags & 0x8000 and flags & 0x0100 and flags & 0xF == 3  # NXDOMAIN
+    assert answer[4:12] == b"\x00\x01" + bytes(6)
+    assert answer[12:] == query[12:]  # the question, echoed
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        b"",
+        b"\x00" * 11,
+        _query("mysql", flags=0x8100),  # a response, not a query
+        _query("mysql", flags=0x2900),  # opcode 5 (update)
+        _query("mysql", questions=2),
+        _query("mysql")[:-3],  # cut off
+        _query("mysql")[:12] + b"\xc0\x0c" + b"\x00\x01\x00\x01",  # a pointer
+    ],
+)
+def test_anything_but_a_plain_query_is_dropped(message: bytes) -> None:
+    assert sandbox_proxy.dns_question(message) is None
+    assert (
+        sandbox_proxy.Dns("192.0.2.1", host_access=False).answer(message, tcp=False)
+        is None
+    )
+
+
+@pytest.mark.parametrize("tcp", [False, True])
+def test_an_allowed_lookup_is_asked_of_the_sandboxs_dns_server(tcp: bool) -> None:
+    kind = socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM
+    server = socket.socket(socket.AF_INET, kind)
+    server.bind(("127.0.0.1", 0))
+    if tcp:
+        server.listen(1)
+
+    def reply() -> None:
+        if tcp:
+            conn, _ = server.accept()
+            length = int.from_bytes(conn.recv(2), "big")
+            data = conn.recv(length)
+            answer = b"ANSWER:" + data
+            conn.sendall(len(answer).to_bytes(2, "big") + answer)
+            conn.close()
+        else:
+            data, peer = server.recvfrom(512)
+            server.sendto(b"ANSWER:" + data, peer)
+
+    thread = threading.Thread(target=reply)
+    thread.start()
+    query = _query("mysql")
+    dns = sandbox_proxy.Dns("127.0.0.1", False, server.getsockname()[1])
+    answer = dns.answer(query, tcp=tcp)
+    thread.join(5)
+    server.close()
+    assert answer == b"ANSWER:" + query
+
+
+def test_the_dns_server_comes_from_resolv_conf(tmp_path: Path) -> None:
+    conf = tmp_path / "resolv.conf"
+    conf.write_text("search lan\nnameserver 127.0.0.11\noptions ndots:0\n")
+    assert sandbox_proxy.upstream_dns(str(conf)) == "127.0.0.11"
+    assert sandbox_proxy.upstream_dns(str(tmp_path / "none")) == "127.0.0.11"

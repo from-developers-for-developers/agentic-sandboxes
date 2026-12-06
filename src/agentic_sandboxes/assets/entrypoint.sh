@@ -81,7 +81,8 @@ block_local() {
 
 # Strict outbound: the proxy runs as its own user, and only that user may
 # connect beyond the sandbox's own networks (and, with host access, the host
-# and local network). DNS keeps working, so service names resolve.
+# and local network). It also answers everyone else's DNS lookups, for
+# service names only (see agbox-proxy).
 start_proxy() {
   mkdir -p /run/agbox-proxy
   chown agbox-proxy:agbox-proxy /run/agbox-proxy
@@ -108,8 +109,16 @@ only_through_proxy() {
     fi
     $cmd -N AGBOX_OUT 2>/dev/null || $cmd -F AGBOX_OUT
     $cmd -C OUTPUT -j AGBOX_OUT 2>/dev/null || $cmd -A OUTPUT -j AGBOX_OUT
-    $cmd -A AGBOX_OUT -o lo -j RETURN
     $cmd -A AGBOX_OUT -m owner --uid-owner agbox-proxy -j RETURN
+    # DNS is the proxy's (redirected to it below): the DNS server itself, on
+    # any port, and any other server's port 53 are refused.
+    for ns in $(awk '/^nameserver/{print $2}' /etc/resolv.conf); do
+      case $ns in *:*) [ $family = 6 ] || continue ;; *) [ $family = 4 ] || continue ;; esac
+      $cmd -A AGBOX_OUT -d "$ns" -j REJECT
+    done
+    $cmd -A AGBOX_OUT -p udp --dport 53 -j REJECT
+    $cmd -A AGBOX_OUT -p tcp --dport 53 -j REJECT
+    $cmd -A AGBOX_OUT -o lo -j RETURN
     for net in $(ip -o -$family addr show scope global | awk '{print $4}'); do
       $cmd -A AGBOX_OUT -d "$net" -j RETURN
     done
@@ -125,6 +134,14 @@ only_through_proxy() {
     fi
     $cmd -A AGBOX_OUT -j REJECT
   done
+  # Every DNS query but the proxy's goes to the proxy, before Docker's own
+  # rule for its DNS server sends it on.
+  iptables -t nat -N AGBOX_DNS 2>/dev/null || iptables -t nat -F AGBOX_DNS
+  iptables -t nat -C OUTPUT -j AGBOX_DNS 2>/dev/null ||
+    iptables -t nat -I OUTPUT 1 -j AGBOX_DNS
+  iptables -t nat -A AGBOX_DNS -m owner --uid-owner agbox-proxy -j RETURN
+  iptables -t nat -A AGBOX_DNS -p udp --dport 53 -j REDIRECT --to-ports @DNS_PORT@
+  iptables -t nat -A AGBOX_DNS -p tcp --dport 53 -j REDIRECT --to-ports @DNS_PORT@
 }
 
 # ssh_agent: the host's agent socket is mounted in a folder only root may

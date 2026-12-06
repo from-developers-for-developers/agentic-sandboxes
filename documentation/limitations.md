@@ -20,8 +20,15 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   sandbox can tell. With `outbound: strict` the proxy still decides where it
   may connect; with `outbound: open` a service listening on that address can
   be reached.
-- **DNS lookups are not filtered**, so names resolve, and a determined agent
-  could leak small amounts of data through lookups.
+- **DNS lookups are filtered only with `outbound: strict`.** There, the
+  sandbox resolves only one-label names (its services and containers) and,
+  with `host_access`, `host.docker.internal`; the proxy resolves the domains
+  it connects to. A program that looks a name up itself instead of using the
+  proxy finds nothing. Those one-label lookups still go to Docker's DNS, and
+  one it doesn't know may be passed on to your network's DNS server, though
+  not to a server of the agent's choosing. With `outbound: open`, lookups are
+  not filtered, and a determined agent could leak small amounts of data
+  through them.
 - **Containers it can reach are part of the sandbox.** A container that
   mounts or holds what is hidden from the agent, and that runs code from the
   folder (your app) or reads files on request, can hand it over. agbox warns

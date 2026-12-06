@@ -28,7 +28,7 @@ what the sandbox says it cannot. For example:
   your SSH agent but listing and signing with the listed keys.
 
 What [documentation/limitations.md](documentation/limitations.md) lists as not
-protected (data leaving through an allowed domain, DNS, a reachable container
+protected (data leaving through an allowed domain, DNS with `outbound: open`, a reachable container
 that holds a hidden file, a hidden file in git history, hook managers in the
 working tree, the shared kernel) is a known limitation, not a
 vulnerability; ideas for closing one are welcome as a feature request.

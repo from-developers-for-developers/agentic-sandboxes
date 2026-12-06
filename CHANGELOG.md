@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-06
 
+- Changed: with `outbound: strict`, the sandbox resolves only the names of its services and containers (and `host.docker.internal` with `host_access`); any other lookup is "not found", so DNS can no longer carry data out. Tools reach websites through the proxy as before.
 - Added: the sandbox runs at most 4096 processes, so a runaway agent can't freeze Docker; raise it with `pids_limit` in `agbox.local.yaml`.
 - Changed: a hidden file whose name has too many spellings now says why in plain words and which folder to add to `hidden` instead (e.g. `/config/`).
 - Added: on a folder's first start, and after its settings change, the agent begins with `/agbox-self-analysis`: it checks the sandbox has what the project needs and tells you what to add to `agbox.yaml`, and why; `self_analysis: false` turns it off.

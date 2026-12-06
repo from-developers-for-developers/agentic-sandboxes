@@ -40,7 +40,10 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
    covers its subdomains, `-` marks a refused one). Which registries, APIs and
    download hosts does the project need that are not listed? A refused request
    answers 403 "not on this sandbox's outbound list"; one quick request each is
-   enough to confirm.
+   enough to confirm. With `strict`, only service names resolve
+   (`getent hosts github.com` finds nothing, by design): a tool that fails
+   with "could not resolve" is not using the proxy (`HTTPS_PROXY`), which is
+   what to fix, not DNS.
 5. **Services.** Databases, caches and other services the project's settings
    point to: are they reachable by name (`getent hosts <name>`, then the
    port)? The host and the local network are blocked unless

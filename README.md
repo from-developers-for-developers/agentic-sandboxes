@@ -332,8 +332,11 @@ Good to know:
 - **git over SSH** goes through the proxy too, to listed hosts only.
 - **Services and joined networks** are reachable directly, as before. Building
   the image (`install:`) has the whole internet.
-- **DNS lookups are not filtered**, so names resolve (and a determined agent
-  could leak small amounts of data through lookups).
+- **DNS answers only for services**: the sandbox resolves the names of its
+  services and containers (`mysql`), and with `host_access`
+  `host.docker.internal`; every other name is "not found", so a lookup can't
+  carry data out. Tools reach websites through the proxy, which resolves them.
+  With `outbound: open`, lookups are not filtered.
 - Claude's telemetry and error reports are switched off in the sandbox.
 
 ### Customizing

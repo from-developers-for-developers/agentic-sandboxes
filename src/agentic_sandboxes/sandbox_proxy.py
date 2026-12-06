@@ -10,6 +10,13 @@ re-read whenever it changes, so `agbox allow` on the host applies at once.
 HTTPS is not decrypted: the proxy sees the domain a connection is for, not
 what is sent. Standard library only; it runs on whatever Python the image has.
 
+It also answers the sandbox's DNS lookups (the firewall sends every other
+user's DNS traffic to it): only names of one label, the sandbox's services
+and containers (`mysql`), and with host access `host.docker.internal`. A
+lookup of any other name could carry data to whoever runs that name's DNS
+server, without a connection ever being made; the proxy resolves the domains
+it connects to itself.
+
   agbox-proxy serve               run the proxy (as its own user, from the entrypoint)
   agbox-proxy wait                return once the proxy accepts connections
   agbox-proxy connect HOST PORT   tunnel stdin/stdout through it (ssh ProxyCommand)
@@ -49,6 +56,14 @@ HOP_HEADERS = (
     "proxy-authorization:",
 )
 HTTP_PORT = 80
+DNS_LISTEN = ("127.0.0.1", 3053)
+RESOLV_CONF = "/etc/resolv.conf"
+DNS_HEADER = 12
+DNS_TIMEOUT = 5
+MAX_LABEL = 63
+# A service or container name: one label.
+SERVICE_NAME = re.compile(r"^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$")
+HOST_NAMES = ("host.docker.internal", "gateway.docker.internal")
 
 
 class Rules:
@@ -372,6 +387,141 @@ def splice(a: socket.socket, b: socket.socket) -> None:
         b.close()
 
 
+def dns_question(message: bytes) -> tuple[str, int] | None:
+    """The name a DNS query asks about and where its question ends; None for
+    anything but a plain query with one question."""
+    if len(message) < DNS_HEADER:
+        return None
+    flags = int.from_bytes(message[2:4], "big")
+    if flags & 0x8000 or (flags >> 11) & 0xF:  # a response, or not a query
+        return None
+    if int.from_bytes(message[4:6], "big") != 1:
+        return None
+    labels = []
+    pos = DNS_HEADER
+    while True:
+        if pos >= len(message):
+            return None
+        length = message[pos]
+        pos += 1
+        if length == 0:
+            break
+        if length > MAX_LABEL or pos + length > len(message):  # pointers, overlong
+            return None
+        labels.append(message[pos : pos + length].decode("latin-1"))
+        pos += length
+    if pos + 4 > len(message):
+        return None
+    return ".".join(labels).lower(), pos + 4
+
+
+def dns_allowed(name: str, host_access: bool) -> bool:
+    if SERVICE_NAME.match(name):
+        return True
+    return host_access and name in HOST_NAMES
+
+
+def dns_refusal(message: bytes, end: int) -> bytes:
+    """ "No such name" for the query, echoing its id and question."""
+    flags = int.from_bytes(message[2:4], "big")
+    # A response; recursion desired as asked, and available; NXDOMAIN.
+    flags = 0x8000 | (flags & 0x0100) | 0x0080 | 3
+    return (
+        message[:2]
+        + flags.to_bytes(2, "big")
+        + (1).to_bytes(2, "big")
+        + bytes(6)
+        + message[DNS_HEADER:end]
+    )
+
+
+def upstream_dns(path: str = RESOLV_CONF) -> str:
+    """The sandbox's DNS server (Docker's), from resolv.conf."""
+    with contextlib.suppress(OSError):
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            parts = line.split()
+            if parts[:1] == ["nameserver"] and len(parts) > 1:
+                return parts[1]
+    return "127.0.0.11"
+
+
+class Dns:
+    """Answers allowed lookups by asking the sandbox's DNS server, and
+    refuses the rest."""
+
+    def __init__(self, upstream: str, host_access: bool, port: int = 53) -> None:
+        self.upstream = (upstream, port)
+        self.host_access = host_access
+
+    def answer(self, message: bytes, tcp: bool) -> bytes | None:
+        question = dns_question(message)
+        if question is None:
+            return None
+        name, end = question
+        if not dns_allowed(name, self.host_access):
+            return dns_refusal(message, end)
+        try:
+            if tcp:
+                with socket.create_connection(
+                    self.upstream, timeout=DNS_TIMEOUT
+                ) as upstream:
+                    upstream.sendall(len(message).to_bytes(2, "big") + message)
+                    length = int.from_bytes(_read(upstream, 2), "big")
+                    return _read(upstream, length)
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
+                upstream.settimeout(DNS_TIMEOUT)
+                upstream.sendto(message, self.upstream)
+                return upstream.recv(65535)
+        except OSError:
+            return None
+
+
+def _read(sock: socket.socket, length: int) -> bytes:
+    data = b""
+    while len(data) < length:
+        chunk = sock.recv(length - len(data))
+        if not chunk:
+            raise OSError("closed")
+        data += chunk
+    return data
+
+
+class DnsUdpHandler(socketserver.BaseRequestHandler):
+    dns: Dns  # set by serve()
+
+    def handle(self) -> None:
+        message, sock = self.request
+        reply = self.dns.answer(message, tcp=False)
+        if reply is not None:
+            with contextlib.suppress(OSError):
+                sock.sendto(reply, self.client_address)
+
+
+class DnsTcpHandler(socketserver.BaseRequestHandler):
+    dns: Dns  # set by serve()
+
+    def handle(self) -> None:
+        client = self.request
+        client.settimeout(DNS_TIMEOUT)
+        try:
+            while True:
+                header = client.recv(2, socket.MSG_WAITALL)
+                if len(header) < 2:  # noqa: PLR2004
+                    return
+                message = _read(client, int.from_bytes(header, "big"))
+                reply = self.dns.answer(message, tcp=True)
+                if reply is None:
+                    return
+                client.sendall(len(reply).to_bytes(2, "big") + reply)
+        except OSError:
+            return
+
+
+class DnsUdpServer(socketserver.ThreadingUDPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 class Server(socketserver.ThreadingTCPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -383,6 +533,13 @@ def serve() -> None:
         os.environ.get("AGBOX_LOCAL_NETS", "").split(),
         os.environ.get("AGBOX_BLOCKED_IPS", "").split(),
     )
+    dns = Dns(upstream_dns(), os.environ.get("AGBOX_HOST_ACCESS") == "1")
+    DnsUdpHandler.dns = DnsTcpHandler.dns = dns
+    for server in (
+        DnsUdpServer(DNS_LISTEN, DnsUdpHandler),
+        Server(DNS_LISTEN, DnsTcpHandler),
+    ):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
     with Server(LISTEN, Handler) as server:
         server.serve_forever()
 
@@ -392,6 +549,7 @@ def wait(seconds: float = 10) -> None:
     while True:
         try:
             socket.create_connection(LISTEN, timeout=1).close()
+            socket.create_connection(DNS_LISTEN, timeout=1).close()
             return
         except OSError:
             if time.monotonic() > deadline:

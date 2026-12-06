@@ -19,7 +19,9 @@ the two really differ; one code path for both is better.
   sudo, no Docker. `docker` and `docker compose exec` don't work.
 - **Network**: only the listed domains on the internet, through a proxy set in
   `HTTP_PROXY`/`HTTPS_PROXY`. The host and the local network are unreachable;
-  the project's own compose services are reachable by service name.
+  the project's own compose services are reachable by service name. Only
+  those names resolve: other names are "not found" inside, and the proxy
+  resolves the sites it connects to.
 - **A home of its own**: no host configuration, credentials or caches.
 
 ## Writing utilities that work in both
@@ -46,7 +48,8 @@ the two really differ; one code path for both is better.
   platform its own location, or rebuild it.
 - **Don't rely on secrets being readable.** When one is missing or empty, stop
   with a message that says which, rather than failing later.
-- **Honour the proxy variables** in anything that reaches the network, and
+- **Honour the proxy variables** in anything that reaches the network (never
+  look a site's address up yourself first), and
   expect unlisted domains to be refused; `agbox blocked`, on the host, lists
   them.
 - **Write only inside the project**, and never require root.
