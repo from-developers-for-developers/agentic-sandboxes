@@ -367,6 +367,15 @@ can be deleted.
 pieces behind this: the generated files, the entrypoint, the proxy, and where
 agbox keeps its state.
 
+### Your project's scripts and your agent
+
+Inside the sandbox, `AGBOX=1` is set, so a project's own scripts can work
+both there and on your machine. [AGBOX.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/AGBOX.md) is a
+short page for your project that says what is different inside and how to
+write utilities that work in both places. Copy it into your project and
+point your agent to it: `@AGBOX.md` in `CLAUDE.md`, or a line in
+`AGENTS.md`.
+
 ## Releases and branches
 
 Every push to `main` that changes the package publishes the next release to
@@ -400,6 +409,8 @@ WSL may work but is not tested.
   not protect against, and what agbox does not do yet.
 - [development-releases.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/development-releases.md) covers
   branches, versioning and the release pipeline.
+- [AGBOX.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/AGBOX.md) is a page to copy into your
+  project, for your agent and your scripts: what is different in the sandbox.
 - [python-agent-rules.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/python-agent-rules.md) is the set of
   engineering rules the code is held to.
 

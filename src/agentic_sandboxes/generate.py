@@ -308,6 +308,9 @@ def compose_yaml(
 
     environment: dict[str, str] = {
         **git_identity,
+        # For the project's own scripts: "you are in an agbox sandbox"
+        # (documentation/AGBOX.md). The other AGBOX_ names are agbox's own.
+        "AGBOX": "1",
         "AGBOX_HOST_ACCESS": "1" if config.host_access else "0",
         "AGBOX_OUTBOUND": config.outbound,
         # The gateways of the networks joined (the host's way in), blocked

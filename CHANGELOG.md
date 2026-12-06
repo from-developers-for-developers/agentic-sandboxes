@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-06
 
+- Added: `AGBOX=1` is set in the sandbox, so your project's scripts can tell it from your machine; documentation/AGBOX.md is a page to copy into your project that tells your agent and scripts what is different there.
 - Fixed: a hidden file the agent moves out of cover (say, by renaming its folder to `node_modules`) now stops the next start; `agbox approve` accepts a move of your own.
 - Changed: Python and conda environments, `.tox` and `.nox` are not searched for hidden files, so a package's `*.pem` no longer stops the start on macOS; list one (`.venv/`) to hide it whole.
 - Added: `ssh_agent:` lets the agent push with the listed keys of your SSH agent instead of a key file; the private key stays in your agent, but the agent can ask it to sign with those keys while the sandbox runs.

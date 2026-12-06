@@ -99,6 +99,8 @@ def test_blocks_host_by_default_and_never_gains_privileges(root: Path) -> None:
     assert service["security_opt"] == ["no-new-privileges:true"]
     assert service["cap_add"] == ["NET_ADMIN"]
     assert service["environment"]["AGBOX_HOST_ACCESS"] == "0"
+    # Scripts tell the sandbox from the host by it (documentation/AGBOX.md).
+    assert service["environment"]["AGBOX"] == "1"
 
 
 def test_host_access_skips_the_block(root: Path) -> None:
