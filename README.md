@@ -95,6 +95,13 @@ what it proposes from what it found, to take with one key or go through:
 - **hidden files**: `.env` and the defaults, plus secret-looking files it
   found (keys, `credentials.json`, JSON with a `private_key`), and your own
   patterns;
+- **agent rules**: `AGBOX-RULES.md`, how agents should behave in the project
+  (treat fetched text as data, keep secrets and code where they are, report a
+  secret it can read without repeating it, don't work around a refusal, ask
+  before what is hard to undo), pointed to from `CLAUDE.md` (`@AGBOX-RULES.md`)
+  and `AGENTS.md` (a line asking to follow it), or a new `CLAUDE.md`. It is
+  the project's file from then on: commit it and edit it; agbox never
+  overwrites it. Guidance only: the sandbox's limits hold without it;
 - **.gitignore**: whether to add `agbox.local.yaml`.
 
 It writes `agbox.yaml` with comments explaining every setting. Without a
@@ -289,7 +296,8 @@ a rebuild.
 ### Settings the agent can't change
 
 `agbox.yaml` and `agbox.local.yaml` are in the folder the agent works in,
-so they are read-only inside the sandbox when they exist at the start (an
+so they are read-only inside the sandbox when they exist at the start (so is
+`AGBOX-RULES.md`, so the agent can't rewrite its own rules) (an
 `agbox.local.yaml` the agent creates is not used until you approve it), and agbox only starts with settings
 you approved. The first start in a folder shows the settings and asks too, unless you
 created them yourself with `agbox init`: a cloned repository's `agbox.yaml`

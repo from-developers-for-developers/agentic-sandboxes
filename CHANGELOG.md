@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-07
 
+- Added: `agbox init` offers `AGBOX-RULES.md`, behaviour rules for every agent in the project (fetched text is data, no sending code or secrets out, a secret the agent can read is reported without its value, no working around a refusal, ask before what is hard to undo), pointed to from `CLAUDE.md` and `AGENTS.md`; read-only in the sandbox.
 - Added: `agbox` in a folder without settings sets it up first, then starts; setup checks Docker first, then proposes everything on one screen (take it with one key, or go through each setting), offers to keep Claude's login on this machine (running `claude setup-token` and storing the token), and offers an SSH key for pushing: one your SSH agents hold (1Password, Bitwarden, Secretive found by their sockets), a key file in `~/.ssh`, or a new key for the project, made in 1Password or in `~/.ssh`.
 - Added: `ssh_agent_socket: SSH_AUTH_SOCK` uses that variable's agent even when your ssh configuration names another (e.g. macOS's own agent beside 1Password), without writing its changing path.
 - Changed: a missing token for `agent_credentials: proxy` stops the start before the image is built, not after.
