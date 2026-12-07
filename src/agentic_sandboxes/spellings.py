@@ -26,8 +26,10 @@ from pathlib import Path
 
 from .errors import ConfigError
 
-MAX_PER_FILE = 256
-MAX_TOTAL = 2048
+# Enough for any name of up to 10 characters with a dot (auth.json,
+# master.key, .env.local), each mount costing a little at every start.
+MAX_PER_FILE = 2048
+MAX_TOTAL = 8192
 _SURROGATES = range(0xD800, 0xE000)
 
 

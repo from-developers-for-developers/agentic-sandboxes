@@ -70,8 +70,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   out of reach, before letting the agent in.
 - **On a case-insensitive disk, long secret file names stop the start.** A
   file can be opened under any spelling of its name there, so agbox covers
-  each one: up to 256 per file and 2048 in all. A hidden file whose name has
-  more (`server.key` has 1152, `.env.production` 8192: the count doubles with
+  each one: up to 2048 per file and 8192 in all, each a mount made at every
+  start. A hidden file whose name has more (`auth.json` has 384, `server.key`
+  1152, both covered; `.env.production` 8192: the count doubles with
   each letter, triples for `s` and `k`, which have a Unicode look-alike) is
   refused. Keep such files in a hidden folder, or the project on a
   case-sensitive APFS volume (Disk Utility, "APFS (Case-sensitive)"), where

@@ -124,7 +124,7 @@ git_identity:{git_identity}
 # Not searched: .git and installed code (node_modules, vendor, .tox, .nox,
 # Python and conda environments); list one (".venv/") to hide it whole.
 # On a case-insensitive disk (macOS) patterns ignore case, and a hidden file
-# with a long name (e.g. server.key) stops the start: put it in a hidden folder.
+# with a long name (e.g. .env.production) stops the start: put it in a hidden folder.
 hidden:
 {hidden}
 

@@ -105,19 +105,26 @@ def test_a_name_with_too_many_spellings_is_refused_with_advice(
     tmp_path: Path, insensitive: mock.MagicMock
 ) -> None:
     root = project(tmp_path)
-    touch(root, "server.key")
+    touch(root, ".env.production")
+    config = cfg.load(root)
+    config.hidden = [".env.production"]
     with pytest.raises(
         cfg.ConfigError,
-        match="server.key can.t be hidden.*e.g. `secrets/`.*case-sensitive APFS",
+        match=r"\.env\.production can.t be hidden.*e.g. `secrets/`.*case-sensitive",
     ):
-        volumes(root)
+        generate.compose_yaml(config, CLAUDE, [], {})
+
+
+def test_names_of_up_to_ten_characters_with_a_dot_are_covered() -> None:
+    for name in ("auth.json", "server.key", "master.key", ".env.local"):
+        assert spellings.count(name) <= spellings.MAX_PER_FILE, name
 
 
 def test_too_many_spellings_in_all_are_refused(
     tmp_path: Path, insensitive: mock.MagicMock
 ) -> None:
     root = project(tmp_path)
-    for index in range(9):  # 9 x 256 > 2048
+    for index in range(33):  # 33 x 256 > 8192
         touch(root, f"a/{index}/.env.local")
     config = cfg.load(root)
     config.hidden = [".env.local"]

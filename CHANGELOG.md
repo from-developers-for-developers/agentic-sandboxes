@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-07
 
+- Changed: on a case-insensitive disk (macOS), a hidden file may have up to 2048 spellings (was 256), 8192 in all (was 2048): names of up to 10 characters with a dot, such as Composer's `auth.json`, `master.key` or `.env.local`, no longer stop the start. Each spelling is a mount made at every start.
 - Changed: `agbox init` proposes secret files by name, not one path per copy: `.env.local`, `credentials.json` and the like cover every copy, git worktrees (and later ones) included; a file found by its contents is proposed by name when every file of that name holds a secret.
 - Added: `agbox init` offers `AGBOX-RULES.md`, behaviour rules for every agent in the project (fetched text is data, no sending code or secrets out, a secret the agent can read is reported without its value, no working around a refusal, ask before what is hard to undo), pointed to from `CLAUDE.md` and `AGENTS.md`; read-only in the sandbox.
 - Added: `agbox` in a folder without settings sets it up first, then starts; setup checks Docker first, then proposes everything on one screen (take it with one key, or go through each setting), offers to keep Claude's login on this machine (running `claude setup-token` and storing the token), and offers an SSH key for pushing: one your SSH agents hold (1Password, Bitwarden, Secretive found by their sockets), a key file in `~/.ssh`, or a new key for the project, made in 1Password or in `~/.ssh`.

@@ -152,8 +152,9 @@ the next start.
   move you made yourself. On a
   case-insensitive disk (macOS's default), where `.ENV` opens `.env`, patterns
   ignore case and a hidden or read-only file is covered under every spelling
-  of its name; a file whose name has too many spellings (over 256, e.g.
-  `server.key`) stops the start with advice: move it into a hidden folder
+  of its name; a file whose name has too many spellings (over 2048, e.g.
+  `.env.production`; names of up to 10 characters with a dot, such as
+  `auth.json` or `master.key`, fit) stops the start with advice: move it into a hidden folder
   (folders are covered under any spelling), rename it, or keep the project on
   a case-sensitive APFS volume.
 - **Its own login**, kept in a Docker volume, so you sign in once per folder.
