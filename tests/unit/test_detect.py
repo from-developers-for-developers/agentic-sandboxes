@@ -50,6 +50,28 @@ def test_detects_secrets(tmp_path: Path) -> None:
     assert not any(".env.example" in pattern for pattern in secrets)
 
 
+def test_copies_in_worktrees_are_proposed_by_name(tmp_path: Path) -> None:
+    secret = '{"private_key": "-----"}'
+    for tree in ("", "wt/a/", "wt/b/"):
+        touch(tmp_path, f"{tree}.env.local", "X=1")
+        touch(tmp_path, f"{tree}auth.json", "{}")
+        touch(tmp_path, f"{tree}config/gcp.json", secret)
+    touch(tmp_path, "config/settings.json", secret)
+    touch(tmp_path, ".claude/settings.json", "{}")
+    secrets = {s.pattern: s for s in detect.secrets(tmp_path)}
+    assert secrets[".env.local"].found == [
+        ".env.local",
+        "wt/a/.env.local",
+        "wt/b/.env.local",
+    ]
+    assert len(secrets["auth.json"].found) == 3
+    assert len(secrets["gcp.json"].found) == 3
+    # Another settings.json holds no secret: only this one is hidden.
+    assert "config/settings.json" in secrets
+    assert "settings.json" not in secrets
+    assert not any(p.startswith("wt/") for p in secrets)
+
+
 def test_the_secrets_walk_stops_at_its_limit(tmp_path: Path) -> None:
     for folder in ("a", "b", "c", "d"):
         for index in range(3):

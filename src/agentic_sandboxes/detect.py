@@ -188,9 +188,11 @@ CONTENT = re.compile(rb'"(private_key|client_secret|refresh_token)"\s*:')
 def secrets(root: Path, limit: int = 100_000) -> list[Secret]:
     """Secret-looking files, as `hidden` patterns. The defaults come first."""
     env_found: list[str] = []
-    env_other: list[str] = []
-    named: list[str] = []
-    content: list[str] = []
+    # By file name: a name covers every copy (worktrees, a new one too).
+    env_other: dict[str, list[str]] = {}
+    named: dict[str, list[str]] = {}
+    content: dict[str, list[str]] = {}
+    structured: dict[str, int] = {}  # how many JSON/YAML files have each name
     dirs: list[str] = []
     keys: dict[str, list[str]] = {}
     seen = 0
@@ -216,30 +218,37 @@ def secrets(root: Path, limit: int = 100_000) -> list[Secret]:
             if name == ".env":
                 env_found.append(rel)
             elif name.startswith(".env.") and not ENV_TEMPLATES.search(name):
-                env_other.append(rel)
+                env_other.setdefault(name, []).append(rel)
             elif name.endswith(".pub"):
                 continue
             elif any(fnmatch.fnmatchcase(name, p) for p in KEY_PATTERNS):
                 pattern = next(p for p in KEY_PATTERNS if fnmatch.fnmatchcase(name, p))
                 keys.setdefault(pattern, []).append(rel)
             elif any(fnmatch.fnmatchcase(name, p) for p in NAMED):
-                named.append(rel)
-            elif name.endswith((".json", ".yml", ".yaml")) and _has_secret_fields(
-                base / name
-            ):
-                content.append(rel)
+                named.setdefault(name, []).append(rel)
+            elif name.endswith((".json", ".yml", ".yaml")):
+                structured[name] = structured.get(name, 0) + 1
+                if _has_secret_fields(base / name):
+                    content.setdefault(name, []).append(rel)
 
     result = [Secret(".env", "environment settings", env_found)]
-    for rel in env_other:
-        result.append(Secret(_anchored(rel), "environment settings", [rel]))
+    for name, found in env_other.items():
+        result.append(Secret(name, "environment settings", found))
     for pattern in ("*.key", "id_rsa", "id_ed25519"):
         result.append(Secret(pattern, "private keys", keys.pop(pattern, [])))
     for pattern, found in keys.items():
         result.append(Secret(pattern, "keys and certificates", found))
-    for rel in named:
-        result.append(Secret(_anchored(rel), "credentials", [rel]))
-    for rel in content:
-        result.append(Secret(_anchored(rel), "contains a private key or secret", [rel]))
+    for name, found in named.items():
+        result.append(Secret(name, "credentials", found))
+    for name, found in content.items():
+        reason = "contains a private key or secret"
+        # Copies of one file (e.g. in each worktree), and no file of that name
+        # without a secret: the name covers them all. Else each path, so a
+        # common name (settings.json) doesn't hide unrelated files.
+        if len(found) > 1 and structured[name] == len(found):
+            result.append(Secret(name, reason, found))
+        else:
+            result.extend(Secret(_anchored(rel), reason, [rel]) for rel in found)
     result.append(
         Secret(
             "secrets/",
