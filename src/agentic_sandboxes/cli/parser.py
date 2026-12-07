@@ -13,7 +13,7 @@ agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
-agbox token [set|clear] [AGENT]  the agent's token for `agent_login: this-machine`
+agbox token [set|clear] [AGENT]  the agent's token for `agent_login: host`
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         (
             "token",
-            "the agent's token for `agent_login: this-machine`, kept on this "
+            "the agent's token for `agent_login: host`, kept on this "
             "machine: whether one is stored, `set` (reads it from the terminal "
             "or stdin), `clear`",
         ),

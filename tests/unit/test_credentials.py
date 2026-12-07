@@ -80,7 +80,7 @@ def test_a_start_with_the_proxy_needs_a_stored_token(tmp_path: object) -> None:
 
     config = cfg.load(project(tmp_path))  # type: ignore[arg-type]
     assert sandbox._token(config, CLAUDE) is None  # not asked for
-    config.agent_login = "this-machine"
+    config.agent_login = "host"
     with pytest.raises(AgboxError, match="claude setup-token"):
         sandbox._token(config, CLAUDE)
     credentials.store("claude", "sk-ant-oat01-abc")

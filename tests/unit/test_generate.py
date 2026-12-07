@@ -496,7 +496,7 @@ def test_with_the_login_on_this_machine_the_agent_holds_a_placeholder(
     root: Path,
 ) -> None:
     config = cfg.load(root)
-    config.agent_login = "this-machine"
+    config.agent_login = "host"
     path = generate.write_all(
         config, CLAUDE, None, networks=[], git_identity={}, token="sk-ant-oat01-real"
     )

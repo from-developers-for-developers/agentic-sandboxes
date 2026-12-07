@@ -27,7 +27,7 @@ FOUND_SHOWN = 3
 # The first screen's choices.
 USE_THESE, GO_THROUGH, CANCEL = range(3)
 # The login step's choices.
-LOGIN_HERE, LOGIN_INSIDE = range(2)
+LOGIN_HOST, LOGIN_INSIDE = range(2)
 
 
 class UI(Protocol):
@@ -131,7 +131,7 @@ class Answers:
                 "login      "
                 + (
                     "on this machine; the agent can't take it"
-                    if self.agent_login == "this-machine"
+                    if self.agent_login == "host"
                     else "in the sandbox"
                 )
             )
@@ -355,9 +355,9 @@ def _login(ui: UI, number: int, total: int, answers: Answers, context: Context) 
             + ("  recommended" if here else ""),
             "In the sandbox  sign in there; the agent can read its login",
         ],
-        LOGIN_HERE if here else LOGIN_INSIDE,
+        LOGIN_HOST if here else LOGIN_INSIDE,
     )
-    answers.agent_login = "this-machine" if choice == LOGIN_HERE else "sandbox"
+    answers.agent_login = "host" if choice == LOGIN_HOST else "sandbox"
 
 
 def _can_make_token(agents: Sequence[Agent]) -> bool:

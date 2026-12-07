@@ -101,7 +101,7 @@ start_proxy() {
   python3 /usr/local/bin/agbox-proxy wait
 }
 
-# agent_login: this-machine. The agent's token is mounted in a folder that
+# agent_login: host. The agent's token is mounted in a folder that
 # only root may enter; it is copied where only the proxy's user can read it,
 # and the agent gets a placeholder (see agbox-proxy).
 take_credential() {

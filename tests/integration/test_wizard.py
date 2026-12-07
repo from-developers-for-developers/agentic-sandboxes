@@ -88,7 +88,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
         "Claude (sandbox)",
         "bot@example.com",  # name, email
         None,  # agents
-        wizard.LOGIN_HERE,
+        wizard.LOGIN_HOST,
         lambda options: len(options) - 2,  # base: custom
         "python:3.12-slim",
         wizard.WHOLE_NETWORK,
@@ -104,7 +104,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
     assert answers is not None
     wizard.write(root, answers)
     config = cfg.load(root)
-    assert config.login_here
+    assert config.login_on_host
     assert config.image == "python:3.12-slim"
     assert config.network == "sail"
     assert config.services == []
@@ -159,7 +159,7 @@ def test_keeping_the_login_here_is_proposed_when_the_cli_is_here(root: Path) -> 
         ui = ScriptedUI(None)
         answers = wizard.run(root, ui)
     assert answers is not None
-    assert answers.agent_login == "this-machine"
+    assert answers.agent_login == "host"
     assert "login      on this machine; the agent can't take it" in ui.summary
 
 

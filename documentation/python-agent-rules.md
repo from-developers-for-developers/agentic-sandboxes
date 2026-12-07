@@ -28,7 +28,7 @@ changelog and in [limitations.md](limitations.md):
 - Nothing the agent can write decides what the sandbox may do. Settings files,
   `.git/hooks` and `.git/config` are read-only inside; the outbound list and
   the approved settings live on the host; the agent's managed settings are
-  generated there too and mounted read-only. With `agent_login: this-machine`
+  generated there too and mounted read-only. With `agent_login: host`
   the agent's token is readable by the proxy's user alone, never by the
   agent.
 - Firewall rules and the proxy are in place before the agent runs, and the

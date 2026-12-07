@@ -156,17 +156,17 @@ def test_unknown_agents_and_a_default_outside_agents_are_refused(root: Path) -> 
         cfg.load(root)
 
 
-def test_agent_login_is_sandbox_or_this_machine(root: Path) -> None:
+def test_agent_login_is_sandbox_or_host(root: Path) -> None:
     assert cfg.load(root).agent_login == "sandbox"
-    assert not cfg.load(root).login_here
-    edit_config(root, "agent_login: sandbox\n", "agent_login: this-machine\n")
-    assert cfg.load(root).login_here
-    edit_config(root, "agent_login: this-machine\n", "agent_login: vault\n")
-    with pytest.raises(cfg.ConfigError, match="must be `sandbox` or `this-machine`"):
+    assert not cfg.load(root).login_on_host
+    edit_config(root, "agent_login: sandbox\n", "agent_login: host\n")
+    assert cfg.load(root).login_on_host
+    edit_config(root, "agent_login: host\n", "agent_login: vault\n")
+    with pytest.raises(cfg.ConfigError, match="must be `sandbox` or `host`"):
         cfg.load(root)
 
 
 def test_the_old_name_says_what_to_write_instead(root: Path) -> None:
     edit_config(root, "agent_login: sandbox\n", "agent_credentials: proxy\n")
-    with pytest.raises(cfg.ConfigError, match="now `agent_login`.*this-machine"):
+    with pytest.raises(cfg.ConfigError, match="now `agent_login`.*host"):
         cfg.load(root)

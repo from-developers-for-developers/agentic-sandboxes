@@ -95,7 +95,7 @@ def _init_interactive(
         print("agbox: nothing was written")
         return 0
     wizard.write(root, answers)
-    if answers.agent_login == "this-machine":
+    if answers.agent_login == "host":
         try:
             for agent_name in answers.agents:
                 _offer_token(ui, agent_name)
@@ -178,7 +178,7 @@ def _set_up_ssh(
 
 
 def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
-    """Store the agent's token for `agent_login: this-machine` now, if the user
+    """Store the agent's token for `agent_login: host` now, if the user
     wants to and none is stored yet."""
     agent = known_agent(agent_name)
     if agent.credential is None or credentials.load(agent.name) is not None:

@@ -46,7 +46,7 @@ KEYS = (
 
 # Where the agent's login is kept (`agent_login`).
 LOGIN_SANDBOX = "sandbox"
-LOGIN_HERE = "this-machine"
+LOGIN_HOST = "host"
 
 TEMPLATE = """\
 # agbox: what the agent's sandbox gets. Only this folder is mounted into it.
@@ -66,7 +66,7 @@ default_agent: {default_agent}
 # Where the agent's login is kept:
 #   sandbox: in the sandbox, as the agent stores it once you sign in there.
 #     The agent can read it, and so could send it anywhere it may connect.
-#   this-machine: here only (the macOS Keychain, or ~/.config/agbox). The
+#   host: on this machine only (the macOS Keychain, or ~/.config/agbox). The
 #     agent gets a placeholder and agbox adds the real token to its API
 #     calls, so it can use the login while it runs but never take it. Store
 #     the token with `agbox token set` (for Claude: from `claude setup-token`).
@@ -228,9 +228,9 @@ class Config:
         return self.settings or self.root
 
     @property
-    def login_here(self) -> bool:
+    def login_on_host(self) -> bool:
         """The agent's login stays on this machine (`agent_login`)."""
-        return self.agent_login == LOGIN_HERE
+        return self.agent_login == LOGIN_HOST
 
     @property
     def is_global(self) -> bool:
@@ -369,7 +369,7 @@ def load(root: Path, settings: Path | None = None) -> Config:
     if "agent_credentials" in data:  # its name on dev, before a release
         raise ConfigError(
             f"{path}: `agent_credentials` is now `agent_login`: write "
-            f"`agent_login: {LOGIN_HERE}` for `proxy`, `{LOGIN_SANDBOX}` for empty"
+            f"`agent_login: {LOGIN_HOST}` for `proxy`, `{LOGIN_SANDBOX}` for empty"
         )
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
@@ -655,14 +655,14 @@ def _agent_login(data: dict[str, Any], agents: list[str], path: Path) -> str:
     value = data.get("agent_login")
     if value is None or value == "":
         return LOGIN_SANDBOX
-    if value not in (LOGIN_SANDBOX, LOGIN_HERE):
+    if value not in (LOGIN_SANDBOX, LOGIN_HOST):
         raise ConfigError(
-            f"{path}: `agent_login` must be `{LOGIN_SANDBOX}` or `{LOGIN_HERE}`"
+            f"{path}: `agent_login` must be `{LOGIN_SANDBOX}` or `{LOGIN_HOST}`"
         )
     unable = [name for name in agents if AGENTS[name].credential is None]
-    if value == LOGIN_HERE and unable:
+    if value == LOGIN_HOST and unable:
         raise ConfigError(
-            f"{path}: `agent_login: {LOGIN_HERE}` is not available for "
+            f"{path}: `agent_login: {LOGIN_HOST}` is not available for "
             + ", ".join(unable)
         )
     return str(value)
