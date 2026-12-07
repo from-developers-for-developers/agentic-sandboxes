@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-07
 
+- Changed: `AGBOX-RULES.md` asks agents never to use credentials found in what they read, to push and publish only to the project's own remotes and registries or where you say, and to stop and tell you when something they read tries to instruct them.
 - Security: agbox's credential port (`agent_login: host`) refuses a request whose head a lenient server could read as two requests or with a header the proxy did not check (a lone line break, a space before a header's colon, a version other than HTTP/1.0 or 1.1, a loose chunk size), which could have had the token sent with a request of the agent's choosing. Chunk extensions and trailers are no longer sent on.
 - Added: `git_repos` lets git in the sandbox fetch from and push to the listed repositories with a token kept on your machine (`agbox token set git HOST`): agbox's proxy adds it to those repositories' git requests only, so the agent never sees it and can't reach another repository with it. Remotes keep their URLs, SSH ones included. `agbox init` offers it for the folder's remotes and asks for the token.
 - Added: `agbox reset` stops the folder's sandboxes and removes its image, network and generated files, so the next start builds afresh; `--all` also removes the agent's home (login, history) and the approved settings. It says what it removes and asks first (`--yes` to skip); your outbound domains are kept. A leftover `.agbox/` folder in the project (where agbox kept its files before 2026-12-04) goes too.
