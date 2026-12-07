@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-from . import credentials, gitguard, hidden, outbound, spellings, sshagent
+from . import credentials, gitguard, gitrepos, hidden, outbound, spellings, sshagent
 from .agents import Agent
 from .config import (
     CONFIG_NAME,
@@ -56,6 +56,7 @@ PROXY_PORT = 3128
 # everyone but root before the agent starts.
 CREDENTIAL_PORT = 3129
 CREDENTIAL_TARGET = "/run/agbox-credential/token"
+GIT_TOKENS_TARGET = "/run/agbox-credential/git"
 # The proxy's DNS responder (sandbox_proxy.DNS_LISTEN).
 DNS_PORT = 3053
 PIDS_LIMIT = 4096
@@ -96,6 +97,7 @@ def _asset(name: str) -> str:
         .replace("@SKILLS_TARGET@", SKILLS_TARGET)
         .replace("@DNS_PORT@", str(DNS_PORT))
         .replace("@CREDENTIAL_TARGET@", CREDENTIAL_TARGET)
+        .replace("@GIT_TOKENS_TARGET@", GIT_TOKENS_TARGET)
     )
 
 
@@ -149,11 +151,13 @@ def write_all(
     gateways: list[str] | None = None,
     memory: int | None = None,
     token: str | None = None,
+    git_tokens: dict[str, str] | None = None,
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
     share of (None: no limit); `token`: the agent's, with `agent_login:
-    host`, to mount for the proxy."""
+    host`, to mount for the proxy; `git_tokens`: "user:token" by host, for
+    `git_repos`."""
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
     if state.is_symlink():
@@ -173,6 +177,8 @@ def write_all(
         _write(folder / PurePosixPath(str(agent.managed_settings)).name, text)
     if token is not None:
         credentials.write_private(credential_file(config, agent), token + "\n")
+    for host, secret in (git_tokens or {}).items():
+        credentials.write_private(git_token_folder(config) / host, secret + "\n")
     if dockerfile_text is not None:
         _write(state / f"{agent.name}.Dockerfile", dockerfile_text)
     if git_identity is None:
@@ -252,6 +258,12 @@ def dockerfile(
         (body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY).encode()
     ).hexdigest()[:16]
     return body + f'LABEL agbox.recipe="{digest}"\n', digest
+
+
+def git_token_folder(config: Config) -> Path:
+    """Where the git_repos hosts' tokens are copied at each start, mounted for
+    the proxy and removed once no sandbox of the folder runs."""
+    return config.state_dir / "credentials" / "git"
 
 
 def credential_file(config: Config, agent: Agent) -> Path:
@@ -460,6 +472,24 @@ def compose_yaml(
                 "read_only": True,
             }
         )
+    if config.git_repos:
+        repos = [r for r in map(gitrepos.parse, config.git_repos) if r is not None]
+        # The proxy's git port passes these repositories' requests only;
+        # git sends their URLs there (set up as root at the start).
+        environment["AGBOX_GIT_REPOS"] = " ".join(f"{r.host}/{r.path}" for r in repos)
+        remote_urls = [url for _, url in gitrepos.remotes(config.root)]
+        environment["AGBOX_GIT_REWRITES"] = "\n".join(
+            f"{endpoint} {prefix}"
+            for endpoint, prefix in gitrepos.rewrites(repos, remote_urls)
+        )
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(git_token_folder(config)),
+                "target": GIT_TOKENS_TARGET,
+                "read_only": True,
+            }
+        )
     if config.ssh_agent:
         environment["SSH_AUTH_SOCK"] = sshagent.SOCKET_TARGET
         environment["AGBOX_SSH_AGENT_KEYS"] = " ".join(k.fingerprint for k in allowed)
@@ -533,7 +563,12 @@ def capabilities(config: Config) -> list[str]:
     needed = list(START_CAPABILITIES)
     if not config.host_access or config.outbound == "strict":
         needed += FIREWALL_CAPABILITIES
-    if config.outbound == "strict" or config.ssh_agent or config.login_on_host:
+    if (
+        config.outbound == "strict"
+        or config.ssh_agent
+        or config.login_on_host
+        or config.git_repos
+    ):
         needed += FILE_CAPABILITIES
     return needed
 

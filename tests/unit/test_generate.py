@@ -542,3 +542,58 @@ def test_home_volume_names_follow_the_compose_project(root: Path) -> None:
     assert generate.home_volume_names(config, CLAUDE) == [
         f"{generate.project_name(config)}_claude-home"
     ]
+
+
+def test_git_repos_go_through_the_proxys_git_port(root: Path) -> None:
+    import subprocess
+
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "remote",
+            "add",
+            "bb",
+            "https://someone@bitbucket.org/team/app.git",
+        ],
+        check=True,
+    )
+    config, data = compose(root, git_repos=["https://bitbucket.org/team/app.git"])
+    service = data["services"]["claude"]
+    environment = service["environment"]
+    assert environment["AGBOX_GIT_REPOS"] == "bitbucket.org/team/app"
+    rewrites = environment["AGBOX_GIT_REWRITES"].splitlines()
+    endpoint = "http://127.0.0.1:3130/bitbucket.org/team/app.git"
+    assert f"{endpoint} git@bitbucket.org:team/app.git" in rewrites
+    assert f"{endpoint} https://someone@bitbucket.org/team/app.git" in rewrites
+    assert {
+        "type": "bind",
+        "source": str(generate.git_token_folder(config)),
+        "target": generate.GIT_TOKENS_TARGET,
+        "read_only": True,
+    } in service["volumes"]
+    # Copying the tokens for the proxy's user takes these, as for strict outbound.
+    assert {"CHOWN", "DAC_OVERRIDE"} <= set(service["cap_add"])
+
+
+def test_git_tokens_are_written_privately_for_the_mount(root: Path) -> None:
+    config = cfg.load(root)
+    config.git_repos = ["https://bitbucket.org/team/app.git"]
+    generate.write_all(
+        config,
+        CLAUDE,
+        dockerfile_text=None,
+        networks=[],
+        git_tokens={"bitbucket.org": "x-token-auth:test-token"},
+    )
+    path = generate.git_token_folder(config) / "bitbucket.org"
+    assert path.read_text() == "x-token-auth:test-token\n"
+    assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_the_entrypoint_knows_where_the_git_tokens_are() -> None:
+    text = generate.ENTRYPOINT_SH
+    assert "@GIT_TOKENS_TARGET@" not in text
+    assert generate.GIT_TOKENS_TARGET in text

@@ -200,3 +200,17 @@ def test_the_token_is_offered_once_and_stored(home: Path) -> None:
         with mock.patch("getpass.getpass") as again:
             initialization._offer_token(ScriptedUI(), "claude")  # type: ignore[arg-type]
         again.assert_not_called()
+
+
+def test_the_git_token_is_offered_with_where_to_make_it(home: Path) -> None:
+    written: list[str] = []
+    ui = ScriptedUI()
+    ui.write = written.append  # type: ignore[method-assign]
+    with (
+        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch("builtins.input", return_value=""),  # the default user
+        mock.patch("getpass.getpass", return_value="test-token"),
+    ):
+        initialization._offer_git_token(ui, "bitbucket.org")  # type: ignore[arg-type]
+        assert credentials.load("git-bitbucket.org") == "x-token-auth:test-token"
+    assert any("Access tokens" in line for line in written)

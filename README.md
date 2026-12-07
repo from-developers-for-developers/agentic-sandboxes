@@ -20,6 +20,7 @@ agbox approve          # accept changed sandbox settings (and new git hooks/sett
 agbox allow laravel.com            # let the sandbox reach a domain (applies at once)
 agbox blocked          # what the running sandbox tried to reach and was refused
 agbox token set        # keep the agent's token on this machine (with agent_login: host)
+agbox token set git bitbucket.org  # a git host's token, for the repositories in git_repos
 agbox reset            # stop this folder's sandboxes, remove its image and generated files (and an old .agbox/); --all: also the login and approvals
 ```
 
@@ -87,6 +88,10 @@ what it proposes from what it found, to take with one key or go through:
 - **services** it may reach: data services (mysql, postgres, redis, …)
   checked; or the whole network;
 - **internet**: strict (only listed domains, recommended) or open;
+- **git token** for the folder's remotes (`git_repos`): a token kept on
+  this machine that agbox adds for those repositories only; checked for
+  Bitbucket and for HTTPS remotes (GitHub and GitLab SSH remotes have deploy
+  keys, the next question). It asks for the token, saying where to make one;
 - **SSH key** the agent may push with, through your SSH agent (none by
   default): a key your agents hold (your usual one, and 1Password, Bitwarden
   or Secretive, found by their sockets), a key file in `~/.ssh` (added to
@@ -257,6 +262,31 @@ anything else (other keys, adding or removing keys, locking). ssh offers the
 public keys you listed, in order, so your agent asks about the right key at
 once; your agent's own approval prompt still decides each use. Use
 `ssh_key` or `ssh_agent`, not both.
+
+### Git over HTTPS, one repository, token on your machine
+
+`git_repos:` lists repositories the agent may fetch from and push to with a
+token that never enters the sandbox:
+
+```yaml
+git_repos:
+  - https://bitbucket.org/team/app.git    # or the remote as it is: git@bitbucket.org:team/app.git
+```
+
+```console
+agbox token set git bitbucket.org    # the user name has a default where the host fixes one; then the token
+```
+
+Inside the sandbox, git sends these repositories' URLs (HTTPS or SSH, as
+your remotes have them) to agbox's proxy, which adds the token to their git
+requests only and passes them on over HTTPS. Any other repository gets no
+token, so even a token that could reach more is limited to the repositories
+listed. Best is still a token for these repositories only: a Bitbucket
+repository access token (Repository settings › Access tokens), a GitHub
+fine-grained token, a GitLab project access token. `agbox init` offers this
+for the folder's remotes: checked for Bitbucket and for HTTPS remotes, then
+it asks for the token. It works beside `ssh_agent`: say, GitHub over SSH
+with a deploy key, Bitbucket over this.
 
 ### Keeping the agent's login out of the sandbox
 

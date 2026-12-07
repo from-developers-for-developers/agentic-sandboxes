@@ -29,8 +29,9 @@ changelog and in [limitations.md](limitations.md):
   `.git/hooks` and `.git/config` are read-only inside; the outbound list and
   the approved settings live on the host; the agent's managed settings are
   generated there too and mounted read-only. With `agent_login: host`
-  the agent's token is readable by the proxy's user alone, never by the
-  agent.
+  the agent's token, and with `git_repos` the git hosts' tokens, are
+  readable by the proxy's user alone, never by the agent; the proxy adds a
+  git token to the listed repositories' git requests only.
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`; root, while setting up, has only the capabilities that

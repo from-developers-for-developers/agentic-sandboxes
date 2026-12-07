@@ -487,7 +487,7 @@ def credential_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]
         host = "api.anthropic.com"
         paths = ("/v1/messages", "/v1/models")
 
-        def open_upstream(self) -> socket.socket:
+        def open_upstream(self, host: str) -> socket.socket:
             return socket.create_connection(("127.0.0.1", upstream.port))
 
     with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
@@ -600,3 +600,116 @@ def test_the_credential_port_is_served_only_with_a_token(
         pytest.raises(SystemExit),
     ):
         sandbox_proxy.serve()
+
+
+@pytest.fixture
+def git_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
+    """The proxy's git port for bitbucket.org/team/app, sending on to a local
+    web server in place of the host."""
+    upstream = Upstream()
+
+    class Handler(sandbox_proxy.GitHandler):
+        repos = (("bitbucket.org", "team/app"),)
+        tokens = {"bitbucket.org": "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="}
+
+        def open_upstream(self, host: str) -> socket.socket:
+            assert host == "bitbucket.org"
+            return socket.create_connection(("127.0.0.1", upstream.port))
+
+    with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
+        server = sandbox_proxy.Server(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server.server_address[:2], upstream
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("request_line", "sent_line"),
+    [
+        (
+            "GET /bitbucket.org/team/app.git/info/refs?service=git-receive-pack",
+            "GET /team/app.git/info/refs?service=git-receive-pack",
+        ),
+        (
+            "POST /bitbucket.org/team/app.git/git-receive-pack",
+            "POST /team/app.git/git-receive-pack",
+        ),
+        (
+            "POST /bitbucket.org/team/app.git/git-upload-pack",
+            "POST /team/app.git/git-upload-pack",
+        ),
+    ],
+)
+def test_a_listed_repositorys_git_requests_get_the_token(
+    git_port: tuple[tuple[str, int], Upstream], request_line: str, sent_line: str
+) -> None:
+    address, upstream = git_port
+    response = exchange(
+        address,
+        f"{request_line} HTTP/1.1\r\nHost: 127.0.0.1:3130\r\n"
+        "Authorization: Basic bm9wZQ==\r\nExpect: 100-continue\r\n"
+        "Content-Length: 4\r\n\r\nbody".encode(),
+    )
+    assert response.startswith(b"HTTP/1.1 200")
+    [sent] = upstream.requests
+    head = sent.split(b"\r\n\r\n")[0].decode()
+    assert head.startswith(sent_line + " HTTP/1.1\r\n")
+    assert "Host: bitbucket.org" in head
+    assert "Authorization: Basic eC10b2tlbi1hdXRoOnNlY3JldA==" in head
+    assert "bm9wZQ" not in head
+    assert "expect" not in head.lower()
+
+
+@pytest.mark.parametrize(
+    "request_line",
+    [
+        "POST /bitbucket.org/team/other.git/git-receive-pack",
+        "POST /bitbucket.org/team/app-other.git/git-receive-pack",
+        "POST /github.com/team/app.git/git-receive-pack",
+        "GET /bitbucket.org/team/app.git/HEAD",  # dumb HTTP
+        "GET /bitbucket.org/team/app.git/git-receive-pack",
+        "POST /bitbucket.org/team/app.git/info/refs",
+        "POST /bitbucket.org/team/app.git/../other.git/git-receive-pack",
+        "POST /bitbucket.org/team/app.git/%2e%2e/other.git/git-receive-pack",
+        "GET /bitbucket.org/api/2.0/repositories",
+    ],
+)
+def test_nothing_else_goes_through_the_git_port(
+    git_port: tuple[tuple[str, int], Upstream], request_line: str
+) -> None:
+    address, upstream = git_port
+    response = exchange(address, f"{request_line} HTTP/1.1\r\n\r\n".encode())
+    assert response.startswith(b"HTTP/1.1 403")
+    assert upstream.requests == []
+
+
+def test_a_refused_repository_says_how_to_allow_it(
+    git_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, _ = git_port
+    response = exchange(
+        address, b"POST /bitbucket.org/team/other.git/git-receive-pack HTTP/1.1\r\n\r\n"
+    )
+    assert b"bitbucket.org/team/other is not one of the repositories" in response
+    assert b"git_repos" in response
+
+
+def test_git_tokens_become_basic_authorization(tmp_path: Path) -> None:
+    (tmp_path / "bitbucket.org").write_text("x-token-auth:secret\n")
+    (tmp_path / "empty.example").write_text("x-token-auth:\n")
+    with mock.patch.object(sandbox_proxy, "GIT_TOKENS", str(tmp_path)):
+        assert sandbox_proxy.git_tokens(["bitbucket.org"]) == {
+            "bitbucket.org": "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="
+        }
+        for host in ("empty.example", "missing.example"):
+            with pytest.raises(SystemExit):
+                sandbox_proxy.git_tokens([host])
+
+
+def test_git_repos_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("AGBOX_GIT_REPOS", "bitbucket.org/team/app gitlab.com/a/b/c")
+    assert sandbox_proxy.git_repos() == [
+        ("bitbucket.org", "team/app"),
+        ("gitlab.com", "a/b/c"),
+    ]

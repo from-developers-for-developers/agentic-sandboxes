@@ -224,3 +224,19 @@ def test_the_rules_are_proposed_and_pointed_to(root: Path) -> None:
     wizard.write(root, answers)
     assert (root / "AGBOX-RULES.md").read_text().startswith("# Rules for coding agents")
     assert (root / "CLAUDE.md").read_text() == "@AGBOX-RULES.md\n"
+
+
+def test_remotes_are_offered_for_a_git_token(root: Path) -> None:
+    for name, url in (
+        ("origin", "git@github.com:me/app.git"),
+        ("bb", "git@bitbucket.org:team/app.git"),
+    ):
+        subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
+    ui = ScriptedUI(None)
+    answers = wizard.run(root, ui)
+    assert answers is not None
+    # Bitbucket has no deploy keys that push: proposed; GitHub over SSH: not.
+    assert answers.git_repos == ["https://bitbucket.org/team/app.git"]
+    assert "git token  bitbucket.org/team/app" in ui.summary
+    wizard.write(root, answers)
+    assert cfg.load(root).git_repos == ["https://bitbucket.org/team/app.git"]

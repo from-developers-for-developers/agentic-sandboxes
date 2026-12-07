@@ -13,7 +13,7 @@ agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
-agbox token [set|clear] [AGENT]  the agent's token for `agent_login: host`
+agbox token [set|clear] [AGENT | git HOST]  tokens the sandbox's proxy adds
 """
 
 from __future__ import annotations
@@ -65,9 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         (
             "token",
-            "the agent's token for `agent_login: host`, kept on this "
-            "machine: whether one is stored, `set` (reads it from the terminal "
-            "or stdin), `clear`",
+            "tokens kept on this machine for the sandbox's proxy to add: the "
+            "agent's (agent_login: host) and git hosts' (git_repos); `set` "
+            "reads from the terminal or stdin",
         ),
     ):
         sub = commands.add_parser(
@@ -106,13 +106,12 @@ def build_parser() -> argparse.ArgumentParser:
             )
         elif name == "token":
             sub.add_argument(
-                "action", nargs="?", choices=("set", "clear"), help="set or clear"
-            )
-            sub.add_argument(
-                "agent",
-                nargs="?",
-                default="claude",
-                help=f"one of: {', '.join(AGENTS)} (default: claude)",
+                "words",
+                nargs="*",
+                metavar="[set|clear] [AGENT | git HOST]",
+                help="nothing: what is stored; set or clear the agent's token "
+                f"(one of {', '.join(AGENTS)}; default claude), or a git host's "
+                "for git_repos (`git bitbucket.org`)",
             )
         elif name not in ("approve", "domains", "blocked", "reset"):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")

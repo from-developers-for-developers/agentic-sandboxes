@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import approval, credentials, docker, generate, sshkeys
+from .. import approval, credentials, docker, generate, gitrepos, sshkeys
 from .. import config as cfg
 from ..errors import AgboxError
 from .sandbox import known_agent
@@ -95,12 +95,16 @@ def _init_interactive(
         print("agbox: nothing was written")
         return 0
     wizard.write(root, answers)
-    if answers.agent_login == "host":
-        try:
+    try:
+        if answers.agent_login == "host":
             for agent_name in answers.agents:
                 _offer_token(ui, agent_name)
-        except (tui.AbortedError, KeyboardInterrupt):
-            ui.write()
+        for host in sorted(
+            {r.host for r in map(gitrepos.parse, answers.git_repos) if r}
+        ):
+            _offer_git_token(ui, host)
+    except (tui.AbortedError, KeyboardInterrupt):
+        ui.write()
     if global_:
         approval.approve(cfg.load(root))  # written by you just now
         ui.done(f"wrote {root / cfg.CONFIG_NAME}")
@@ -204,6 +208,34 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
         ui.note(f"⚠ {error}; later: {agent.credential.how_to_get}")
         return
     ui.done(f"stored {agent.title}'s token on this machine")
+
+
+def _offer_git_token(ui: tui.Terminal, host: str) -> None:
+    """Store a git host's token for git_repos now, if none is stored yet."""
+    from .token import ask_git_secret
+
+    name = gitrepos.token_name(host)
+    if credentials.load(name) is not None:
+        ui.done(f"a git token for {host} is stored already")
+        return
+    ui.write(f"   A token for {host}, kept on this machine; best one for these")
+    ui.write("   repositories only.")
+    if host in gitrepos.HOW_TO_GET:
+        ui.write(f"   Make it in {gitrepos.HOW_TO_GET[host]}.")
+    secret = ask_git_secret(
+        host,
+        lambda prompt: input(f"   › {prompt}"),
+        lambda prompt: getpass.getpass(f"   › {prompt}"),
+    )
+    if secret is None:
+        ui.note(f"Before starting: `agbox token set git {host}`.")
+        return
+    try:
+        credentials.store(name, credentials.checked(secret))
+    except AgboxError as error:
+        ui.note(f"⚠ {error}; later: `agbox token set git {host}`")
+        return
+    ui.done(f"stored the git token for {host} on this machine")
 
 
 def _home_relative(path: Path) -> str:

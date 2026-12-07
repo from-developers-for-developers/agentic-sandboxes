@@ -170,3 +170,24 @@ def test_the_old_name_says_what_to_write_instead(root: Path) -> None:
     edit_config(root, "agent_login: sandbox\n", "agent_credentials: proxy\n")
     with pytest.raises(cfg.ConfigError, match="now `agent_login`.*host"):
         cfg.load(root)
+
+
+def test_git_repos_are_kept_as_https_urls_once(root: Path) -> None:
+    edit_config(
+        root,
+        "git_repos: []\n",
+        "git_repos:\n  - git@bitbucket.org:team/app.git\n"
+        "  - https://bitbucket.org/team/app\n  - https://gitlab.com/a/b/c.git\n",
+    )
+    assert cfg.load(root).git_repos == [
+        "https://bitbucket.org/team/app.git",
+        "https://gitlab.com/a/b/c.git",
+    ]
+    edit_config(root, "  - https://gitlab.com/a/b/c.git\n", "  - /tmp/app.git\n")
+    with pytest.raises(cfg.ConfigError, match="git_repos: `/tmp/app.git` is not"):
+        cfg.load(root)
+
+
+def test_git_repos_are_written_back_as_they_load(tmp_path: Path) -> None:
+    cfg.create(tmp_path, "claude", git_repos=["https://bitbucket.org/team/app.git"])
+    assert cfg.load(tmp_path).git_repos == ["https://bitbucket.org/team/app.git"]

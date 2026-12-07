@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from . import detect, rules, sshkeys
+from . import detect, gitrepos, rules, sshkeys
 from .agents import AGENTS, Agent
 from .config import DEFAULT_HIDDEN, OVERRIDE_NAME
 from .docker import DEFAULT_IMAGE, Check
@@ -88,6 +88,7 @@ class Answers:
     agent_login: str = "sandbox"
     ssh: SshChoice | None = None
     rules: list[str] = field(default_factory=list)  # files that point to them
+    git_repos: list[str] = field(default_factory=list)
     # What agbox.yaml lists, once `ssh` is set up (a new key made, a key file
     # added to the agent): see cli/initialization.py.
     ssh_agent: list[str] = field(default_factory=list)
@@ -135,6 +136,11 @@ class Answers:
                     else "in the sandbox"
                 )
             )
+        if self.git_repos:
+            shown = [
+                r.replace("https://", "").removesuffix(".git") for r in self.git_repos
+            ]
+            lines.append(f"git token  {', '.join(shown)}")
         lines.append(f"ssh key    {self.ssh.label if self.ssh else 'none'}")
         if self.rules:
             lines.append(f"rules      {rules.RULES_NAME}, from {', '.join(self.rules)}")
@@ -166,6 +172,8 @@ def run(
     if compose and compose.services:
         steps.append(_services)
     steps.append(_internet)
+    if in_repo and _remote_repos(root):
+        steps.append(_git_token)
     ssh_agents: list[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = []
     if not global_ and shutil.which("ssh-add"):
         steps.append(_ssh)
@@ -472,6 +480,48 @@ def _internet(
     answers.outbound = "open" if choice == 1 else "strict"
 
 
+def _remote_repos(root: Path) -> list[tuple[str, str, gitrepos.Repo]]:
+    """(remote name, URL, repository) of each remote agbox can add a token
+    for."""
+    found = []
+    for name, url in gitrepos.remotes(root):
+        repo = gitrepos.parse(url)
+        if repo is not None:
+            found.append((name, url, repo))
+    return found
+
+
+# Hosts with SSH keys for a single repository that can push (deploy keys):
+# for their SSH remotes, the SSH key step is the usual way.
+DEPLOY_KEY_HOSTS = ("github.com", "gitlab.com")
+
+
+def _git_token(
+    ui: UI, number: int, total: int, answers: Answers, context: Context
+) -> None:
+    ui.step(
+        number,
+        total,
+        "Git token",
+        "Fetch and push with a token kept on this machine: agbox adds it to the\n"
+        "repositories you pick only, the agent never sees it, and it reaches no\n"
+        "other repository. Remotes keep their URLs. For SSH remotes on GitHub or\n"
+        "GitLab, a deploy key (next step) works too.",
+    )
+    found = _remote_repos(context.root)
+    labels = [f"{name}  {repo.host}/{repo.path}" for name, _, repo in found]
+    checked = [
+        url.startswith("https://") or repo.host not in DEPLOY_KEY_HOSTS
+        for _, url, repo in found
+    ]
+    chosen = ui.checkbox(labels, checked)
+    answers.git_repos = []
+    for index in chosen:
+        url = found[index][2].url
+        if url not in answers.git_repos:
+            answers.git_repos.append(url)
+
+
 def _ssh(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
     ui.step(
         number,
@@ -623,6 +673,7 @@ def write(root: Path, answers: Answers) -> None:
         ssh_agent=answers.ssh_agent,
         ssh_agent_socket=answers.ssh_agent_socket,
         agent_login=answers.agent_login,
+        git_repos=answers.git_repos,
     )
     if answers.gitignore:
         add_to_gitignore(root)

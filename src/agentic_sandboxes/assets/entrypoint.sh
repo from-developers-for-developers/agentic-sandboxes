@@ -104,18 +104,48 @@ start_proxy() {
 # agent_login: host. The agent's token is mounted in a folder that
 # only root may enter; it is copied where only the proxy's user can read it,
 # and the agent gets a placeholder (see agbox-proxy).
-take_credential() {
+lock_credentials() {
   folder=$(dirname @CREDENTIAL_TARGET@)
   chown root:root "$folder"
   chmod 700 "$folder"
+  mkdir -p /run/agbox-proxy
+  chmod 700 /run/agbox-proxy
+}
+
+take_credential() {
   if [ ! -s @CREDENTIAL_TARGET@ ]; then
     echo "agbox: the agent's token did not reach the sandbox; not starting" >&2
     exit 1
   fi
-  mkdir -p /run/agbox-proxy
-  chmod 700 /run/agbox-proxy
   cp @CREDENTIAL_TARGET@ /run/agbox-proxy/credential
   chmod 600 /run/agbox-proxy/credential
+}
+
+# git_repos: each host's token, for the proxy's git port alone.
+take_git_tokens() {
+  mkdir -p /run/agbox-proxy/git
+  chmod 700 /run/agbox-proxy/git
+  for entry in $AGBOX_GIT_REPOS; do
+    host=${entry%%/*}
+    if [ ! -s "@GIT_TOKENS_TARGET@/$host" ]; then
+      echo "agbox: the git token for $host did not reach the sandbox; not starting" >&2
+      exit 1
+    fi
+    cp "@GIT_TOKENS_TARGET@/$host" "/run/agbox-proxy/git/$host"
+    chmod 600 "/run/agbox-proxy/git/$host"
+  done
+}
+
+# git_repos: git sends these repositories' URLs to the proxy's git port. In
+# the system's git config, which the agent can't change (it can only send a
+# URL elsewhere, where no token is added).
+send_git_to_proxy() {
+  command -v git >/dev/null 2>&1 || return 0
+  printf '%s\n' "$AGBOX_GIT_REWRITES" | while read -r endpoint prefix; do
+    if [ -n "$endpoint" ] && [ -n "$prefix" ]; then
+      git config --system --add "url.$endpoint.insteadOf" "$prefix"
+    fi
+  done
 }
 
 only_through_proxy() {
@@ -185,14 +215,22 @@ start_ssh_agent() {
 }
 
 if [ "$(id -u)" = 0 ]; then
+  if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] || [ -n "${AGBOX_GIT_REPOS:-}" ]; then
+    lock_credentials
+  fi
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
     take_credential
+  fi
+  if [ -n "${AGBOX_GIT_REPOS:-}" ]; then
+    take_git_tokens
+    send_git_to_proxy
   fi
   trap 'echo "agbox: could not set up the sandbox network; not starting (if the image is old or its base lacks iptables, rebuild it: agbox install)" >&2' EXIT
   if [ "${AGBOX_HOST_ACCESS:-0}" != 1 ]; then
     block_local
   fi
-  if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
+  if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
+    || [ -n "${AGBOX_GIT_REPOS:-}" ]; then
     start_proxy
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then

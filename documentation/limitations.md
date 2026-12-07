@@ -133,6 +133,13 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   runs (that is how it works). The token is also in agbox's state folder on
   your machine, readable by you alone, from a start until no sandbox of the
   folder runs.
+- **A git token from `git_repos` can be used for its repositories while
+  the sandbox runs.** The agent never reads it, and the proxy adds it to
+  those repositories' git requests only (fetch and push over HTTPS), so it
+  can't reach another repository or the host's API with it. Within a listed
+  repository it can do whatever the token allows: push to any branch, for
+  one. Branch protection on the host's side is the check for that. Git LFS
+  and submodules on other URLs don't go through the git port.
 - **The container shares the host's kernel.** A kernel or container runtime
   vulnerability is outside what agbox can contain; a microVM-based sandbox
   isolates more.
@@ -143,9 +150,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `src/agentic_sandboxes/agents/`.
 - Control of a running stack through a filtered Docker API proxy (logs,
   restart; no create, no exec).
-- Other credentials than the agent's own (a GitHub token, an API key of your
-  app) kept out of the sandbox behind an injecting proxy, as
-  `agent_login: host` does for the agent's login.
+- Other credentials than the agent's and git's (an API key of your app) kept
+  out of the sandbox behind an injecting proxy, as `agent_login: host` and
+  `git_repos` do.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 

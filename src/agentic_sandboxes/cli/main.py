@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"-C {args.directory}: no such folder")
     try:
         if args.command == "token":  # yours, for every folder: needs none
-            return token.command(args.action, args.agent)
+            return token.command(args.words, start)
         terminal = sys.stdin.isatty() and sys.stdout.isatty()
         if args.command == "init":
             interactive = not args.yes and terminal

@@ -34,6 +34,7 @@ place of the placeholder the agent holds.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import ipaddress
 import os
@@ -82,6 +83,10 @@ DNS_LISTEN = ("127.0.0.1", 3053)
 # put there by the entrypoint for the proxy's user alone.
 CREDENTIAL_LISTEN = ("127.0.0.1", 3129)
 CREDENTIAL_FILE = "/run/agbox-proxy/credential"
+# git_repos (gitrepos.GIT_PORT): their git requests, and each host's token
+# ("user:token"), in GIT_TOKENS/<host>.
+GIT_LISTEN = ("127.0.0.1", 3130)
+GIT_TOKENS = "/run/agbox-proxy/git"
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
 DNS_TIMEOUT = 5
@@ -695,15 +700,20 @@ class DnsTcpHandler(socketserver.BaseRequestHandler):
             return
 
 
-class CredentialHandler(Handler):
-    """One API call of the agent, sent on with the agent's token."""
+class TokenHandler(Handler):
+    """One HTTP request from the sandbox, sent on over TLS with a token
+    added; what may go through, and with which token, is the subclass's
+    `route`."""
 
-    token = ""  # set by serve()
-    host = ""
-    paths: tuple[str, ...] = ()
-    # Strict outbound: the outbound list still decides whether the API is
+    # Strict outbound: the outbound list still decides whether a host is
     # reachable (a denied one stays denied).
     strict = False
+    port_name = "agbox's credential port"
+
+    def route(self, method: str, path: str) -> tuple[str, str] | None:
+        """(host, Authorization value) for this request, or None after
+        replying with the refusal."""
+        raise NotImplementedError
 
     def handle(self) -> None:
         client = self.request
@@ -721,28 +731,23 @@ class CredentialHandler(Handler):
         except ValueError:
             self.reply(400, "not an HTTP request")
             return
-        # Only what the agent's API calls use: no TRACE, which would echo the
-        # token back, and no dot segments, which could lead off the paths.
+        # Only what the clients use: no TRACE, which would echo the token
+        # back, and no dot segments, which could lead off the allowed paths.
         if method not in ("GET", "POST"):
-            self.reply(405, "only GET and POST go through agbox's credential port")
+            self.reply(405, "only GET and POST go through " + self.port_name)
             return
         path = target.split("?", 1)[0]
         segments = path.lower().replace("%2e", ".").split("/")
-        if (
-            "." in segments
-            or ".." in segments
-            or not any(path == p or path.startswith(p + "/") for p in self.paths)
-        ):
-            self.log_blocked(f"{self.host}{path} (credential port)")
-            self.reply(
-                403,
-                f"only {', '.join(self.paths)} of {self.host} go through "
-                "agbox's credential port",
-            )
+        if "." in segments or ".." in segments:
+            self.reply(403, "no dot segments or escapes through " + self.port_name)
             return
-        if self.strict and self.rules.address(self.host) is None:
-            self.log_blocked(self.host)
-            self.reply(403, f"{self.host} is not on the outbound list")
+        routed = self.route(method, path)
+        if routed is None:
+            return
+        host, authorization = routed
+        if self.strict and self.rules.address(host) is None:
+            self.log_blocked(host)
+            self.reply(403, host + " is not on the outbound list")
             return
         if any(line[:1] in (" ", "\t") for line in lines[1:]):
             self.reply(400, "folded header lines")
@@ -769,24 +774,26 @@ class CredentialHandler(Handler):
             h
             for h in lines[1:]
             if not h.lower().startswith(
-                HOP_HEADERS + ("host:", "authorization:", "x-api-key:")
+                HOP_HEADERS + ("host:", "authorization:", "x-api-key:", "expect:")
             )
         ]
         headers += [
-            f"Host: {self.host}",
-            f"Authorization: Bearer {self.token}",
+            "Host: " + host,
+            "Authorization: " + authorization,
             "Connection: close",
         ]
         try:
-            upstream = self.open_upstream()
+            upstream = self.open_upstream(host)
         except (OSError, ssl.SSLError) as error:
-            self.reply(502, f"could not connect to {self.host} ({error})")
+            self.reply(502, f"could not connect to {host} ({error})")
             return
         client.settimeout(None)
         try:
+            request_line = f"{method} {self.upstream_target(target)} {version}"
             upstream.sendall(
                 (
-                    f"{method} {target} {version}\r\n"
+                    request_line
+                    + "\r\n"
                     + "".join(h + "\r\n" for h in headers)
                     + "\r\n"
                 ).encode("latin-1")
@@ -801,18 +808,81 @@ class CredentialHandler(Handler):
             return
         relay_response(upstream, client)
 
-    def open_upstream(self) -> socket.socket:
-        """A TLS connection to the API, its certificate checked."""
-        raw = socket.create_connection((self.host, 443), timeout=15)
+    def upstream_target(self, target: str) -> str:
+        """The request target as sent on."""
+        return target
+
+    def open_upstream(self, host: str) -> socket.socket:
+        """A TLS connection to `host`, its certificate checked."""
+        raw = socket.create_connection((host, 443), timeout=15)
         try:
-            tls = ssl.create_default_context().wrap_socket(
-                raw, server_hostname=self.host
-            )
+            tls = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
         except BaseException:
             raw.close()
             raise
         tls.settimeout(None)
         return tls
+
+
+class CredentialHandler(TokenHandler):
+    """One API call of the agent, sent on with the agent's token."""
+
+    token = ""  # set by serve()
+    host = ""
+    paths = ()  # type: tuple[str, ...]
+
+    def route(self, method: str, path: str) -> tuple[str, str] | None:
+        if not any(path == p or path.startswith(p + "/") for p in self.paths):
+            self.log_blocked(f"{self.host}{path} (credential port)")
+            self.reply(
+                403,
+                "only {} of {} go through agbox's credential port".format(
+                    ", ".join(self.paths), self.host
+                ),
+            )
+            return None
+        return self.host, "Bearer " + self.token
+
+
+# Git's smart HTTP requests: the refs (GET), then fetching or pushing (POST).
+GIT_SERVICES = ("git-upload-pack", "git-receive-pack")
+
+
+class GitHandler(TokenHandler):
+    """One git request for a listed repository, sent on with its host's
+    token: /HOST/PATH.git/info/refs?service=…, /HOST/PATH.git/git-…-pack."""
+
+    port_name = "agbox's git port"
+    repos = ()  # type: tuple[tuple[str, str], ...]
+    tokens = {}  # type: dict[str, str]  # host -> "Basic …"
+
+    def route(self, method: str, path: str) -> tuple[str, str] | None:
+        host, _, rest = path.lstrip("/").partition("/")
+        for repo_host, repo_path in self.repos:
+            prefix = repo_path + ".git/"
+            if host != repo_host or not rest.startswith(prefix):
+                continue
+            service = rest[len(prefix) :]
+            if (method == "GET" and service == "info/refs") or (
+                method == "POST" and service in GIT_SERVICES
+            ):
+                return host, self.tokens[host]
+            break
+        self.log_blocked(f"{host}/{rest} (git port)")
+        self.reply(
+            403,
+            "agbox's git port: {}/{} is not one of the repositories in git_repos "
+            "of agbox.yaml ({}); add it there on your machine".format(
+                host,
+                rest.split(".git/", 1)[0],
+                ", ".join(h + "/" + p for h, p in self.repos) or "none",
+            ),
+        )
+        return None
+
+    def upstream_target(self, target: str) -> str:
+        """/HOST/PATH… on the port is /PATH… on the host."""
+        return "/" + target.lstrip("/").partition("/")[2]
 
 
 def read_head(sock: socket.socket) -> tuple[list[str], bytes] | None:
@@ -915,10 +985,42 @@ def serve() -> None:
         CredentialHandler.rules = Handler.rules
         CredentialHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(CREDENTIAL_LISTEN, CredentialHandler))
+    repos = git_repos()
+    if repos:
+        GitHandler.repos = tuple(repos)
+        GitHandler.tokens = git_tokens({host for host, _ in repos})
+        GitHandler.rules = Handler.rules
+        GitHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
+        servers.append(Server(GIT_LISTEN, GitHandler))
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     with Server(LISTEN, Handler) as server:
         server.serve_forever()
+
+
+def git_repos() -> list[tuple[str, str]]:
+    """(host, path) of each repository in AGBOX_GIT_REPOS ("host/path …")."""
+    found = []
+    for entry in os.environ.get("AGBOX_GIT_REPOS", "").split():
+        host, _, path = entry.partition("/")
+        if host and path:
+            found.append((host, path))
+    return found
+
+
+def git_tokens(hosts: Iterable[str]) -> dict[str, str]:
+    """Each host's Authorization value; a missing or empty token stops the
+    proxy, and with it the sandbox."""
+    tokens = {}
+    for host in hosts:
+        try:
+            secret = Path(GIT_TOKENS, host).read_text().strip()
+        except OSError:
+            secret = ""
+        if ":" not in secret or secret.endswith(":"):
+            sys.exit(f"agbox: the git token for {host} is missing")
+        tokens[host] = "Basic " + base64.b64encode(secret.encode()).decode()
+    return tokens
 
 
 def wait(seconds: float = 10) -> None:
@@ -929,6 +1031,8 @@ def wait(seconds: float = 10) -> None:
             socket.create_connection(DNS_LISTEN, timeout=1).close()
             if os.environ.get("AGBOX_CREDENTIAL_HOST"):
                 socket.create_connection(CREDENTIAL_LISTEN, timeout=1).close()
+            if git_repos():
+                socket.create_connection(GIT_LISTEN, timeout=1).close()
             return
         except OSError:
             if time.monotonic() > deadline:

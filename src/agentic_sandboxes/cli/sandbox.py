@@ -15,6 +15,7 @@ from .. import (
     docker,
     generate,
     gitguard,
+    gitrepos,
     hiddenguard,
     outbound,
     selfanalysis,
@@ -98,7 +99,9 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     buildguard.check(config, approval.store(config))
     files, dirs, replaced = generate.covered(config)
     hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
-    token = _token(config, agent)  # before a build: a missing one stops at once
+    # Before a build: a missing token stops the start at once.
+    token = _token(config, agent)
+    git_tokens = _git_tokens(config)
     reason = _outdated(config, agent)
     if reason:
         print(
@@ -127,6 +130,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         gateways=docker.network_gateways(networks),
         memory=docker.memory_total(),
         token=token,
+        git_tokens=git_tokens,
     )
     files, dirs, replaced = generate.covered(config)
     hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
@@ -153,11 +157,36 @@ def _token(config: cfg.Config, agent: Agent) -> str | None:
     return token
 
 
+def _git_tokens(config: cfg.Config) -> dict[str, str]:
+    """Each git_repos host's stored "user:token"."""
+    tokens = {}
+    for host in sorted({r.host for r in _repos(config)}):
+        secret = credentials.load(gitrepos.token_name(host))
+        if secret is None:
+            raise AgboxError(
+                f"git_repos needs a token for {host}, and none is stored: run "
+                f"`agbox token set git {host}` on this machine"
+                + (
+                    f" ({gitrepos.HOW_TO_GET[host]})"
+                    if host in gitrepos.HOW_TO_GET
+                    else ""
+                )
+            )
+        tokens[host] = secret
+    return tokens
+
+
+def _repos(config: cfg.Config) -> list[gitrepos.Repo]:
+    return [r for r in map(gitrepos.parse, config.git_repos) if r is not None]
+
+
 def _drop_token(config: cfg.Config, agent: Agent) -> None:
-    """Remove the copy of the token mounted at the start, once no sandbox of
-    this folder runs (each one took its own copy as it started)."""
+    """Remove the copies of tokens mounted at the start (the agent's, the git
+    hosts'), once no sandbox of this folder runs: each one took its own copy
+    as it started."""
     path = generate.credential_file(config, agent)
-    if not path.exists():
+    git = generate.git_token_folder(config)
+    if not path.exists() and not git.exists():
         return
     try:
         running = docker.running_containers(generate.project_name(config), agent.name)
@@ -165,6 +194,7 @@ def _drop_token(config: cfg.Config, agent: Agent) -> None:
         running = []
     if not running:
         path.unlink(missing_ok=True)
+        shutil.rmtree(git, ignore_errors=True)
 
 
 def run(
