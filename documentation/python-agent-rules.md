@@ -122,6 +122,10 @@ changelog and in [limitations.md](limitations.md):
 - For a bug fix, reproduce the failure and add a regression test when it
   protects meaningful behavior.
 - Avoid tests that merely duplicate constants or implementation structure.
+- Never write a key, token, password or other credential from memory, not
+  even a public key or an "example": it may be someone's real one. Build test
+  values in the test (`tests.helpers.public_key`, made-up bytes) or use a
+  value that is plainly fake (`sk-ant-oat01-test`).
 
 ## 11. Finish the change coherently
 
