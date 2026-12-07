@@ -66,10 +66,14 @@ def test_agents_are_found_by_their_sockets_the_usual_one_first(
             sshkeys, "identity_agent", return_value="~/.1password/agent.sock"
         ):
             found = sshkeys.agents()
-        assert [(a.name, a.usual) for a in found] == [
-            (sshkeys.ONEPASSWORD, True),
-            (sshkeys.YOUR_AGENT, False),
+        assert [(a.name, a.usual, a.from_env) for a in found] == [
+            (sshkeys.ONEPASSWORD, True, False),
+            (sshkeys.YOUR_AGENT, False, True),
         ]
+        # An IdentityAgent that isn't running: ssh (and agbox) use none.
+        with mock.patch.object(sshkeys, "identity_agent", return_value="~/gone"):
+            found = sshkeys.agents()
+        assert not any(a.usual for a in found)
     finally:
         onepassword.close()
         usual.close()
@@ -112,6 +116,15 @@ def test_a_new_key_file_gets_an_unused_safe_name(tmp_path: Path) -> None:
     assert sshkeys.new_key_path("my app!", tmp_path) == tmp_path / "agbox-my-app"
     (tmp_path / "agbox-my-app.pub").write_text("")
     assert sshkeys.new_key_path("my app!", tmp_path) == tmp_path / "agbox-my-app-2"
+
+
+def test_a_dotted_name_checks_its_own_pub_file(tmp_path: Path) -> None:
+    # Another project's key, agbox-my.pub, is no reason to look further; an
+    # existing agbox-my.app.pub (without its private key) is.
+    (tmp_path / "agbox-my.pub").write_text("")
+    assert sshkeys.new_key_path("my.app", tmp_path) == tmp_path / "agbox-my.app"
+    (tmp_path / "agbox-my.app.pub").write_text("")
+    assert sshkeys.new_key_path("my.app", tmp_path) == tmp_path / "agbox-my.app-2"
 
 
 def test_ssh_keygen_makes_a_key_file(tmp_path: Path) -> None:

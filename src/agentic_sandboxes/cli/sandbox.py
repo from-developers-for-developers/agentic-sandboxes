@@ -97,6 +97,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     buildguard.check(config, approval.store(config))
     files, dirs, replaced = generate.covered(config)
     hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
+    token = _token(config, agent)  # before a build: a missing one stops at once
     reason = _outdated(config, agent)
     if reason:
         print(
@@ -124,7 +125,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         networks=networks,
         gateways=docker.network_gateways(networks),
         memory=docker.memory_total(),
-        token=_token(config, agent),
+        token=token,
     )
     files, dirs, replaced = generate.covered(config)
     hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])

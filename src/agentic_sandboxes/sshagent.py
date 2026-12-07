@@ -126,7 +126,9 @@ def identity_agent() -> str | None:
 def socket_path(config: Config) -> Path:
     """The host agent's socket: `ssh_agent_socket`, else IdentityAgent in your
     ssh configuration, else SSH_AUTH_SOCK. Refused when it is not a socket."""
-    if config.ssh_agent_socket:
+    if config.ssh_agent_socket == "SSH_AUTH_SOCK":  # as in ssh's IdentityAgent
+        raw, source = os.environ.get("SSH_AUTH_SOCK", ""), "SSH_AUTH_SOCK"
+    elif config.ssh_agent_socket:
         raw, source = config.ssh_agent_socket, "ssh_agent_socket"
     else:
         found = identity_agent()

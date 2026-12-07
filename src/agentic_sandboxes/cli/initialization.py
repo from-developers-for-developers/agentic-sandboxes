@@ -144,7 +144,7 @@ def _set_up_ssh(
                 choice.key_file, agent
             ):
                 raise AgboxError(f"ssh-add could not add {choice.key_file}")
-        elif agent.name == sshkeys.ONEPASSWORD:
+        elif choice.new_file is None:
             key = sshkeys.create_in_onepassword(f"agbox: {name}")
             ui.done("made a new SSH key in 1Password (your default vault)")
             ui.note(
@@ -152,10 +152,15 @@ def _set_up_ssh(
                 "for another vault, list it in 1Password's agent.toml."
             )
         else:
-            path = sshkeys.new_key_path(name)
+            path = choice.new_file
             ui.write(f"   Making {path}; a passphrase is asked for (recommended).")
             key = sshkeys.create_file(path, f"agbox {name}")
-            if not sshkeys.add_to_agent(path, agent):
+            try:
+                added = sshkeys.add_to_agent(path, agent)
+            except KeyboardInterrupt:
+                ui.note(f"stopped; the new key {path} is kept, nothing else written")
+                raise
+            if not added:
                 raise AgboxError(f"made {path}, but ssh-add could not add it")
             ui.done(f"made {path} and added it to your SSH agent")
     except AgboxError as error:
@@ -164,7 +169,9 @@ def _set_up_ssh(
         return
     answers.ssh_agent = [key.line]
     if not agent.usual:  # not the agent ssh here uses by itself
-        answers.ssh_agent_socket = _home_relative(agent.socket)
+        answers.ssh_agent_socket = (
+            "SSH_AUTH_SOCK" if agent.from_env else _home_relative(agent.socket)
+        )
     if choice.key is None:
         ui.write("   Its public key; add it where the agent should push:")
         ui.write(f"   {ui.accent(key.line)} {key.comment}".rstrip())
@@ -182,7 +189,9 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
         "(it opens your browser)",
         True,
     ):
-        subprocess.run([command, "setup-token"], check=False)
+        # From your home folder: the project's own settings (which the agent
+        # can write) must not apply to it.
+        subprocess.run([command, "setup-token"], check=False, cwd=Path.home())
     text = getpass.getpass(
         f"   › Paste {agent.title}'s token (not shown; empty: later): "
     )

@@ -107,7 +107,8 @@ ssh_key:
 #     - ~/.ssh/github-deploy.pub
 ssh_agent:{ssh_agent}
 # The agent's socket. Empty: the IdentityAgent of your ssh configuration, or
-# else SSH_AUTH_SOCK.
+# else SSH_AUTH_SOCK. `SSH_AUTH_SOCK`: that variable's agent, even when your
+# ssh configuration names another (its path may change at each login).
 ssh_agent_socket:{ssh_agent_socket}
 
 # The name and email on the agent's commits. Empty: yours, read from git on

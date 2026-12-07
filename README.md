@@ -240,7 +240,8 @@ ssh_agent:
 ```
 
 agbox finds your agent through the `IdentityAgent` of your ssh configuration,
-else `SSH_AUTH_SOCK` (or `ssh_agent_socket:`), and refuses to start when it
+else `SSH_AUTH_SOCK` (or `ssh_agent_socket:`: a path, or `SSH_AUTH_SOCK` for
+that variable's agent), and refuses to start when it
 isn't running. Inside the sandbox, the agent's socket is reachable only by a
 small filter that lists the keys you named and signs with them, and refuses
 anything else (other keys, adding or removing keys, locking). ssh offers the

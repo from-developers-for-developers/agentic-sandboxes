@@ -300,6 +300,9 @@ def test_the_socket_comes_from_identity_agent_then_ssh_auth_sock(
         sshagent, "identity_agent", return_value=str(short_dir / "op")
     ):
         assert sshagent.socket_path(config).name == "op"
+        config.ssh_agent_socket = "SSH_AUTH_SOCK"  # that variable's, by name
+        assert sshagent.socket_path(config).name == "env"
+        config.ssh_agent_socket = None
     with mock.patch.object(sshagent, "identity_agent", return_value=None):
         assert sshagent.socket_path(config).name == "env"
         monkeypatch.delenv("SSH_AUTH_SOCK")

@@ -49,6 +49,9 @@ class Agent:
     name: str  # an app's name, or YOUR_AGENT
     socket: Path
     usual: bool  # the one ssh here uses (IdentityAgent, else SSH_AUTH_SOCK)
+    # Found through SSH_AUTH_SOCK, whose path may change at each login (macOS:
+    # /private/tmp/com.apple.launchd.…): named by the variable, not the path.
+    from_env: bool = False
 
 
 @dataclass(frozen=True)
@@ -61,11 +64,16 @@ class PublicKey:
 def agents() -> list[Agent]:
     """The SSH agents listening here, the usual one first."""
     home = Path.home()
-    # As ssh (and agbox's ssh_agent) picks one: IdentityAgent, else
-    # SSH_AUTH_SOCK; the other is still offered, as a socket to name.
-    named = [_socket(identity_agent()), _socket(os.environ.get("SSH_AUTH_SOCK"))]
+    # The usual one as ssh (and agbox's ssh_agent) picks it: IdentityAgent,
+    # else SSH_AUTH_SOCK; an IdentityAgent that isn't running means none is.
+    # The other is still offered, as a socket to name.
+    configured = identity_agent()
+    from_env = _socket(os.environ.get("SSH_AUTH_SOCK"))
+    named = [_socket(configured), from_env]
     sockets = [s for s in named if s is not None]
-    usual = sockets[0].resolve() if sockets else None
+    first = _socket(configured) if configured else from_env
+    usual = first.resolve() if first is not None else None
+    env_real = from_env.resolve() if from_env is not None else None
     apps: dict[Path, tuple[str, Path]] = {}
     for name, relative in APP_SOCKETS:
         socket = _socket(str(home / relative))
@@ -79,7 +87,7 @@ def agents() -> list[Agent]:
             continue
         seen.add(real)
         name = apps[real][0] if real in apps else YOUR_AGENT
-        found.append(Agent(name, socket, real == usual))
+        found.append(Agent(name, socket, real == usual, real == env_real))
     return sorted(found, key=lambda a: not a.usual)
 
 
@@ -182,12 +190,12 @@ def onepassword_public_key(output: str) -> PublicKey | None:
 
 
 def new_key_path(name: str, ssh_dir: Path | None = None) -> Path:
-    """~/.ssh/agbox-<name>, made safe for a file name, unused."""
+    """~/.ssh/agbox-<name>, made safe for a file name, unused (nor its .pub)."""
     folder = ssh_dir or Path.home() / ".ssh"
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.") or "project"
     path = folder / f"agbox-{slug}"
     number = 2
-    while path.exists() or path.with_suffix(".pub").exists():
+    while path.exists() or path.with_name(path.name + ".pub").exists():
         path = folder / f"agbox-{slug}-{number}"
         number += 1
     return path

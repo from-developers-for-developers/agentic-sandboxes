@@ -56,6 +56,8 @@ class Context:
     compose: detect.Compose | None
     preselect: str | None
     is_global: bool
+    # The SSH agents here and the keys each holds, looked up once.
+    ssh_agents: Sequence[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = ()
 
 
 Step = Callable[[UI, int, int, "Answers", Context], None]
@@ -70,6 +72,7 @@ class SshChoice:
     agent: sshkeys.Agent
     key: sshkeys.PublicKey | None = None  # None: a new key, made when writing
     key_file: Path | None = None  # its private key, to `ssh-add` first
+    new_file: Path | None = None  # where a new key file goes (else 1Password)
 
 
 @dataclass
@@ -160,8 +163,10 @@ def run(
     if compose and compose.services:
         steps.append(_services)
     steps.append(_internet)
+    ssh_agents: list[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = []
     if not global_ and shutil.which("ssh-add"):
         steps.append(_ssh)
+        ssh_agents = [(a, sshkeys.agent_keys(a)) for a in sshkeys.agents()]
     steps.append(_hidden)
     if in_repo:
         steps.append(_gitignore)
@@ -185,6 +190,7 @@ def run(
         compose=compose,
         preselect=preselect,
         is_global=global_,
+        ssh_agents=ssh_agents,
     )
     answers = _answer(steps, _Proposals(), context)
     ui.box("proposed from what is here", answers.summary(has_git))
@@ -326,6 +332,8 @@ def _agents(
 def _login(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
     proxied = [AGENTS[a] for a in answers.agents if AGENTS[a].credential]
     if not proxied:
+        ui.step(number, total, "Login")
+        ui.note("The agents chosen keep their login in the sandbox.")
         return
     titles = ", ".join(a.title for a in proxied)
     ui.step(
@@ -467,21 +475,24 @@ def _ssh(ui: UI, number: int, total: int, answers: Answers, context: Context) ->
         "A key the agent may push with over SSH, used through your SSH agent: the\n"
         "private key never enters the sandbox. Best: a key for this project only.",
     )
-    agents = sshkeys.agents()
+    agents = [agent for agent, _ in context.ssh_agents]
     options = ["None  the agent doesn't push over SSH"]
     choices: list[SshChoice | None] = [None]
     onepassword = next((a for a in agents if a.name == sshkeys.ONEPASSWORD), None)
+    # Key files go to an agent that takes them with ssh-add: not an app's.
     usual = next((a for a in agents if a.name == sshkeys.YOUR_AGENT), None)
     name = context.root.name
     if onepassword and sshkeys.onepassword_cli():
         options.append("New key for this project, made in 1Password")
         choices.append(SshChoice(f"new key in 1Password (agbox: {name})", onepassword))
     if usual:
-        options.append("New key for this project in ~/.ssh, added to your SSH agent")
-        choices.append(SshChoice(f"new key ~/.ssh/agbox-{name}", usual))
+        path = sshkeys.new_key_path(name)
+        shown = f"~/.ssh/{path.name}"
+        options.append(f"New key for this project, {shown}, added to your SSH agent")
+        choices.append(SshChoice(f"new key {shown}", usual, new_file=path))
     held: set[str] = set()
-    for agent in agents:
-        for key in sshkeys.agent_keys(agent):
+    for agent, keys in context.ssh_agents:
+        for key in keys:
             held.add(key.fingerprint)
             label = f"{key.comment or key.fingerprint} ({key.line.split()[0]})"
             options.append(f"{label}  in {agent.name}")

@@ -147,6 +147,20 @@ def test_a_key_of_another_agent_names_its_socket(home: Path, tmp_path: Path) -> 
     assert config.ssh_agent_socket == "~/.1password/agent.sock"
 
 
+def test_the_variables_agent_is_named_by_the_variable(
+    home: Path, tmp_path: Path
+) -> None:
+    # macOS's own agent, while 1Password is the usual one: its path changes
+    # at each login, so agbox.yaml names SSH_AUTH_SOCK instead.
+    agent = sshkeys.Agent(
+        sshkeys.YOUR_AGENT, Path("/private/tmp/launchd/Listeners"), False, True
+    )
+    answers = set_up_ssh(wizard.SshChoice("deploy", agent, KEY))
+    assert answers.ssh_agent_socket == "SSH_AUTH_SOCK"
+    wizard.write(tmp_path, answers)
+    assert cfg.load(tmp_path).ssh_agent_socket == "SSH_AUTH_SOCK"
+
+
 def test_a_key_file_is_added_to_the_agent_first(home: Path) -> None:
     agent = sshkeys.Agent(sshkeys.YOUR_AGENT, home / "agent.sock", True)
     choice = wizard.SshChoice("id_work", agent, KEY, key_file=home / "id_work")
@@ -168,12 +182,13 @@ def test_a_new_key_is_made_in_1password_or_as_a_file(home: Path) -> None:
     op.assert_called_once_with("agbox: app")
     assert answers.ssh_agent == [KEY.line]
     usual = sshkeys.Agent(sshkeys.YOUR_AGENT, home / "agent.sock", True)
+    path = home / ".ssh/agbox-app"
     with (
         mock.patch.object(sshkeys, "create_file", return_value=KEY) as create,
         mock.patch.object(sshkeys, "add_to_agent", return_value=True),
     ):
-        answers = set_up_ssh(wizard.SshChoice("new", usual))
-    assert create.call_args.args[0] == home / ".ssh/agbox-app"
+        answers = set_up_ssh(wizard.SshChoice("new", usual, new_file=path))
+    assert create.call_args.args[0] == path
     assert answers.ssh_agent == [KEY.line]
 
 

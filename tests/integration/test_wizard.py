@@ -199,7 +199,7 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
     assert seen[:3] == [
         "None  the agent doesn't push over SSH",
         "New key for this project, made in 1Password",
-        "New key for this project in ~/.ssh, added to your SSH agent",
+        "New key for this project, ~/.ssh/agbox-app, added to your SSH agent",
     ]
     assert "deploy (ssh-ed25519)  in 1Password" in seen
     # A key file already held by an agent is offered once, from the agent.
