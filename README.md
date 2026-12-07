@@ -20,7 +20,7 @@ agbox approve          # accept changed sandbox settings (and new git hooks/sett
 agbox allow laravel.com            # let the sandbox reach a domain (applies at once)
 agbox blocked          # what the running sandbox tried to reach and was refused
 agbox token set        # keep the agent's token on this machine (with agent_login: this-machine)
-agbox reset            # stop this folder's sandboxes, remove its image and generated files; --all: also the login and approvals
+agbox reset            # stop this folder's sandboxes, remove its image and generated files (and an old .agbox/); --all: also the login and approvals
 ```
 
 ## Beta

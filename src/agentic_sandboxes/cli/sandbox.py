@@ -193,6 +193,9 @@ def run(
         _drop_token(config, agent)
 
 
+LEGACY_DIR = ".agbox"
+
+
 def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     """Stop the folder's sandboxes and remove what agbox made for it, so the
     next start builds afresh; with `everything`, the agents' homes (login,
@@ -215,6 +218,11 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         "this folder's network and generated files "
         f"({config.state_dir}); the next start rebuilds",
     ]
+    # Where agbox kept its generated files in the folder before 2026-12-04.
+    legacy = config.root / LEGACY_DIR
+    old = not config.is_global and (legacy.is_dir() or legacy.is_symlink())
+    if old:
+        lines.append(f"{legacy}: agbox's old generated files, no longer used")
     if everything:
         lines += [
             f"the agents' homes, with their login and history: {', '.join(volumes)}",
@@ -238,6 +246,11 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     failed += docker.remove("image", images)
     failed += docker.remove("volume", volumes)
     shutil.rmtree(config.state_dir, ignore_errors=True)
+    if old:
+        if legacy.is_symlink():  # never what it points to
+            legacy.unlink()
+        else:
+            shutil.rmtree(legacy, ignore_errors=True)
     if everything:
         shutil.rmtree(approval.store(config), ignore_errors=True)
     for line in failed:

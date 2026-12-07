@@ -180,3 +180,28 @@ def test_reset_says_what_it_could_not_remove(
     ):
         assert agbox(root, "reset", "--yes") == 1
     assert "could not remove agbox/x: image is being used" in capsys.readouterr().err
+
+
+def test_reset_removes_the_old_agbox_folder_but_not_through_a_link(
+    root: Path, tmp_path: Path
+) -> None:
+    from agentic_sandboxes import docker
+
+    (root / ".agbox").mkdir()
+    (root / ".agbox" / "compose.yaml").write_text("old")
+    patches = (
+        mock.patch.object(docker, "require_docker"),
+        mock.patch.object(docker, "running_containers", return_value=[]),
+        mock.patch.object(docker, "remove", return_value=[]),
+    )
+    with patches[0], patches[1], patches[2]:
+        assert agbox(root, "reset", "--yes") == 0
+    assert not (root / ".agbox").exists()
+    outside = tmp_path / "yours"
+    outside.mkdir()
+    (outside / "keep").write_text("x")
+    (root / ".agbox").symlink_to(outside)
+    with patches[0], patches[1], patches[2]:
+        assert agbox(root, "reset", "--yes") == 0
+    assert not (root / ".agbox").is_symlink()
+    assert (outside / "keep").exists()

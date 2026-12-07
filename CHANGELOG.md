@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-07
 
-- Added: `agbox reset` stops the folder's sandboxes and removes its image, network and generated files, so the next start builds afresh; `--all` also removes the agent's home (login, history) and the approved settings. It says what it removes and asks first (`--yes` to skip); your outbound domains are kept.
+- Added: `agbox reset` stops the folder's sandboxes and removes its image, network and generated files, so the next start builds afresh; `--all` also removes the agent's home (login, history) and the approved settings. It says what it removes and asks first (`--yes` to skip); your outbound domains are kept. A leftover `.agbox/` folder in the project (where agbox kept its files before 2026-12-04) goes too.
 - Changed: `agbox.yaml` is grouped (the agent, what the sandbox is built from, what it may reach, git and SSH, files); the agent's login setting is `agent_login: sandbox | this-machine` (it was `agent_credentials: proxy` on `dev`, and that name is refused with what to write instead); the comments say which settings stand in for Claude's command-line flags, and tell your SSH agent from the coding agent.
 - Changed: on a case-insensitive disk (macOS), a hidden file may have up to 2048 spellings (was 256), 8192 in all (was 2048): names of up to 10 characters with a dot, such as Composer's `auth.json`, `master.key` or `.env.local`, no longer stop the start. Each spelling is a mount made at every start.
 - Changed: `agbox init` proposes secret files by name, not one path per copy: `.env.local`, `credentials.json` and the like cover every copy, git worktrees (and later ones) included; a file found by its contents is proposed by name when every file of that name holds a secret.
