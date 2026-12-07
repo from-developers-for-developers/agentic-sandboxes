@@ -72,3 +72,21 @@ def case_sensitive_folders(request: pytest.FixtureRequest) -> Iterator[None]:
         return
     with patch.object(spellings, "case_insensitive", return_value=False):
         yield
+
+
+@pytest.fixture(autouse=True)
+def no_host_ssh_keys(request: pytest.FixtureRequest) -> Iterator[None]:
+    """No SSH agent, key file or 1Password CLI of the machine the tests run
+    on shows up in `agbox init`; a test that needs some patches them, and one
+    marked `real_ssh_keys` gets the real lookups."""
+    from agentic_sandboxes import sshkeys
+
+    if request.node.get_closest_marker("real_ssh_keys"):
+        yield
+        return
+    with (
+        patch.object(sshkeys, "agents", return_value=[]),
+        patch.object(sshkeys, "key_files", return_value=[]),
+        patch.object(sshkeys, "onepassword_cli", return_value=False),
+    ):
+        yield

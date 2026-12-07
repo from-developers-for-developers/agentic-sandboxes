@@ -10,7 +10,7 @@ from unittest import mock
 import pytest
 import yaml
 
-from agentic_sandboxes import approval, generate, wizard
+from agentic_sandboxes import approval, credentials, generate, sshkeys, wizard
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
@@ -109,15 +109,82 @@ def test_global_settings_are_approved_once_for_all_folders(
 
 @pytest.mark.usefixtures("home")
 def test_global_wizard_skips_project_steps() -> None:
-    ui = ScriptedUI(*[None] * 7)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 8)
     answers = wizard.run(cfg.global_dir(), ui, global_=True)
     assert answers is not None
     assert ui.steps == [
         "Git identity",
         "Agents",
+        "Login",
         "Base image",
         "Internet",
         "Hidden files",
     ]
     assert ".env" in answers.hidden
     assert not answers.gitignore
+
+
+KEY = sshkeys.parse_lines(
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr"
+    " deploy"
+)[0]
+
+
+def set_up_ssh(choice: wizard.SshChoice) -> wizard.Answers:
+    answers = wizard.Answers(agents=["claude"], ssh=choice)
+    initialization._set_up_ssh(ScriptedUI(), answers, choice, "app")  # type: ignore[arg-type]
+    return answers
+
+
+def test_a_key_of_another_agent_names_its_socket(home: Path, tmp_path: Path) -> None:
+    agent = sshkeys.Agent(sshkeys.ONEPASSWORD, home / ".1password/agent.sock", False)
+    answers = set_up_ssh(wizard.SshChoice("deploy", agent, KEY))
+    assert answers.ssh_agent == [KEY.line]
+    assert answers.ssh_agent_socket == "~/.1password/agent.sock"
+    wizard.write(tmp_path, answers)
+    config = cfg.load(tmp_path)
+    assert config.ssh_agent == [KEY.line]
+    assert config.ssh_agent_socket == "~/.1password/agent.sock"
+
+
+def test_a_key_file_is_added_to_the_agent_first(home: Path) -> None:
+    agent = sshkeys.Agent(sshkeys.YOUR_AGENT, home / "agent.sock", True)
+    choice = wizard.SshChoice("id_work", agent, KEY, key_file=home / "id_work")
+    with mock.patch.object(sshkeys, "add_to_agent", return_value=True) as add:
+        answers = set_up_ssh(choice)
+    add.assert_called_once_with(home / "id_work", agent)
+    assert answers.ssh_agent == [KEY.line]
+    assert answers.ssh_agent_socket is None  # the usual agent: nothing to name
+    with mock.patch.object(sshkeys, "add_to_agent", return_value=False):
+        answers = set_up_ssh(choice)
+    assert answers.ssh is None
+    assert answers.ssh_agent == []
+
+
+def test_a_new_key_is_made_in_1password_or_as_a_file(home: Path) -> None:
+    onepassword = sshkeys.Agent(sshkeys.ONEPASSWORD, home / "op.sock", True)
+    with mock.patch.object(sshkeys, "create_in_onepassword", return_value=KEY) as op:
+        answers = set_up_ssh(wizard.SshChoice("new", onepassword))
+    op.assert_called_once_with("agbox: app")
+    assert answers.ssh_agent == [KEY.line]
+    usual = sshkeys.Agent(sshkeys.YOUR_AGENT, home / "agent.sock", True)
+    with (
+        mock.patch.object(sshkeys, "create_file", return_value=KEY) as create,
+        mock.patch.object(sshkeys, "add_to_agent", return_value=True),
+    ):
+        answers = set_up_ssh(wizard.SshChoice("new", usual))
+    assert create.call_args.args[0] == home / ".ssh/agbox-app"
+    assert answers.ssh_agent == [KEY.line]
+
+
+def test_the_token_is_offered_once_and_stored(home: Path) -> None:
+    with (
+        mock.patch("shutil.which", return_value=None),
+        mock.patch("getpass.getpass", return_value="sk-ant-oat01-x\n"),
+        mock.patch.object(credentials, "_keychain", return_value=False),
+    ):
+        initialization._offer_token(ScriptedUI(), "claude")  # type: ignore[arg-type]
+        assert credentials.load("claude") == "sk-ant-oat01-x"
+        with mock.patch("getpass.getpass") as again:
+            initialization._offer_token(ScriptedUI(), "claude")  # type: ignore[arg-type]
+        again.assert_not_called()

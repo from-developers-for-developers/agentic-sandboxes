@@ -9,8 +9,9 @@ from unittest import mock
 import pytest
 
 from agentic_sandboxes import cli, gitguard
+from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
-from agentic_sandboxes.cli import domains, sandbox
+from agentic_sandboxes.cli import domains, initialization, sandbox
 from agentic_sandboxes.errors import AgboxError
 from tests.helpers import project
 
@@ -94,3 +95,31 @@ def test_shell_is_bash(root: Path, name: str) -> None:
     with mock.patch.object(sandbox, "bash", return_value=0) as bash:
         assert agbox(root, name, "--new") == 0
     assert bash.call_args.kwargs == {"new": True}
+
+
+def test_a_first_start_sets_the_folder_up_then_starts(tmp_path: Path) -> None:
+    folder = tmp_path / "new"
+    folder.mkdir()
+
+    def init(start: Path, name: str | None, interactive: bool) -> int:
+        cfg.create(start, "claude")
+        return 0
+
+    with (
+        mock.patch("sys.stdin.isatty", return_value=True),
+        mock.patch("sys.stdout.isatty", return_value=True),
+        mock.patch.object(initialization, "init", side_effect=init) as setup,
+        mock.patch.object(sandbox, "run", return_value=0) as run,
+    ):
+        assert agbox(folder) == 0
+    setup.assert_called_once_with(folder, None, interactive=True)
+    run.assert_called_once()
+
+
+def test_without_a_terminal_a_first_start_says_to_run_init(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with mock.patch.object(initialization, "init") as setup:
+        assert agbox(tmp_path) == 1
+    setup.assert_not_called()
+    assert "agbox init" in capsys.readouterr().err

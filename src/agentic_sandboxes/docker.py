@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 from collections.abc import Iterable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -71,6 +72,76 @@ def memory_total() -> int | None:
         return None
     text = result.stdout.strip() if result.returncode == 0 else ""
     return int(text) if text.isdigit() and int(text) > 0 else None
+
+
+@dataclass(frozen=True)
+class Check:
+    ok: bool
+    text: str  # what was found, or what is wrong and how to fix it
+
+
+# Below this, building images and running an agent beside your app struggles.
+MEMORY_ADVISED = 4 * 2**30
+CHECK_TIMEOUT = 20
+
+
+def checks() -> list[Check]:
+    """Whether Docker is ready for agbox: installed, running, with Compose v2
+    and memory enough; each problem says how to fix it. Stops at the first
+    problem the later checks need solved."""
+    if not shutil.which("docker"):
+        return [
+            Check(
+                False,
+                "Docker is not installed: install Docker Desktop "
+                "(https://docs.docker.com/get-docker/), or Docker Engine on Linux",
+            )
+        ]
+    server = _checked(["docker", "info", "--format", "{{.ServerVersion}}"])
+    if not server:
+        return [
+            Check(
+                False,
+                "Docker is not running: start Docker Desktop (or the Docker "
+                "service), then run agbox again",
+            )
+        ]
+    found = [Check(True, f"Docker {server} is running")]
+    compose = _checked(["docker", "compose", "version", "--short"])
+    if not compose or compose.lstrip("v").startswith("1."):
+        found.append(
+            Check(
+                False,
+                "Docker Compose v2 is missing (`docker compose`): update Docker "
+                "Desktop, or install the docker-compose-plugin package",
+            )
+        )
+    else:
+        found.append(Check(True, f"Docker Compose {compose.lstrip('v')}"))
+    memory = memory_total()
+    if memory is not None and memory < MEMORY_ADVISED:
+        found.append(
+            Check(
+                False,
+                f"Docker has {memory / 2**30:.1f} GiB of memory; give it at least "
+                "4 GiB (Docker Desktop: Settings › Resources)",
+            )
+        )
+    elif memory is not None:
+        found.append(Check(True, f"{memory / 2**30:.0f} GiB of memory for containers"))
+    return found
+
+
+def _checked(args: list[str]) -> str | None:
+    """The command's first output line, or None when it fails or hangs."""
+    try:
+        result = subprocess.run(
+            args, capture_output=True, text=True, timeout=CHECK_TIMEOUT, check=False
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = result.stdout.strip().splitlines()
+    return lines[0].strip() if result.returncode == 0 and lines else None
 
 
 def image_exists(name: str) -> bool:

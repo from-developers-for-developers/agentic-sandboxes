@@ -70,23 +70,35 @@ new version builds it differently.
 
 ### 2. Set up a folder
 
-`agbox init` asks, with what it found in the folder already filled in:
+Run `agbox` in the folder. Without settings yet, it sets the folder up first,
+then starts the agent; `agbox init` does only the setup. It checks Docker
+first (installed, running, Compose v2, memory), naming any fix, then shows
+what it proposes from what it found, to take with one key or go through:
 
 - **git identity**: yours (read from git at every start) or a custom one for
   the agent's commits;
 - **agents**: those whose files it found (`.claude/`, `CLAUDE.md`) checked;
+- **login**: on this machine (`agent_credentials: proxy`, proposed when
+  `claude` is installed here; it offers to run `claude setup-token` and
+  stores the token) or in the sandbox;
 - **base image**: a service from your compose file (your app's, preselected),
   your own image or Dockerfile, or agbox's small default;
 - **services** it may reach: data services (mysql, postgres, redis, …)
   checked; or the whole network;
 - **internet**: strict (only listed domains, recommended) or open;
+- **SSH key** the agent may push with, through your SSH agent (none by
+  default): a key your agents hold (your usual one, and 1Password, Bitwarden
+  or Secretive, found by their sockets), a key file in `~/.ssh` (added to
+  your agent), or a new key for this project only, made in 1Password (with
+  its `op` command) or in `~/.ssh`. Its public key goes in `agbox.yaml`;
+  add it where the agent should push, e.g. as a deploy key;
 - **hidden files**: `.env` and the defaults, plus secret-looking files it
   found (keys, `credentials.json`, JSON with a `private_key`), and your own
   patterns;
 - **.gitignore**: whether to add `agbox.local.yaml`.
 
 It writes `agbox.yaml` with comments explaining every setting. Without a
-terminal, or with `--yes`, it writes the defaults without asking.
+terminal, or with `agbox init --yes`, it writes the defaults without asking.
 
 ### 3. Or one sandbox for every folder
 
@@ -109,8 +121,9 @@ agent there, with that folder as its sandbox:
 agbox
 ```
 
-The first start builds the sandbox image (a minute or two) and asks you to
-sign the agent in; both are kept for the next start.
+The first start builds the sandbox image (a minute or two) and, unless the
+login stays on this machine, asks you to sign the agent in; both are kept for
+the next start.
 
 ## How it works
 

@@ -28,11 +28,18 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "token":  # yours, for every folder: needs none
             return token.command(args.action, args.agent)
+        terminal = sys.stdin.isatty() and sys.stdout.isatty()
         if args.command == "init":
-            interactive = not args.yes and sys.stdin.isatty() and sys.stdout.isatty()
+            interactive = not args.yes and terminal
             if args.global_:
                 return initialization.init_global(args.agent, interactive)
             return initialization.init(start, args.agent, interactive)
+        if args.command == "agent" and terminal and not cfg.has_settings(start):
+            # A first start: set the folder up, then go on.
+            print(f"agbox: no {cfg.CONFIG_NAME} here yet; let's set one up")
+            code = initialization.init(start, args.agent, interactive=True)
+            if code or not cfg.has_settings(start):
+                return code
         config = cfg.find(start)
         if config.is_global:
             print(

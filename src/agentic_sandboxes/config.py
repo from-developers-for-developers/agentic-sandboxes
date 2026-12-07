@@ -105,10 +105,10 @@ ssh_key:
 # and every other key of your agent stays out of reach. E.g.:
 #   ssh_agent:
 #     - ~/.ssh/github-deploy.pub
-ssh_agent: []
+ssh_agent:{ssh_agent}
 # The agent's socket. Empty: the IdentityAgent of your ssh configuration, or
 # else SSH_AUTH_SOCK.
-ssh_agent_socket:
+ssh_agent_socket:{ssh_agent_socket}
 
 # The name and email on the agent's commits. Empty: yours, read from git on
 # this machine at every start. E.g.:
@@ -152,7 +152,7 @@ agent_settings: {{}}
 # agent gets a placeholder and agbox's proxy adds the real token on the way to
 # the agent's API, so it can use the login while it runs but never take it.
 # Store the token with `agbox token set` (for Claude, from `claude setup-token`).
-agent_credentials:
+agent_credentials:{agent_credentials}
 
 # Values read on this machine at every start, usable in `install` as $NAME.
 # The commands run in agbox's settings folder, not in this one: don't make
@@ -306,6 +306,15 @@ def find_root(start: Path) -> Path:
     return root
 
 
+def has_settings(start: Path) -> bool:
+    """Whether `find` has settings to use for `start`: its own or your global
+    ones."""
+    return (
+        _settings_folder(start.resolve()) is not None
+        or (global_dir() / CONFIG_NAME).is_file()
+    )
+
+
 def _settings_folder(start: Path) -> Path | None:
     for folder in (start, *start.parents):
         if (folder / CONFIG_NAME).is_file():
@@ -408,6 +417,9 @@ def render(
     hidden: list[str] | None = None,
     git_identity: dict[str, str] | None = None,
     outbound: str = "strict",
+    ssh_agent: list[str] | None = None,
+    ssh_agent_socket: str | None = None,
+    agent_credentials: str | None = None,
 ) -> str:
     """agbox.yaml with these values and all the explaining comments."""
     hidden = DEFAULT_HIDDEN if hidden is None else hidden
@@ -423,6 +435,11 @@ def render(
         hidden="\n".join(f"  - {_scalar(p)}" for p in hidden) if hidden else "  []",
         git_identity=identity,
         outbound=outbound,
+        ssh_agent=(
+            "".join(f"\n  - {_scalar(k)}" for k in ssh_agent) if ssh_agent else " []"
+        ),
+        ssh_agent_socket=f" {_scalar(ssh_agent_socket)}" if ssh_agent_socket else "",
+        agent_credentials=f" {agent_credentials}" if agent_credentials else "",
     ).replace("hidden:\n  []", "hidden: []")
 
 

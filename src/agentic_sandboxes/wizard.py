@@ -15,15 +15,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from . import detect
-from .agents import AGENTS
+from . import detect, sshkeys
+from .agents import AGENTS, Agent
 from .config import DEFAULT_HIDDEN, OVERRIDE_NAME
-from .docker import DEFAULT_IMAGE
+from .docker import DEFAULT_IMAGE, Check
 
 # The services step's choices, in the order shown.
 PICK_SERVICES, WHOLE_NETWORK, NO_SERVICES = range(3)
 # How many found files a hidden-file choice names.
 FOUND_SHOWN = 3
+# The first screen's choices.
+USE_THESE, GO_THROUGH, CANCEL = range(3)
+# The login step's choices.
+LOGIN_HERE, LOGIN_INSIDE = range(2)
 
 
 class UI(Protocol):
@@ -57,6 +61,17 @@ class Context:
 Step = Callable[[UI, int, int, "Answers", Context], None]
 
 
+@dataclass(frozen=True)
+class SshChoice:
+    """The SSH key the agent may push with, from your SSH agent: one it holds
+    already, a key file to add to it, or a new one to make."""
+
+    label: str
+    agent: sshkeys.Agent
+    key: sshkeys.PublicKey | None = None  # None: a new key, made when writing
+    key_file: Path | None = None  # its private key, to `ssh-add` first
+
+
 @dataclass
 class Answers:
     agents: list[str]
@@ -67,6 +82,12 @@ class Answers:
     git_identity: dict[str, str] = field(default_factory=dict)
     outbound: str = "strict"
     gitignore: bool = False
+    agent_credentials: str | None = None
+    ssh: SshChoice | None = None
+    # What agbox.yaml lists, once `ssh` is set up (a new key made, a key file
+    # added to the agent): see cli/initialization.py.
+    ssh_agent: list[str] = field(default_factory=list)
+    ssh_agent_socket: str | None = None
 
     def summary(self, uses_git: bool) -> list[str]:
         lines = [
@@ -101,14 +122,30 @@ class Answers:
                 else "open: everywhere"
             )
         )
+        if any(AGENTS[a].credential for a in self.agents):
+            lines.append(
+                "login      "
+                + (
+                    "on this machine; the agent can't take it"
+                    if self.agent_credentials == "proxy"
+                    else "in the sandbox"
+                )
+            )
+        lines.append(f"ssh key    {self.ssh.label if self.ssh else 'none'}")
         return lines
 
 
 def run(
-    root: Path, ui: UI, preselect: str | None = None, global_: bool = False
+    root: Path,
+    ui: UI,
+    preselect: str | None = None,
+    global_: bool = False,
+    checks: Sequence[Check] = (),
 ) -> Answers | None:
-    """Ask everything; None when the user chose not to write the result.
-    global_: your default settings, for no folder in particular."""
+    """Propose settings from what is found, and ask each only when the user
+    wants to go through them; None when the user chose not to write the
+    result. global_: your default settings, for no folder in particular.
+    checks: whether Docker is ready, shown first."""
     has_git = shutil.which("git") is not None
     in_repo = (
         not global_
@@ -119,10 +156,13 @@ def run(
     steps: list[Step] = []
     if has_git:
         steps.append(_identity)
-    steps += [_agents, _base]
+    steps += [_agents, _login, _base]
     if compose and compose.services:
         steps.append(_services)
-    steps += [_internet, _hidden]
+    steps.append(_internet)
+    if not global_ and shutil.which("ssh-add"):
+        steps.append(_ssh)
+    steps.append(_hidden)
     if in_repo:
         steps.append(_gitignore)
 
@@ -134,7 +174,11 @@ def run(
         )
     else:
         ui.write(f"   Setting up a sandbox for {ui.bold(str(root))}")
-    answers = Answers(agents=[])
+    for check in checks:
+        if check.ok:
+            ui.done(check.text)
+        else:
+            ui.note(f"⚠ {check.text}")
     # Global: no folder to look at; agents are recognized by their home files.
     context = Context(
         root=Path.home() if global_ else root,
@@ -142,13 +186,72 @@ def run(
         preselect=preselect,
         is_global=global_,
     )
-    for number, step in enumerate(steps, 1):
-        step(ui, number, len(steps), answers, context)
-
+    answers = _answer(steps, _Proposals(), context)
+    ui.box("proposed from what is here", answers.summary(has_git))
+    choice = ui.select(
+        [
+            "Use these  recommended",
+            "Go through each setting",
+            "Cancel  write nothing",
+        ],
+        USE_THESE,
+    )
+    if choice == CANCEL:
+        return None
+    if choice == USE_THESE:
+        return answers
+    answers = _answer(steps, ui, context)
     ui.box("your sandbox", answers.summary(has_git))
     if not ui.confirm("Write agbox.yaml with these settings?", True):
         return None
     return answers
+
+
+def _answer(steps: Sequence[Step], ui: UI, context: Context) -> Answers:
+    answers = Answers(agents=[])
+    for number, step in enumerate(steps, 1):
+        step(ui, number, len(steps), answers, context)
+    return answers
+
+
+class _Proposals:
+    """A UI that shows nothing and takes every default: what the steps
+    propose, for the first screen."""
+
+    def banner(self) -> None:
+        pass
+
+    def write(self, text: str = "") -> None:
+        pass
+
+    def step(self, number: int, total: int, title: str, hint: str = "") -> None:
+        pass
+
+    def note(self, text: str) -> None:
+        pass
+
+    def done(self, text: str) -> None:
+        pass
+
+    def box(self, title: str, lines: Sequence[str]) -> None:
+        pass
+
+    def bold(self, text: str) -> str:
+        return text
+
+    def select(self, options: Sequence[str], default: int = 0) -> int:
+        return default
+
+    def checkbox(
+        self, options: Sequence[str], checked: Sequence[bool], need_one: bool = False
+    ) -> list[int]:
+        return [i for i, c in enumerate(checked) if c]
+
+    def text(self, prompt: str, default: str = "") -> str:
+        return default
+
+    def confirm(self, prompt: str, default: bool = True) -> bool:
+        return default
 
 
 # ---- the steps
@@ -218,6 +321,36 @@ def _agents(
     if others:
         listed = ", ".join(f"{title} ({', '.join(m)})" for title, m in others.items())
         ui.note(f"Also found signs of {listed}: not supported yet.")
+
+
+def _login(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
+    proxied = [AGENTS[a] for a in answers.agents if AGENTS[a].credential]
+    if not proxied:
+        return
+    titles = ", ".join(a.title for a in proxied)
+    ui.step(
+        number,
+        total,
+        "Login",
+        f"Where {titles} keeps its login. On this machine: agbox's proxy adds it\n"
+        "to the agent's API calls, so the agent can use it but never take it.",
+    )
+    here = _can_make_token(proxied)
+    choice = ui.select(
+        [
+            "On this machine  a long-lived token from `claude setup-token`"
+            + ("  recommended" if here else ""),
+            "In the sandbox  sign in there; the agent can read its login",
+        ],
+        LOGIN_HERE if here else LOGIN_INSIDE,
+    )
+    answers.agent_credentials = "proxy" if choice == LOGIN_HERE else None
+
+
+def _can_make_token(agents: Sequence[Agent]) -> bool:
+    """Whether the agents' CLIs are on this machine, to make the token with
+    (`claude setup-token`): then keeping the login here is recommended."""
+    return any(shutil.which(a.command[0]) for a in agents)
 
 
 def _base(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
@@ -326,6 +459,59 @@ def _internet(
     answers.outbound = "open" if choice == 1 else "strict"
 
 
+def _ssh(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
+    ui.step(
+        number,
+        total,
+        "SSH key",
+        "A key the agent may push with over SSH, used through your SSH agent: the\n"
+        "private key never enters the sandbox. Best: a key for this project only.",
+    )
+    agents = sshkeys.agents()
+    options = ["None  the agent doesn't push over SSH"]
+    choices: list[SshChoice | None] = [None]
+    onepassword = next((a for a in agents if a.name == sshkeys.ONEPASSWORD), None)
+    usual = next((a for a in agents if a.name == sshkeys.YOUR_AGENT), None)
+    name = context.root.name
+    if onepassword and sshkeys.onepassword_cli():
+        options.append("New key for this project, made in 1Password")
+        choices.append(SshChoice(f"new key in 1Password (agbox: {name})", onepassword))
+    if usual:
+        options.append("New key for this project in ~/.ssh, added to your SSH agent")
+        choices.append(SshChoice(f"new key ~/.ssh/agbox-{name}", usual))
+    held: set[str] = set()
+    for agent in agents:
+        for key in sshkeys.agent_keys(agent):
+            held.add(key.fingerprint)
+            label = f"{key.comment or key.fingerprint} ({key.line.split()[0]})"
+            options.append(f"{label}  in {agent.name}")
+            choices.append(SshChoice(f"{label} in {agent.name}", agent, key))
+    if usual:
+        for path, key in sshkeys.key_files():
+            if key.fingerprint in held:
+                continue
+            private = path.with_suffix("")
+            if not private.is_file():
+                continue
+            options.append(f"~/.ssh/{path.name}  key file, added to your SSH agent")
+            choices.append(
+                SshChoice(f"~/.ssh/{path.name}", usual, key, key_file=private)
+            )
+    others = sorted(
+        {a.name for a in agents}
+        - {sshkeys.YOUR_AGENT}
+        - ({sshkeys.ONEPASSWORD} if sshkeys.onepassword_cli() else set())
+    )
+    if others:
+        ui.note(
+            f"{' and '.join(others)}: make a new key in the app, then run "
+            "`agbox init` again to choose it."
+        )
+    if not agents:
+        ui.note("No SSH agent is running here; ssh_agent in agbox.yaml needs one.")
+    answers.ssh = choices[ui.select(options, 0)]
+
+
 def _hidden(
     ui: UI, number: int, total: int, answers: Answers, context: Context
 ) -> None:
@@ -399,6 +585,9 @@ def write(root: Path, answers: Answers) -> None:
         hidden=answers.hidden,
         git_identity=answers.git_identity,
         outbound=answers.outbound,
+        ssh_agent=answers.ssh_agent,
+        ssh_agent_socket=answers.ssh_agent_socket,
+        agent_credentials=answers.agent_credentials,
     )
     if answers.gitignore:
         add_to_gitignore(root)

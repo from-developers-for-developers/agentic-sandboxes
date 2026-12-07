@@ -3,11 +3,19 @@
 
 from __future__ import annotations
 
+import getpass
+import shutil
+import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from .. import approval, docker, generate
+from .. import approval, credentials, docker, generate, sshkeys
 from .. import config as cfg
+from ..errors import AgboxError
 from .sandbox import known_agent
+
+if TYPE_CHECKING:
+    from .. import tui, wizard
 
 
 def init(start: Path, name: str | None = None, interactive: bool = False) -> int:
@@ -75,7 +83,11 @@ def _init_interactive(
                 "adds an agent to it"
             )
             return 0
-        answers = wizard.run(root, ui, preselect=name, global_=global_)
+        answers = wizard.run(
+            root, ui, preselect=name, global_=global_, checks=docker.checks()
+        )
+        if answers is not None and answers.ssh is not None:
+            _set_up_ssh(ui, answers, answers.ssh, root.name)
     except (tui.AbortedError, KeyboardInterrupt):
         print("\nagbox: stopped; nothing was written")
         return 130
@@ -83,6 +95,12 @@ def _init_interactive(
         print("agbox: nothing was written")
         return 0
     wizard.write(root, answers)
+    if answers.agent_credentials == "proxy":
+        try:
+            for agent_name in answers.agents:
+                _offer_token(ui, agent_name)
+        except (tui.AbortedError, KeyboardInterrupt):
+            ui.write()
     if global_:
         approval.approve(cfg.load(root))  # written by you just now
         ui.done(f"wrote {root / cfg.CONFIG_NAME}")
@@ -111,6 +129,80 @@ def _init_interactive(
         f" {cfg.CONFIG_NAME} for the rest."
     )
     return 0
+
+
+def _set_up_ssh(
+    ui: tui.Terminal, answers: wizard.Answers, choice: wizard.SshChoice, name: str
+) -> None:
+    """Make the chosen key ready in its SSH agent and list it in the answers:
+    a new one made, a key file added. A failure leaves SSH out and says so."""
+    agent = choice.agent
+    try:
+        if choice.key is not None:
+            key = choice.key
+            if choice.key_file is not None and not sshkeys.add_to_agent(
+                choice.key_file, agent
+            ):
+                raise AgboxError(f"ssh-add could not add {choice.key_file}")
+        elif agent.name == sshkeys.ONEPASSWORD:
+            key = sshkeys.create_in_onepassword(f"agbox: {name}")
+            ui.done("made a new SSH key in 1Password (your default vault)")
+            ui.note(
+                "1Password's SSH agent serves keys from your Personal/Private vault; "
+                "for another vault, list it in 1Password's agent.toml."
+            )
+        else:
+            path = sshkeys.new_key_path(name)
+            ui.write(f"   Making {path}; a passphrase is asked for (recommended).")
+            key = sshkeys.create_file(path, f"agbox {name}")
+            if not sshkeys.add_to_agent(path, agent):
+                raise AgboxError(f"made {path}, but ssh-add could not add it")
+            ui.done(f"made {path} and added it to your SSH agent")
+    except AgboxError as error:
+        ui.note(f"⚠ {error}; agbox.yaml gets no SSH key (set ssh_agent later)")
+        answers.ssh = None
+        return
+    answers.ssh_agent = [key.line]
+    if not agent.usual:  # not the agent ssh here uses by itself
+        answers.ssh_agent_socket = _home_relative(agent.socket)
+    if choice.key is None:
+        ui.write("   Its public key; add it where the agent should push:")
+        ui.write(f"   {ui.accent(key.line)} {key.comment}".rstrip())
+
+
+def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
+    """Store the agent's token for `agent_credentials: proxy` now, if the user
+    wants to and none is stored yet."""
+    agent = known_agent(agent_name)
+    if agent.credential is None or credentials.load(agent.name) is not None:
+        return
+    command = agent.command[0]
+    if shutil.which(command) and ui.confirm(
+        f"Run `{command} setup-token` now for {agent.title}'s token? "
+        "(it opens your browser)",
+        True,
+    ):
+        subprocess.run([command, "setup-token"], check=False)
+    text = getpass.getpass(
+        f"   › Paste {agent.title}'s token (not shown; empty: later): "
+    )
+    if not text.strip():
+        ui.note(f"Before starting: {agent.credential.how_to_get}.")
+        return
+    try:
+        credentials.store(agent.name, text)
+    except AgboxError as error:
+        ui.note(f"⚠ {error}; later: {agent.credential.how_to_get}")
+        return
+    ui.done(f"stored {agent.title}'s token on this machine")
+
+
+def _home_relative(path: Path) -> str:
+    """`~/…` for a path in your home folder, so agbox.yaml names no user."""
+    try:
+        return "~/" + path.relative_to(Path.home()).as_posix()
+    except ValueError:
+        return str(path)
 
 
 def _write_generated(root: Path) -> Path:

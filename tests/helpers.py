@@ -106,3 +106,6 @@ class ScriptedUI:
 
     def bold(self, text: str) -> str:
         return text
+
+    def accent(self, text: str) -> str:
+        return text

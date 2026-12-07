@@ -4,24 +4,39 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes import generate, wizard
+from agentic_sandboxes import generate, sshkeys, wizard
+from agentic_sandboxes.docker import Check
 from tests.helpers import SAIL_COMPOSE, ScriptedUI, touch
 
 ALL_STEPS = [
     "Git identity",
     "Agents",
+    "Login",
     "Base image",
     "Services",
     "Internet",
+    "SSH key",
     "Hidden files",
     ".gitignore",
 ]
+KEY = sshkeys.parse_lines(
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr"
+    " work@laptop"
+)[0]
+
+
+@pytest.fixture(autouse=True)
+def no_agent_cli() -> Iterator[None]:
+    """The agent's CLI is not on this machine, unless a test says so."""
+    with mock.patch.object(wizard, "_can_make_token", return_value=False):
+        yield
 
 
 @pytest.fixture
@@ -36,8 +51,24 @@ def root(tmp_path: Path) -> Path:
     return root
 
 
+def test_the_proposals_take_one_answer(root: Path) -> None:
+    ui = ScriptedUI(None)  # use these
+    answers = wizard.run(root, ui)
+    assert answers is not None
+    assert ui.steps == []  # nothing asked one by one
+    assert any(line.startswith("base       service:app") for line in ui.summary)
+    assert answers.outbound == "strict"
+    assert answers.agents == ["claude"]
+    assert answers.image == "service:app"
+    assert answers.services == ["mysql"]
+    assert ".env" in answers.hidden
+    assert answers.gitignore
+    assert answers.agent_credentials is None
+    assert answers.ssh is None
+
+
 def test_defaults_all_the_way(root: Path) -> None:
-    ui = ScriptedUI(*[None] * 10)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 12)
     answers = wizard.run(root, ui)
     assert answers is not None
     assert ui.steps == ALL_STEPS
@@ -54,14 +85,17 @@ def test_defaults_all_the_way(root: Path) -> None:
 
 def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
     ui = ScriptedUI(
+        wizard.GO_THROUGH,
         lambda options: len(options) - 1,  # git: custom
         "Claude (sandbox)",
         "bot@example.com",  # name, email
         None,  # agents
+        wizard.LOGIN_HERE,
         lambda options: len(options) - 2,  # base: custom
         "python:3.12-slim",
         wizard.WHOLE_NETWORK,
         1,  # internet: open
+        None,  # ssh: none
         None,  # hidden: as proposed
         "storage/app/private/, *.p8",  # more patterns
         True,  # .gitignore
@@ -71,6 +105,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
     assert answers is not None
     wizard.write(root, answers)
     config = cfg.load(root)
+    assert config.agent_credentials == "proxy"
     assert config.image == "python:3.12-slim"
     assert config.network == "sail"
     assert config.services == []
@@ -90,15 +125,88 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
 
 
 def test_declining_writes_nothing(root: Path) -> None:
-    ui = ScriptedUI(*[None] * 9, False)
+    assert wizard.run(root, ScriptedUI(wizard.CANCEL)) is None
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 11, False)
     assert wizard.run(root, ui) is None
     assert not (root / cfg.CONFIG_NAME).exists()
 
 
 def test_without_compose_or_git_fewer_steps(tmp_path: Path) -> None:
     with mock.patch("shutil.which", return_value=None):
-        ui = ScriptedUI(*[None] * 6)
+        ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7)
         answers = wizard.run(tmp_path, ui)
     assert answers is not None
-    assert ui.steps == ["Agents", "Base image", "Internet", "Hidden files"]
+    assert ui.steps == ["Agents", "Login", "Base image", "Internet", "Hidden files"]
     assert answers.image is None
+
+
+def test_docker_checks_come_first(root: Path) -> None:
+    ui = ScriptedUI(None)
+    shown: list[str] = []
+    ui.note = shown.append  # type: ignore[method-assign]
+    wizard.run(root, ui, checks=[Check(False, "Docker is not running: start it")])
+    assert shown[0] == "⚠ Docker is not running: start it"
+
+
+def test_keeping_the_login_here_is_proposed_when_the_cli_is_here(root: Path) -> None:
+    with mock.patch.object(wizard, "_can_make_token", return_value=True):
+        ui = ScriptedUI(None)
+        answers = wizard.run(root, ui)
+    assert answers is not None
+    assert answers.agent_credentials == "proxy"
+    assert "login      on this machine; the agent can't take it" in ui.summary
+
+
+def test_ssh_offers_new_keys_agent_keys_and_key_files(
+    root: Path, tmp_path: Path
+) -> None:
+    usual = sshkeys.Agent(sshkeys.YOUR_AGENT, tmp_path / "agent.sock", True)
+    onepassword = sshkeys.Agent(sshkeys.ONEPASSWORD, tmp_path / "op.sock", False)
+    secretive = sshkeys.Agent("Secretive", tmp_path / "s.sock", False)
+    held = sshkeys.parse_lines(
+        "ssh-ed25519 "
+        "AAAAC3NzaC1lZDI1NTE5AAAAIGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRk deploy"
+    )[0]
+    (tmp_path / "id_work").write_text("private", encoding="utf-8")
+    seen: list[str] = []
+
+    def pick(options: list[str]) -> int:
+        seen.extend(options)
+        return next(i for i, o in enumerate(options) if o.startswith("~/.ssh/"))
+
+    with (
+        mock.patch.object(
+            sshkeys, "agents", return_value=[usual, onepassword, secretive]
+        ),
+        mock.patch.object(
+            sshkeys,
+            "agent_keys",
+            side_effect=lambda a: [held] if a is onepassword else [],
+        ),
+        mock.patch.object(
+            sshkeys,
+            "key_files",
+            return_value=[(tmp_path / "id_work.pub", KEY), (tmp_path / "x.pub", held)],
+        ),
+        mock.patch.object(sshkeys, "onepassword_cli", return_value=True),
+    ):
+        notes: list[str] = []
+        # identity, agents, login, base, services (how, which), internet
+        ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7, pick, *[None] * 4)
+        ui.note = notes.append  # type: ignore[method-assign]
+        answers = wizard.run(root, ui)
+    assert answers is not None
+    assert seen[:3] == [
+        "None  the agent doesn't push over SSH",
+        "New key for this project, made in 1Password",
+        "New key for this project in ~/.ssh, added to your SSH agent",
+    ]
+    assert "deploy (ssh-ed25519)  in 1Password" in seen
+    # A key file already held by an agent is offered once, from the agent.
+    assert [o for o in seen if o.startswith("~/.ssh/")] == [
+        "~/.ssh/id_work.pub  key file, added to your SSH agent"
+    ]
+    assert answers.ssh == wizard.SshChoice(
+        "~/.ssh/id_work.pub", usual, KEY, key_file=tmp_path / "id_work"
+    )
+    assert any(n.startswith("Secretive: make a new key in the app") for n in notes)

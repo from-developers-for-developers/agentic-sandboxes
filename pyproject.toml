@@ -70,7 +70,10 @@ packages = ["src/agentic_sandboxes"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q -n auto"
-markers = ["real_case: check the filesystem's case sensitivity for real"]
+markers = [
+  "real_case: check the filesystem's case sensitivity for real",
+  "real_ssh_keys: look up SSH agents and key files for real",
+]
 
 [tool.ruff]
 line-length = 88

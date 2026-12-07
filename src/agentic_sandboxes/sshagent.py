@@ -98,7 +98,7 @@ def keys(config: Config) -> list[Key]:
     return result
 
 
-def _identity_agent() -> str | None:
+def identity_agent() -> str | None:
     """IdentityAgent from your ssh configuration, as ssh would use it."""
     try:
         out = subprocess.run(
@@ -129,7 +129,7 @@ def socket_path(config: Config) -> Path:
     if config.ssh_agent_socket:
         raw, source = config.ssh_agent_socket, "ssh_agent_socket"
     else:
-        found = _identity_agent()
+        found = identity_agent()
         if found:
             raw, source = found, "IdentityAgent in your ssh configuration"
         else:

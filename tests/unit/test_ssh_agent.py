@@ -297,10 +297,10 @@ def test_the_socket_comes_from_identity_agent_then_ssh_auth_sock(
         sockets[name].bind(str(short_dir / name))
     monkeypatch.setenv("SSH_AUTH_SOCK", str(short_dir / "env"))
     with mock.patch.object(
-        sshagent, "_identity_agent", return_value=str(short_dir / "op")
+        sshagent, "identity_agent", return_value=str(short_dir / "op")
     ):
         assert sshagent.socket_path(config).name == "op"
-    with mock.patch.object(sshagent, "_identity_agent", return_value=None):
+    with mock.patch.object(sshagent, "identity_agent", return_value=None):
         assert sshagent.socket_path(config).name == "env"
         monkeypatch.delenv("SSH_AUTH_SOCK")
         with pytest.raises(cfg.ConfigError, match="no SSH agent found"):
@@ -318,12 +318,12 @@ def test_identity_agent_is_read_from_ssh_g(monkeypatch: pytest.MonkeyPatch) -> N
         )
 
     with ssh_g('user me\nidentityagent "/x/agent.sock"\n'):
-        assert sshagent._identity_agent() == "/x/agent.sock"
+        assert sshagent.identity_agent() == "/x/agent.sock"
     with ssh_g("identityagent none\n"):
-        assert sshagent._identity_agent() is None
+        assert sshagent.identity_agent() is None
     monkeypatch.setenv("SSH_AUTH_SOCK", "/from/env")
     with ssh_g("identityagent SSH_AUTH_SOCK\n"):
-        assert sshagent._identity_agent() == "/from/env"
+        assert sshagent.identity_agent() == "/from/env"
 
 
 # ---- settings and the generated files
