@@ -154,6 +154,32 @@ def test_a_linked_worktrees_git_dir_is_searched(root: Path) -> None:
     assert ".git/worktrees/wt/config.worktree: core.pager=x" in gitguard.findings(root)
 
 
+def test_a_worktree_of_the_folders_own_repository_needs_no_approval(
+    root: Path,
+) -> None:
+    # `git worktree add` writes `.git/worktrees/<name>/commondir` as `../..`:
+    # git then reads the folder's own config and hooks, already approved.
+    touch(root, ".git/worktrees/wt/HEAD", "ref: refs/heads/main\n")
+    touch(root, ".git/worktrees/wt/commondir", "../..\n")
+    assert not any("commondir" in line for line in gitguard.findings(root))
+
+
+def test_a_worktree_commondir_naming_another_folder_is_reported(root: Path) -> None:
+    touch(root, ".git/worktrees/wt/HEAD", "ref: refs/heads/main\n")
+    touch(root, ".git/worktrees/wt/commondir", "../../../evil\n")
+    touch(root, "evil/HEAD", "ref: refs/heads/main\n")
+    touch(root, "evil/config", "[core]\n")
+    assert f".git/worktrees/wt/commondir: {root / 'evil'}" in gitguard.findings(root)
+
+
+def test_a_real_worktree_needs_no_approval(root: Path) -> None:
+    identity = ["-c", "user.name=a", "-c", "user.email=a@b"]
+    git("-C", str(root), *identity, "commit", "-q", "--allow-empty", "-m", "first")
+    git("-C", str(root), "worktree", "add", "-q", str(root / "wt"))
+    assert root / ".git/worktrees/wt" in gitguard.git_dirs(root)
+    assert not any("commondir" in line for line in gitguard.findings(root))
+
+
 def test_a_commondir_through_a_link_is_not_mounted(root: Path, tmp_path: Path) -> None:
     (tmp_path / "outside").mkdir()
     touch(tmp_path, "outside/config", "[core]\n")

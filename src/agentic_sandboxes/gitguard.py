@@ -110,13 +110,16 @@ def findings(root: Path) -> list[str]:
     """What git would run, per git directory: settings that run commands and
     hook files, one line each, sorted."""
     lines: list[str] = []
+    own = _gitdir_of(root, root)
     for gitdir in git_dirs(root):
         where = gitdir.relative_to(root).as_posix()
         for name in CONFIG_FILES:
             path = gitdir / name
             if path.is_file() and not path.is_symlink():
                 lines += [f"{where}/{name}: {e}" for e in _running_settings(path)]
-        if (gitdir / "commondir").exists() or (gitdir / "commondir").is_symlink():
+        if _plain_worktree(gitdir, own):
+            pass  # git's own layout: config and hooks are the folder's own
+        elif (gitdir / "commondir").exists() or (gitdir / "commondir").is_symlink():
             # Git reads config and hooks from the directory this names.
             common = _common_dir(gitdir)
             target = _printable(str(common)) if common else "(unreadable)"
@@ -246,6 +249,23 @@ def _common_dir(gitdir: Path) -> Path | None:
         return None
     text = path.read_text(encoding="utf-8", errors="replace").strip()
     return Path(os.path.normpath(gitdir / text)) if text else None
+
+
+def _plain_worktree(gitdir: Path, own: Path | None) -> bool:
+    """Whether `gitdir` is a linked worktree's git directory as `git worktree
+    add` makes it: `<own>/worktrees/<name>`, with a commondir naming the
+    folder's own git directory, whose config and hooks are already mounted
+    read-only and listed themselves. Such a commondir adds nothing to ask
+    about; one naming anywhere else is still reported."""
+    if own is None or gitdir.parent != own / "worktrees":
+        return False
+    common = _common_dir(gitdir)
+    return (
+        common is not None
+        and _real_dir(common)
+        and _real_dir(own)
+        and common.resolve() == own.resolve()
+    )
 
 
 def _real_dir(path: Path) -> bool:

@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-07
+
+- Fixed: a new git worktree of the folder's own repository (`git worktree add`) no longer makes the next start ask about git running commands; a worktree whose git directory points anywhere else still does.
+
 ## 2026-12-06
 
 - Added: `agent_credentials: proxy` keeps the agent's Claude token on your machine (`agbox token set`); the sandbox's proxy adds it to the agent's API calls, so the agent can't take it. `5ca290d`
