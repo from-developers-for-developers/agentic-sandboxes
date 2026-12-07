@@ -111,6 +111,25 @@ def compose_file(config: Config, agent: Agent) -> Path:
     return config.state_dir / f"compose.{agent.name}.yaml"
 
 
+def _home_volumes(config: Config, agent: Agent) -> list[tuple[str, str | None]]:
+    """The agent's home volumes: (name in the compose file, fixed Docker name
+    or None). With global settings one login serves every folder, so the
+    volume has a name of its own."""
+    found = []
+    for index in range(len(agent.home_dirs)):
+        volume = f"{agent.name}-home" + (f"-{index}" if index else "")
+        found.append((volume, f"agbox-global-{volume}" if config.is_global else None))
+    return found
+
+
+def home_volume_names(config: Config, agent: Agent) -> list[str]:
+    """The Docker names of the agent's home volumes (its login, history)."""
+    return [
+        fixed or f"{project_name(config)}_{volume}"
+        for volume, fixed in _home_volumes(config, agent)
+    ]
+
+
 def image_name(config: Config, agent: Agent) -> str:
     return f"agbox/{config.image_prefix}-{agent.name}:latest"
 
@@ -399,12 +418,10 @@ def compose_yaml(
             }
         )
     home_volumes = {}
-    for index, d in enumerate(agent.home_dirs):
-        volume = f"{agent.name}-home" + (f"-{index}" if index else "")
-        # Global settings: one login for every folder.
-        home_volumes[volume] = (
-            {"name": f"agbox-global-{volume}"} if config.is_global else {}
-        )
+    for (volume, global_name), d in zip(
+        _home_volumes(config, agent), agent.home_dirs, strict=True
+    ):
+        home_volumes[volume] = {"name": global_name} if global_name else {}
         volumes.append({"type": "volume", "source": volume, "target": f"{HOME}/{d}"})
 
     environment: dict[str, str] = {

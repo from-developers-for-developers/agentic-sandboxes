@@ -12,6 +12,7 @@ agbox allow DOMAIN… [--global]  let strict sandboxes reach it (applies at once
 agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once)
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
+agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
 agbox token [set|clear] [AGENT]  the agent's token for `agent_login: this-machine`
 """
 
@@ -58,6 +59,11 @@ def build_parser() -> argparse.ArgumentParser:
         ("domains", "the outbound list in effect for this folder"),
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
         (
+            "reset",
+            "stop this folder's sandboxes and remove its image, network and "
+            "generated files, so the next start builds afresh (asks first)",
+        ),
+        (
             "token",
             "the agent's token for `agent_login: this-machine`, kept on this "
             "machine: whether one is stored, `set` (reads it from the terminal "
@@ -81,6 +87,15 @@ def build_parser() -> argparse.ArgumentParser:
                 help=f"your default settings, in {cfg.global_dir()}, "
                 "for every folder without its own",
             )
+        if name == "reset":
+            sub.add_argument(
+                "--all",
+                dest="everything",
+                action="store_true",
+                help="also the agents' homes (login, history) and the approved "
+                "settings: like a first start",
+            )
+            sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
         if name in ("allow", "deny"):
             sub.add_argument("domains", nargs="+", metavar="DOMAIN")
             sub.add_argument(
@@ -99,7 +114,7 @@ def build_parser() -> argparse.ArgumentParser:
                 default="claude",
                 help=f"one of: {', '.join(AGENTS)} (default: claude)",
             )
-        elif name not in ("approve", "domains", "blocked"):
+        elif name not in ("approve", "domains", "blocked", "reset"):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")
         if name == "bash":
             sub.add_argument(

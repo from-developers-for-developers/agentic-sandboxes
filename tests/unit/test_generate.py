@@ -535,3 +535,10 @@ def test_the_entrypoint_hands_the_token_to_the_proxy_only() -> None:
     assert "chown -R agbox-proxy:agbox-proxy /run/agbox-proxy" in entrypoint
     # No token, no start.
     assert "the agent's token did not reach the sandbox; not starting" in entrypoint
+
+
+def test_home_volume_names_follow_the_compose_project(root: Path) -> None:
+    config = cfg.load(root)
+    assert generate.home_volume_names(config, CLAUDE) == [
+        f"{generate.project_name(config)}_claude-home"
+    ]

@@ -36,3 +36,26 @@ def test_each_problem_says_how_to_fix_it() -> None:
     assert [c.ok for c in found] == [True, False, False]
     assert "Compose v2" in found[1].text
     assert "at least 4 GiB" in found[2].text
+
+
+def test_removing_skips_what_is_gone_and_frees_a_network_first() -> None:
+    import subprocess
+
+    calls: list[list[str]] = []
+
+    def quiet(args: list[str]) -> subprocess.CompletedProcess:
+        calls.append(args)
+        if args[:3] == ["docker", "image", "rm"]:
+            return subprocess.CompletedProcess(args, 1, "", "Error: No such image: x")
+        if args[:3] == ["docker", "volume", "rm"]:
+            return subprocess.CompletedProcess(args, 1, "", "volume is in use")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    with (
+        mock.patch.object(docker, "_quiet", side_effect=quiet),
+        mock.patch.object(docker, "_network_containers", return_value=["mysql"]),
+    ):
+        assert docker.remove("image", ["x"]) == []
+        assert docker.remove("volume", ["v"]) == ["v: volume is in use"]
+        assert docker.remove("network", ["n"]) == []
+    assert ["docker", "network", "disconnect", "-f", "n", "mysql"] in calls

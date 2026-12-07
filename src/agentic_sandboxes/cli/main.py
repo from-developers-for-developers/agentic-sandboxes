@@ -75,6 +75,8 @@ def main(argv: list[str] | None = None) -> int:
             return domains.show(config)
         if args.command == "blocked":
             return domains.blocked(config)
+        if args.command == "reset":
+            return sandbox.reset(config, args.everything, args.yes)
         agent = sandbox.agent_for(config, args.agent)
         if args.command == "install":
             return sandbox.install(config, agent)

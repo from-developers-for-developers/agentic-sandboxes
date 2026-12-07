@@ -421,6 +421,21 @@ def _host_path(source: str) -> str:
     return source[len("/host_mnt") :] if source.startswith("/host_mnt/") else source
 
 
+def remove(kind: str, names: Iterable[str]) -> list[str]:
+    """`docker <kind> rm` each one there; what could not be removed, with
+    Docker's reason. kind: container, image, volume or network."""
+    failed = []
+    for name in names:
+        if kind == "network":
+            for container in _network_containers(name):
+                _quiet(["docker", "network", "disconnect", "-f", name, container])
+        args = ["docker", kind, "rm", *(["-f"] if kind == "container" else []), name]
+        result = _quiet(args)
+        if result.returncode != 0 and "no such" not in result.stderr.lower():
+            failed.append(f"{name}: {result.stderr.strip()}")
+    return failed
+
+
 def _network_containers(network: str) -> list[str]:
     result = _quiet(
         ["docker", "network", "inspect", network, "--format", "{{json .Containers}}"]

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -190,6 +191,69 @@ def run(
             gitguard.report(config, approval.store(config))
     finally:
         _drop_token(config, agent)
+
+
+def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
+    """Stop the folder's sandboxes and remove what agbox made for it, so the
+    next start builds afresh; with `everything`, the agents' homes (login,
+    history) and the approvals too, as at a first start."""
+    docker.require_docker()
+    project = generate.project_name(config)
+    agents = [known_agent(name) for name in config.agents]
+    containers = [
+        cid for a in agents for cid, _ in docker.running_containers(project, a.name)
+    ]
+    images = [generate.image_name(config, a) for a in agents]
+    volumes = (
+        [v for a in agents for v in generate.home_volume_names(config, a)]
+        if everything
+        else []
+    )
+    lines = [
+        f"{len(containers)} running sandbox(es) of this folder: stopped",
+        f"the image(s): {', '.join(images)}",
+        "this folder's network and generated files "
+        f"({config.state_dir}); the next start rebuilds",
+    ]
+    if everything:
+        lines += [
+            f"the agents' homes, with their login and history: {', '.join(volumes)}",
+            f"the approved settings ({approval.store(config)}): asked again",
+        ]
+    lines.append("kept: your outbound domains, agbox.yaml and the folder itself")
+    print("agbox: reset removes:", file=sys.stderr)
+    sys.stderr.writelines(f"  {line}\n" for line in lines)
+    if config.is_global:
+        print(
+            "agbox: these are your global settings': the image"
+            + (", homes and approvals" if everything else "")
+            + " serve every folder that uses them",
+            file=sys.stderr,
+        )
+    if not yes and not _asked("reset?"):
+        print("agbox: nothing removed", file=sys.stderr)
+        return 0
+    failed = docker.remove("container", containers)
+    failed += docker.remove("network", [docker.services_network(config)])
+    failed += docker.remove("image", images)
+    failed += docker.remove("volume", volumes)
+    shutil.rmtree(config.state_dir, ignore_errors=True)
+    if everything:
+        shutil.rmtree(approval.store(config), ignore_errors=True)
+    for line in failed:
+        print(f"agbox: could not remove {line}", file=sys.stderr)
+    print("agbox: reset" + (" (some parts are left, see above)" if failed else ""))
+    return 1 if failed else 0
+
+
+def _asked(question: str) -> bool:
+    if not sys.stdin.isatty():
+        raise AgboxError("this asks first: run it in a terminal, or add --yes")
+    try:
+        answer = input(f"agbox: {question} [y/N] ").strip().lower()
+    except EOFError:
+        answer = ""
+    return answer in ("y", "yes")
 
 
 def bash(config: cfg.Config, agent: Agent, new: bool) -> int:

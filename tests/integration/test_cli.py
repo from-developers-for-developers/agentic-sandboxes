@@ -123,3 +123,60 @@ def test_without_a_terminal_a_first_start_says_to_run_init(
         assert agbox(tmp_path) == 1
     setup.assert_not_called()
     assert "agbox init" in capsys.readouterr().err
+
+
+def test_reset_asks_first_then_removes_this_folders_things(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentic_sandboxes import approval, docker, generate
+
+    config = cfg.load(root)
+    config.state_dir.mkdir(parents=True, exist_ok=True)
+    approval.approve(config)
+    removed: dict[str, list[str]] = {}
+
+    def remove(kind: str, names: list[str]) -> list[str]:
+        removed[kind] = list(names)
+        return []
+
+    with (
+        mock.patch.object(docker, "require_docker"),
+        mock.patch.object(docker, "running_containers", return_value=[("c1", "n")]),
+        mock.patch.object(docker, "remove", side_effect=remove),
+    ):
+        # No terminal and no --yes: refused, nothing removed.
+        assert agbox(root, "reset") == 1
+        assert removed == {}
+        assert "add --yes" in capsys.readouterr().err
+        assert agbox(root, "reset", "--yes") == 0
+    assert removed["container"] == ["c1"]
+    assert removed["image"] == [generate.image_name(config, CLAUDE)]
+    assert removed["network"] == [docker.services_network(config)]
+    assert removed["volume"] == []  # the login stays
+    assert not config.state_dir.exists()
+    assert approval.store(config).exists()
+    with (
+        mock.patch.object(docker, "require_docker"),
+        mock.patch.object(docker, "running_containers", return_value=[]),
+        mock.patch.object(docker, "remove", side_effect=remove),
+    ):
+        assert agbox(root, "reset", "--all", "--yes") == 0
+    assert removed["volume"] == generate.home_volume_names(config, CLAUDE)
+    assert not approval.store(config).exists()
+
+
+def test_reset_says_what_it_could_not_remove(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentic_sandboxes import docker
+
+    def remove(kind: str, names: list[str]) -> list[str]:
+        return ["agbox/x: image is being used"] if kind == "image" else []
+
+    with (
+        mock.patch.object(docker, "require_docker"),
+        mock.patch.object(docker, "running_containers", return_value=[]),
+        mock.patch.object(docker, "remove", side_effect=remove),
+    ):
+        assert agbox(root, "reset", "--yes") == 1
+    assert "could not remove agbox/x: image is being used" in capsys.readouterr().err
