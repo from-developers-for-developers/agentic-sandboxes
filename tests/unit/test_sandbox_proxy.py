@@ -534,7 +534,104 @@ def test_a_chunked_body_is_sent_on_whole_and_alone(
         + b"GET /v1/models HTTP/1.1\r\n\r\n",
     )
     [sent] = upstream.requests
-    assert sent.endswith(b"\r\n\r\n" + body)
+    # Chunk extensions are left out: the server reads the sizes the proxy read.
+    assert sent.endswith(b"\r\n\r\n4\r\nab\r\n\r\n3\r\ncde\r\n0\r\n\r\n")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"0x4\r\nabcd\r\n0\r\n\r\n",
+        b"+4\r\nabcd\r\n0\r\n\r\n",
+        b"-4\r\nabcd\r\n0\r\n\r\n",
+        b"1_0\r\n0123456789abcdef\r\n0\r\n\r\n",
+        b" 4\r\nabcd\r\n0\r\n\r\n",
+        b"4\r\nabcdXY0\r\n\r\n",
+    ],
+)
+def test_a_chunk_size_or_end_read_otherwise_by_another_parser_stops_the_body(
+    credential_port: tuple[tuple[str, int], Upstream], body: bytes
+) -> None:
+    address, upstream = credential_port
+    exchange(
+        address,
+        b"POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n" + body,
+    )
+    for sent in upstream.requests:
+        assert not sent.endswith(b"0\r\n\r\n")
+
+
+def test_trailers_are_not_sent_on(
+    credential_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = credential_port
+    exchange(
+        address,
+        b"POST /v1/messages HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+        b"2\r\nab\r\n0\r\nX-Trailer: 1\r\n\r\n",
+    )
+    [sent] = upstream.requests
+    assert sent.endswith(b"2\r\nab\r\n0\r\n\r\n")
+    assert b"X-Trailer" not in sent
+
+
+# A head a lenient server reads as two requests, or with a header the proxy
+# did not see: the second would get the token the proxy adds.
+SMUGGLED_HEADS = [
+    "{line}\nX: y\n\nPOST /other HTTP/1.1",
+    "{line}\r\nX-A: b\n\nGET /other HTTP/1.1",
+    "{line}\r\nX-A: b\rHost: evil.example",
+    "{line}\r\nX-A: b\x00",
+    "{line}\r\nHost : evil.example",
+    "{line}\r\nAuthorization\t: Basic other",
+    "{line}\r\n folded",
+    "{line}\r\nno colon",
+    "{line}\r\n: empty name",
+    "{line}\r\nX(A): b",
+]
+
+
+@pytest.mark.parametrize("head", SMUGGLED_HEADS)
+def test_a_head_another_parser_could_split_is_refused_at_the_credential_port(
+    credential_port: tuple[tuple[str, int], Upstream], head: str
+) -> None:
+    address, upstream = credential_port
+    request = head.format(line="GET /v1/models HTTP/1.1") + "\r\n\r\n"
+    response = exchange(address, request.encode("latin-1"))
+    assert response.startswith(b"HTTP/1.1 400")
+    assert upstream.requests == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "GET /v1/models HTTP/1.1\nX: y",
+        "GET /v1/models HTTP/2.0",
+        "GET /v1/models FOO",
+        "GET /v1/models HTTP/1.1 extra",
+        "GET  /v1/models HTTP/1.1",
+        "GET\t/v1/models HTTP/1.1",
+        "GET /v1/models",
+    ],
+)
+def test_only_a_plain_http_1_request_line_goes_through(
+    credential_port: tuple[tuple[str, int], Upstream], line: str
+) -> None:
+    address, upstream = credential_port
+    response = exchange(address, f"{line}\r\n\r\n".encode("latin-1"))
+    assert response.startswith(b"HTTP/1.1 400")
+    assert upstream.requests == []
+
+
+@pytest.mark.parametrize("length", ["+4", "4_0", "0x4", "-1", "", "4 4"])
+def test_only_a_plain_content_length_goes_through(
+    credential_port: tuple[tuple[str, int], Upstream], length: str
+) -> None:
+    address, upstream = credential_port
+    request = f"POST /v1/messages HTTP/1.1\r\nContent-Length: {length}\r\n\r\nbody"
+    response = exchange(address, request.encode())
+    assert response.startswith(b"HTTP/1.1 400")
+    assert upstream.requests == []
 
 
 @pytest.mark.parametrize(
@@ -713,3 +810,15 @@ def test_git_repos_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) ->
         ("bitbucket.org", "team/app"),
         ("gitlab.com", "a/b/c"),
     ]
+
+
+@pytest.mark.parametrize("head", SMUGGLED_HEADS)
+def test_a_head_another_parser_could_split_is_refused_at_the_git_port(
+    git_port: tuple[tuple[str, int], Upstream], head: str
+) -> None:
+    address, upstream = git_port
+    line = "GET /bitbucket.org/team/app.git/info/refs?service=git-upload-pack HTTP/1.1"
+    request = head.format(line=line) + "\r\n\r\n"
+    response = exchange(address, request.encode("latin-1"))
+    assert response.startswith(b"HTTP/1.1 400")
+    assert upstream.requests == []

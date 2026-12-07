@@ -726,11 +726,11 @@ class TokenHandler(Handler):
             self.reply(400, "request head too large or cut short")
             return
         lines, rest = read
-        try:
-            method, target, version = lines[0].split(" ", 2)
-        except ValueError:
-            self.reply(400, "not an HTTP request")
+        malformed = _malformed_head(lines)
+        if malformed:
+            self.reply(400, malformed)
             return
+        method, target, version = lines[0].split(" ")
         # Only what the clients use: no TRACE, which would echo the token
         # back, and no dot segments, which could lead off the allowed paths.
         if method not in ("GET", "POST"):
@@ -749,9 +749,6 @@ class TokenHandler(Handler):
             self.log_blocked(host)
             self.reply(403, host + " is not on the outbound list")
             return
-        if any(line[:1] in (" ", "\t") for line in lines[1:]):
-            self.reply(400, "folded header lines")
-            return
         if _repeated(lines[1:]) & {"content-length", "transfer-encoding"}:
             self.reply(400, "repeated Content-Length or Transfer-Encoding header")
             return
@@ -763,13 +760,11 @@ class TokenHandler(Handler):
         if chunked and "content-length" in fields:
             self.reply(400, "both Content-Length and Transfer-Encoding")
             return
-        try:
-            length = int(fields.get("content-length", "0"))
-        except ValueError:
-            length = -1
-        if length < 0:
+        content_length = fields.get("content-length", "0")
+        if not re.fullmatch(r"[0-9]{1,18}", content_length):
             self.reply(400, "bad Content-Length")
             return
+        length = int(content_length)
         headers = [
             h
             for h in lines[1:]
@@ -885,6 +880,33 @@ class GitHandler(TokenHandler):
         return "/" + target.lstrip("/").partition("/")[2]
 
 
+# A header name (RFC 9110 token), with nothing between it and its colon.
+_HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+# Characters no request line or header line may hold: control characters
+# but tab. A lone CR or LF would end a line for a lenient server, so a second
+# request could follow, given the token the proxy adds after the lines.
+_CONTROL = re.compile(r"[\x00-\x08\x0a-\x1f\x7f]")
+
+
+def _malformed_head(lines: list[str]) -> str:
+    """Why a request head from the sandbox can't be sent on as it is; empty
+    when it can. Only plain HTTP/1.x is let through: one space between the
+    parts of the request line, valid header names, no control characters,
+    no folded lines."""
+    if any(_CONTROL.search(line) for line in lines):
+        return "control characters in the request head"
+    parts = lines[0].split(" ")
+    if len(parts) != 3 or not all(parts) or "\t" in lines[0]:  # noqa: PLR2004
+        return "not an HTTP request"
+    if parts[2] not in ("HTTP/1.0", "HTTP/1.1"):
+        return "only HTTP/1.0 and HTTP/1.1"
+    for line in lines[1:]:
+        name, sep, _ = line.partition(":")
+        if not sep or not _HEADER_NAME.fullmatch(name):
+            return "bad header line"
+    return ""
+
+
 def read_head(sock: socket.socket) -> tuple[list[str], bytes] | None:
     """The request's head as lines, and what came after it; None when it is
     too large or the connection ends first."""
@@ -936,18 +958,23 @@ def forward_chunked(
     reader = _Reader(client, start)
     while True:
         line = reader.line()
-        try:
-            size = int(line.split(b";", 1)[0].strip(), 16)
-        except ValueError:
-            raise OSError("bad chunk size") from None
-        upstream.sendall(line + b"\r\n")
+        # Sent on rewritten: hex digits only, no extensions, so the server
+        # reads the size the proxy read.
+        digits = line.split(b";", 1)[0]
+        if not re.fullmatch(rb"[0-9A-Fa-f]{1,15}", digits):
+            raise OSError("bad chunk size")
+        size = int(digits, 16)
+        upstream.sendall(b"%x\r\n" % size)
         if size == 0:
-            while True:
-                trailer = reader.line()
-                upstream.sendall(trailer + b"\r\n")
-                if not trailer:
-                    return
-        upstream.sendall(reader.exactly(size + 2))
+            # Trailers are read and dropped; the body ends here.
+            while reader.line():
+                pass
+            upstream.sendall(b"\r\n")
+            return
+        data = reader.exactly(size + 2)
+        if data[-2:] != b"\r\n":
+            raise OSError("a chunk does not end with CRLF")
+        upstream.sendall(data)
 
 
 class DnsUdpServer(socketserver.ThreadingUDPServer):

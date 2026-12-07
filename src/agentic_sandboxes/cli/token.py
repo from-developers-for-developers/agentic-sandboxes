@@ -87,8 +87,7 @@ def _git(action: str | None, host: str) -> int:
                 lambda prompt: getpass.getpass(f"agbox: {prompt}"),
             )
         else:  # "user:token", or a token for a host whose user name is fixed
-            line = sys.stdin.readline().strip()
-            secret = line if ":" in line else f"{gitrepos.USERS.get(host, '')}:{line}"
+            secret = _git_secret_line(host, sys.stdin.readline())
         if secret is None:
             raise AgboxError("nothing stored")
         credentials.store(name, credentials.checked(secret))
@@ -108,6 +107,22 @@ def _git(action: str | None, host: str) -> int:
     return 0 if stored else 1
 
 
+def _git_secret_line(host: str, line: str) -> str:
+    """ "user:token" from one line of input: that, or a token alone where the
+    host fixes the user name."""
+    line = line.strip()
+    user, sep, token = line.partition(":")
+    if not sep:
+        user, token = gitrepos.USERS.get(host, ""), line
+    if not user or not token:
+        raise AgboxError(
+            f"give the git token for {host} as `user:token`"
+            if not user
+            else "nothing stored: the token is empty"
+        )
+    return f"{user}:{token}"
+
+
 def ask_git_secret(
     host: str, ask: Callable[[str], str], ask_hidden: Callable[[str], str]
 ) -> str | None:
@@ -115,16 +130,19 @@ def ask_git_secret(
     given. The user name has a default where the host fixes one."""
     default = gitrepos.USERS.get(host, "")
     user = ""
-    while not user:
-        user = (
-            ask(
-                f"user name for {host}"
-                + (f" (empty: {default})" if default else "")
-                + ": "
-            ).strip()
-            or default
-        )
-    token = ask_hidden(f"the token for {host} (not shown; empty: later): ")
+    try:
+        while not user:
+            user = (
+                ask(
+                    f"user name for {host}"
+                    + (f" (empty: {default})" if default else "")
+                    + ": "
+                ).strip()
+                or default
+            )
+        token = ask_hidden(f"the token for {host} (not shown; empty: later): ")
+    except EOFError:  # input ended: nothing given
+        return None
     token = token.strip()
     return f"{user}:{token}" if token else None
 

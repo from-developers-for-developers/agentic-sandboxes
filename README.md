@@ -286,7 +286,8 @@ repository access token (Repository settings › Access tokens), a GitHub
 fine-grained token, a GitLab project access token. `agbox init` offers this
 for the folder's remotes: checked for Bitbucket and for HTTPS remotes, then
 it asks for the token. It works beside `ssh_agent`: say, GitHub over SSH
-with a deploy key, Bitbucket over this.
+with a deploy key, Bitbucket over this. A host of your own (`git.example.com`)
+needs `agbox allow git.example.com` too; agbox says so at start.
 
 ### Keeping the agent's login out of the sandbox
 

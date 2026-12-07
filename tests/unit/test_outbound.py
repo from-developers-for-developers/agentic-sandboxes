@@ -92,3 +92,14 @@ def test_changes_at_the_same_time_keep_every_domain(tmp_path: Path) -> None:
         thread.join()
     allowed, _ = outbound.effective(config)
     assert set(names) <= set(allowed)
+
+
+def test_reaches_follows_the_proxys_rules(config: cfg.Config) -> None:
+    assert outbound.reaches(config, "bitbucket.org")
+    assert outbound.reaches(config, "api.bitbucket.org")
+    assert not outbound.reaches(config, "git.example.org")
+    assert not outbound.reaches(config, "uploads.github.com")
+    outbound.change(config, ["git.example.org"], allow=True, global_=False)
+    assert outbound.reaches(config, "git.example.org")
+    outbound.change(config, ["bitbucket.org"], allow=False, global_=False)
+    assert not outbound.reaches(config, "bitbucket.org")

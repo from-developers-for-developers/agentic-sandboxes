@@ -228,6 +228,45 @@ def test_a_git_hosts_token_is_set_read_and_cleared(
         assert credentials.load("git-bitbucket.org") is None
         assert agbox(root, "token", "set", "git") == 1
         assert "name the git host" in capsys.readouterr().err
+        # No user name where the host doesn't fix one, or no token: nothing kept.
+        for line in ("test-token\n", ":test-token\n", "me:\n", "\n"):
+            with mock.patch("sys.stdin", io.StringIO(line)):
+                assert agbox(root, "token", "set", "git", "git.example.org") == 1
+        assert credentials.load("git-git.example.org") is None
+        assert "user:token" in capsys.readouterr().err
+
+
+def test_a_git_prompt_ended_by_ctrl_d_stores_nothing() -> None:
+    from agentic_sandboxes.cli.token import ask_git_secret
+
+    def ended(prompt: str) -> str:
+        raise EOFError
+
+    assert ask_git_secret("git.example.org", ended, ended) is None
+    assert ask_git_secret("bitbucket.org", lambda p: "", ended) is None
+
+
+def test_a_start_with_a_git_host_off_the_outbound_list_says_to_allow_it(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentic_sandboxes import credentials, docker
+    from tests.helpers import edit_config
+
+    edit_config(
+        root, "git_repos: []\n", "git_repos: [https://git.example.org/t/a.git]\n"
+    )
+    with (
+        mock.patch.object(credentials, "load", return_value="me:test-token"),
+        mock.patch.object(docker, "require_docker"),
+        mock.patch("agentic_sandboxes.approval.check"),
+        mock.patch("agentic_sandboxes.gitguard.check"),
+        mock.patch("agentic_sandboxes.buildguard.check"),
+        mock.patch("agentic_sandboxes.hiddenguard.check"),
+        mock.patch.object(sandbox, "_outdated") as outdated,
+    ):
+        assert agbox(root) == 1
+    outdated.assert_not_called()
+    assert "agbox allow git.example.org" in capsys.readouterr().err
 
 
 def test_token_status_names_this_folders_git_hosts(

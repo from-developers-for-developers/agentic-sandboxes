@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import approval, credentials, docker, generate, gitrepos, sshkeys
+from .. import approval, credentials, docker, generate, gitrepos, outbound, sshkeys
 from .. import config as cfg
 from ..errors import AgboxError
 from .sandbox import known_agent
@@ -103,6 +103,12 @@ def _init_interactive(
             {r.host for r in map(gitrepos.parse, answers.git_repos) if r}
         ):
             _offer_git_token(ui, host)
+            written = cfg.load(root)
+            if written.outbound == "strict" and not outbound.reaches(written, host):
+                ui.write(
+                    f"   {host} is not on the outbound list: run "
+                    f"{ui.accent(f'agbox allow {host}')} before the first start."
+                )
     except (tui.AbortedError, KeyboardInterrupt):
         ui.write()
     if global_:

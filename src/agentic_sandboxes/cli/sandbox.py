@@ -158,9 +158,15 @@ def _token(config: cfg.Config, agent: Agent) -> str | None:
 
 
 def _git_tokens(config: cfg.Config) -> dict[str, str]:
-    """Each git_repos host's stored "user:token"."""
+    """Each git_repos host's stored "user:token"; stops when one is missing,
+    or when a strict sandbox may not reach the host."""
     tokens = {}
     for host in sorted({r.host for r in _repos(config)}):
+        if config.outbound == "strict" and not outbound.reaches(config, host):
+            raise AgboxError(
+                f"git_repos lists a repository on {host}, which is not on this "
+                f"sandbox's outbound list: run `agbox allow {host}` on this machine"
+            )
         secret = credentials.load(gitrepos.token_name(host))
         if secret is None:
             raise AgboxError(
