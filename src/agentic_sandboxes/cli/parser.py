@@ -12,7 +12,7 @@ agbox allow DOMAIN… [--global]  let strict sandboxes reach it (applies at once
 agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once)
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
-agbox token [set|clear] [AGENT]  the agent's token for `agent_credentials: proxy`
+agbox token [set|clear] [AGENT]  the agent's token for `agent_login: this-machine`
 """
 
 from __future__ import annotations
@@ -59,7 +59,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
         (
             "token",
-            "the agent's token for `agent_credentials: proxy`, kept on this "
+            "the agent's token for `agent_login: this-machine`, kept on this "
             "machine: whether one is stored, `set` (reads it from the terminal "
             "or stdin), `clear`",
         ),

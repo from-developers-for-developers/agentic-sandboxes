@@ -133,8 +133,8 @@ def write_all(
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
-    share of (None: no limit); `token`: the agent's, with `agent_credentials:
-    proxy`, to mount for the proxy."""
+    share of (None: no limit); `token`: the agent's, with `agent_login:
+    this-machine`, to mount for the proxy."""
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
     if state.is_symlink():
@@ -424,7 +424,7 @@ def compose_yaml(
         # unless host_access: the sandbox sees only its default route's.
         "AGBOX_GATEWAYS": " ".join(gateways or []),
     }
-    credential = agent.credential if config.agent_credentials == "proxy" else None
+    credential = agent.credential if config.login_here else None
     if credential is not None:
         # The agent holds a placeholder and calls the proxy; the token stays
         # with the proxy's user.
@@ -516,7 +516,7 @@ def capabilities(config: Config) -> list[str]:
     needed = list(START_CAPABILITIES)
     if not config.host_access or config.outbound == "strict":
         needed += FIREWALL_CAPABILITIES
-    if config.outbound == "strict" or config.ssh_agent or config.agent_credentials:
+    if config.outbound == "strict" or config.ssh_agent or config.login_here:
         needed += FILE_CAPABILITIES
     return needed
 

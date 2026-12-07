@@ -19,7 +19,7 @@ agbox bash             # a shell in the running sandbox (or a new one); --new fo
 agbox approve          # accept changed sandbox settings (and new git hooks/settings, and what the image is built from) after reviewing them
 agbox allow laravel.com            # let the sandbox reach a domain (applies at once)
 agbox blocked          # what the running sandbox tried to reach and was refused
-agbox token set        # keep the agent's token on this machine (with agent_credentials: proxy)
+agbox token set        # keep the agent's token on this machine (with agent_login: this-machine)
 ```
 
 ## Beta
@@ -78,7 +78,7 @@ what it proposes from what it found, to take with one key or go through:
 - **git identity**: yours (read from git at every start) or a custom one for
   the agent's commits;
 - **agents**: those whose files it found (`.claude/`, `CLAUDE.md`) checked;
-- **login**: on this machine (`agent_credentials: proxy`, proposed when
+- **login**: on this machine (`agent_login: this-machine`, proposed when
   `claude` is installed here; it offers to run `claude setup-token` and
   stores the token) or in the sandbox;
 - **base image**: a service from your compose file (your app's, preselected),
@@ -261,7 +261,7 @@ once; your agent's own approval prompt still decides each use. Use
 
 By default the agent logs in inside the sandbox and keeps its login there,
 where it can read it, and could send it anywhere it may connect. With
-`agent_credentials: proxy` in `agbox.yaml`, the login stays on your machine:
+`agent_login: this-machine` in `agbox.yaml`, the login stays on your machine:
 
 ```console
 claude setup-token    # on your machine: a long-lived token for your subscription

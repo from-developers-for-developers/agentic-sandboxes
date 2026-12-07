@@ -140,13 +140,13 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
 
 
 def _token(config: cfg.Config, agent: Agent) -> str | None:
-    """The agent's stored token, with `agent_credentials: proxy`."""
-    if config.agent_credentials != "proxy" or agent.credential is None:
+    """The agent's stored token, with `agent_login: this-machine`."""
+    if not config.login_here or agent.credential is None:
         return None
     token = credentials.load(agent.name)
     if token is None:
         raise AgboxError(
-            f"`agent_credentials: proxy` needs {agent.title}'s token, and none is "
+            f"`agent_login: this-machine` needs {agent.title}'s token, and none is "
             f"stored: {agent.credential.how_to_get}"
         )
     return token

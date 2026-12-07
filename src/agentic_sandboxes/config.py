@@ -39,10 +39,14 @@ KEYS = (
     "replace",
     "host_values",
     "agent_settings",
-    "agent_credentials",
+    "agent_login",
     "install",
     "self_analysis",
 )
+
+# Where the agent's login is kept (`agent_login`).
+LOGIN_SANDBOX = "sandbox"
+LOGIN_HERE = "this-machine"
 
 TEMPLATE = """\
 # agbox: what the agent's sandbox gets. Only this folder is mounted into it.
@@ -52,10 +56,44 @@ TEMPLATE = """\
 # a protection away (privileged, cap_add, the Docker socket, …) are named
 # when you approve it.
 
-# The agents this folder may run (see `agbox init NAME`); default_agent is one
-# of them.
+# ---- The agent
+
+# The coding agents this folder may run (supported: claude). default_agent
+# starts with `agbox` alone; any of them with `agbox agent NAME`.
 agents: {agents}
 default_agent: {default_agent}
+
+# Where the agent's login is kept:
+#   sandbox: in the sandbox, as the agent stores it once you sign in there.
+#     The agent can read it, and so could send it anywhere it may connect.
+#   this-machine: here only (the macOS Keychain, or ~/.config/agbox). The
+#     agent gets a placeholder and agbox adds the real token to its API
+#     calls, so it can use the login while it runs but never take it. Store
+#     the token with `agbox token set` (for Claude: from `claude setup-token`).
+agent_login: {agent_login}
+
+# Settings each agent must run with, in the agent's own format (for Claude,
+# the keys of Claude Code's settings.json). They win over the folder's own
+# (.claude/settings.json), the agent can't change them, and a change applies
+# at the next start without a rebuild. Most command-line flags have a
+# setting: `model: opus` for --model opus, `permissions: defaultMode:` for
+# --permission-mode. Claude's built-in sandboxing is turned off (agbox is the
+# sandbox); permission prompts stay on unless you change them. E.g.:
+#   agent_settings:
+#     claude:
+#       model: opus
+#       permissions:
+#         deny: ["Bash(git push:*)"]   # never push
+#         defaultMode: acceptEdits     # edit files without asking first
+agent_settings: {{}}
+
+# On the sandbox's first start, and after a change to these settings, the
+# agent begins by checking the sandbox has what this project needs (tools,
+# versions, domains, services) and tells you what to add here, and why.
+# Run it yourself any time with /agbox-self-analysis.
+self_analysis: true
+
+# ---- What the sandbox is built from
 
 # Base image. Empty: a small Debian image with the agent's CLI. Or one of:
 #   image: python:3.12-slim          an image by name (Debian/Ubuntu or Alpine based)
@@ -64,6 +102,20 @@ default_agent: {default_agent}
 # A Dockerfile or service built here is shown and approved first, like these
 # settings, and built without the hidden files.
 image:{image}
+
+# Shell commands run as root while building the image, after the agent's CLI.
+# The image is rebuilt by itself when these, `image` or the base image change.
+install: []
+
+# Values read on this machine at every start, usable in `install` as $NAME.
+# The commands run in ~/.config/agbox, not in this folder: don't make them
+# read or run files from here, which the agent can change. When one changes,
+# the sandbox image is rebuilt, e.g. to keep a tool in step:
+#   host_values:
+#     NODE_VERSION: node --version
+host_values: {{}}
+
+# ---- What it may reach
 
 # Reach only these services of this folder's compose stack, by name (e.g.
 # mysql), over a private network; the stack's other containers stay out of
@@ -92,24 +144,7 @@ host_access: false
 # image (install) always has the whole internet.
 outbound: {outbound}
 
-# Private key for git over SSH inside the sandbox. Use one that can reach only
-# the repositories the agent may push to, never your personal key, and keep
-# it outside this folder (the agent can read anything in it that isn't hidden).
-ssh_key:
-
-# Or keys from your SSH agent, instead of ssh_key: the private key never
-# enters the sandbox, and your agent handles each use as it does on this
-# machine (asking you first, if it is set up to). List the public keys the agent may
-# use (a .pub file outside this folder, an `ssh-ed25519 AAAA…` line, or a
-# SHA256: fingerprint); ssh in the sandbox offers exactly these, in order,
-# and every other key of your agent stays out of reach. E.g.:
-#   ssh_agent:
-#     - ~/.ssh/github-deploy.pub
-ssh_agent:{ssh_agent}
-# The agent's socket. Empty: the IdentityAgent of your ssh configuration, or
-# else SSH_AUTH_SOCK. `SSH_AUTH_SOCK`: that variable's agent, even when your
-# ssh configuration names another (its path may change at each login).
-ssh_agent_socket:{ssh_agent_socket}
+# ---- Git and SSH
 
 # The name and email on the agent's commits. Empty: yours, read from git on
 # this machine at every start. E.g.:
@@ -117,6 +152,29 @@ ssh_agent_socket:{ssh_agent_socket}
 #     name: Claude (sandbox)
 #     email: you@example.com
 git_identity:{git_identity}
+
+# Private key for git over SSH inside the sandbox. Use one that can reach only
+# the repositories the agent may push to, never your personal key, and keep
+# it outside this folder (the agent can read anything in it that isn't hidden).
+ssh_key:
+
+# Or keys from your SSH agent (1Password, ssh-agent, …), instead of ssh_key:
+# the private key never enters the sandbox, and your SSH agent handles each
+# use as it does on this machine (asking you first, if it is set up to). List
+# the public keys the sandbox may use (a .pub file outside this folder, an
+# `ssh-ed25519 AAAA…` line, or a SHA256: fingerprint); ssh in the sandbox
+# offers exactly these, in order, and your SSH agent's other keys stay out of
+# reach. E.g.:
+#   ssh_agent:
+#     - ~/.ssh/github-deploy.pub
+ssh_agent:{ssh_agent}
+# Your SSH agent's socket. Empty: the IdentityAgent of your ssh
+# configuration, else SSH_AUTH_SOCK. `SSH_AUTH_SOCK`: that variable's agent,
+# even when your ssh configuration names another (its path may change at
+# each login).
+ssh_agent_socket:{ssh_agent_socket}
+
+# ---- Files
 
 # Hidden from the agent: matching files look empty, matching folders look
 # empty (in memory). A pattern without "/" matches at any depth, one with "/"
@@ -134,44 +192,6 @@ hidden:
 #   replace:
 #     .env: .env.agbox
 replace: {{}}
-
-# Settings each agent must run with, enforced from a read-only file agbox
-# mounts at each start (a change needs no rebuild): they win over the folder's
-# own settings (e.g. .claude/settings.json) and the agent cannot change them.
-# Claude's own command sandbox is already off (agbox is the sandbox);
-# permission prompts stay on unless you say so:
-#   agent_settings:
-#     claude:
-#       permissions:
-#         defaultMode: bypassPermissions   # no prompts
-#         deny: ["Bash(git push:*)"]
-agent_settings: {{}}
-
-# Where the agent's login lives. Empty: in the sandbox, as the agent stores it
-# (the agent can read it, and so could send it anywhere it may connect).
-# proxy: on this machine only (the macOS Keychain, or ~/.config/agbox); the
-# agent gets a placeholder and agbox's proxy adds the real token on the way to
-# the agent's API, so it can use the login while it runs but never take it.
-# Store the token with `agbox token set` (for Claude, from `claude setup-token`).
-agent_credentials:{agent_credentials}
-
-# Values read on this machine at every start, usable in `install` as $NAME.
-# The commands run in agbox's settings folder, not in this one: don't make
-# them read or run files from this folder, which the agent can change.
-# When one changes, the sandbox image is rebuilt, e.g. to keep a tool in step:
-#   host_values:
-#     NODE_VERSION: node --version
-host_values: {{}}
-
-# Shell commands run as root while building the image, after the agent's CLI.
-# The image is rebuilt by itself when these, `image` or the base image change.
-install: []
-
-# On the sandbox's first start, and after a change to these settings, the
-# agent begins by checking the sandbox has what this project needs (tools,
-# versions, domains, services) and tells you what to add here, and why.
-# Run it yourself any time with /agbox-self-analysis.
-self_analysis: true
 """
 
 
@@ -193,7 +213,7 @@ class Config:
     replace: dict[str, str] = field(default_factory=dict)
     host_values: dict[str, str] = field(default_factory=dict)
     agent_settings: dict[str, dict] = field(default_factory=dict)
-    agent_credentials: str | None = None
+    agent_login: str = LOGIN_SANDBOX
     install: list[str] = field(default_factory=list)
     self_analysis: bool = True
     # Where agbox.yaml lives when it is not in the folder: your global settings.
@@ -206,6 +226,11 @@ class Config:
     @property
     def config_dir(self) -> Path:
         return self.settings or self.root
+
+    @property
+    def login_here(self) -> bool:
+        """The agent's login stays on this machine (`agent_login`)."""
+        return self.agent_login == LOGIN_HERE
 
     @property
     def is_global(self) -> bool:
@@ -341,6 +366,11 @@ def load(root: Path, settings: Path | None = None) -> Config:
         raise ConfigError(f"{path}: {error}") from None
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: expected a mapping of settings")
+    if "agent_credentials" in data:  # its name on dev, before a release
+        raise ConfigError(
+            f"{path}: `agent_credentials` is now `agent_login`: write "
+            f"`agent_login: {LOGIN_HERE}` for `proxy`, `{LOGIN_SANDBOX}` for empty"
+        )
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
         raise ConfigError(f"{path}: unknown setting(s): {', '.join(unknown)}")
@@ -400,7 +430,7 @@ def load(root: Path, settings: Path | None = None) -> Config:
         replace=_str_map(data, "replace", path),
         host_values=_host_values(data, path),
         agent_settings=_agent_settings(data, path),
-        agent_credentials=_agent_credentials(data, agents, path),
+        agent_login=_agent_login(data, agents, path),
         install=_str_list(data, "install", path),
         self_analysis=_bool(data, "self_analysis", path, default=True),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
@@ -420,7 +450,7 @@ def render(
     outbound: str = "strict",
     ssh_agent: list[str] | None = None,
     ssh_agent_socket: str | None = None,
-    agent_credentials: str | None = None,
+    agent_login: str = "sandbox",
 ) -> str:
     """agbox.yaml with these values and all the explaining comments."""
     hidden = DEFAULT_HIDDEN if hidden is None else hidden
@@ -440,7 +470,7 @@ def render(
             "".join(f"\n  - {_scalar(k)}" for k in ssh_agent) if ssh_agent else " []"
         ),
         ssh_agent_socket=f" {_scalar(ssh_agent_socket)}" if ssh_agent_socket else "",
-        agent_credentials=f" {agent_credentials}" if agent_credentials else "",
+        agent_login=agent_login,
     ).replace("hidden:\n  []", "hidden: []")
 
 
@@ -621,21 +651,21 @@ def _git_identity(data: dict[str, Any], path: Path) -> dict[str, str]:
     return {k: v for k, v in values.items() if v}
 
 
-def _agent_credentials(
-    data: dict[str, Any], agents: list[str], path: Path
-) -> str | None:
-    value = data.get("agent_credentials")
+def _agent_login(data: dict[str, Any], agents: list[str], path: Path) -> str:
+    value = data.get("agent_login")
     if value is None or value == "":
-        return None
-    if value != "proxy":
-        raise ConfigError(f"{path}: `agent_credentials` must be empty or `proxy`")
-    unable = [name for name in agents if AGENTS[name].credential is None]
-    if unable:
+        return LOGIN_SANDBOX
+    if value not in (LOGIN_SANDBOX, LOGIN_HERE):
         raise ConfigError(
-            f"{path}: `agent_credentials: proxy` is not available for "
+            f"{path}: `agent_login` must be `{LOGIN_SANDBOX}` or `{LOGIN_HERE}`"
+        )
+    unable = [name for name in agents if AGENTS[name].credential is None]
+    if value == LOGIN_HERE and unable:
+        raise ConfigError(
+            f"{path}: `agent_login: {LOGIN_HERE}` is not available for "
             + ", ".join(unable)
         )
-    return "proxy"
+    return str(value)
 
 
 def _bool(data: dict[str, Any], key: str, path: Path, default: bool = False) -> bool:

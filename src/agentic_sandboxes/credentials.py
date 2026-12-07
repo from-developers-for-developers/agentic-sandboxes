@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The agent's own credential, kept on this machine and out of the sandbox.
 
-With `agent_credentials: proxy`, the agent never holds its login: it gets a
+With `agent_login: this-machine`, the agent never holds its login: it gets a
 placeholder, and agbox's proxy in the sandbox, running as a user of its own,
 swaps the real token in on the way to the agent's API. The token is stored
 here, in the macOS Keychain or, elsewhere, in a file only you can read under

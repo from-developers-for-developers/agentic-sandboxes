@@ -15,7 +15,7 @@ from typing import Any
 @dataclass(frozen=True)
 class Credential:
     """How the agent's login reaches its API through agbox's proxy
-    (`agent_credentials: proxy`): the agent gets `placeholder` in
+    (`agent_login: this-machine`): the agent gets `placeholder` in
     `token_variable` and the proxy's address in `base_url_variable`; the proxy
     sends what it gets on to `api_host` over HTTPS, for `paths` only, with
     `Authorization: Bearer <the stored token>` in place of the placeholder."""

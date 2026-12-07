@@ -61,7 +61,7 @@ def test_the_proposals_take_one_answer(root: Path) -> None:
     assert answers.services == ["mysql"]
     assert ".env" in answers.hidden
     assert answers.gitignore
-    assert answers.agent_credentials is None
+    assert answers.agent_login == "sandbox"
     assert answers.ssh is None
 
 
@@ -104,7 +104,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
     assert answers is not None
     wizard.write(root, answers)
     config = cfg.load(root)
-    assert config.agent_credentials == "proxy"
+    assert config.login_here
     assert config.image == "python:3.12-slim"
     assert config.network == "sail"
     assert config.services == []
@@ -159,7 +159,7 @@ def test_keeping_the_login_here_is_proposed_when_the_cli_is_here(root: Path) -> 
         ui = ScriptedUI(None)
         answers = wizard.run(root, ui)
     assert answers is not None
-    assert answers.agent_credentials == "proxy"
+    assert answers.agent_login == "this-machine"
     assert "login      on this machine; the agent can't take it" in ui.summary
 
 

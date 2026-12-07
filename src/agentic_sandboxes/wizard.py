@@ -85,7 +85,7 @@ class Answers:
     git_identity: dict[str, str] = field(default_factory=dict)
     outbound: str = "strict"
     gitignore: bool = False
-    agent_credentials: str | None = None
+    agent_login: str = "sandbox"
     ssh: SshChoice | None = None
     rules: list[str] = field(default_factory=list)  # files that point to them
     # What agbox.yaml lists, once `ssh` is set up (a new key made, a key file
@@ -131,7 +131,7 @@ class Answers:
                 "login      "
                 + (
                     "on this machine; the agent can't take it"
-                    if self.agent_credentials == "proxy"
+                    if self.agent_login == "this-machine"
                     else "in the sandbox"
                 )
             )
@@ -357,7 +357,7 @@ def _login(ui: UI, number: int, total: int, answers: Answers, context: Context) 
         ],
         LOGIN_HERE if here else LOGIN_INSIDE,
     )
-    answers.agent_credentials = "proxy" if choice == LOGIN_HERE else None
+    answers.agent_login = "this-machine" if choice == LOGIN_HERE else "sandbox"
 
 
 def _can_make_token(agents: Sequence[Agent]) -> bool:
@@ -622,7 +622,7 @@ def write(root: Path, answers: Answers) -> None:
         outbound=answers.outbound,
         ssh_agent=answers.ssh_agent,
         ssh_agent_socket=answers.ssh_agent_socket,
-        agent_credentials=answers.agent_credentials,
+        agent_login=answers.agent_login,
     )
     if answers.gitignore:
         add_to_gitignore(root)

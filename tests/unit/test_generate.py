@@ -492,11 +492,11 @@ def test_the_gateways_of_joined_networks_reach_the_sandbox(root: Path) -> None:
     assert environment["AGBOX_GATEWAYS"] == "172.30.0.1 192.168.96.1"
 
 
-def test_with_agent_credentials_proxy_the_agent_holds_a_placeholder(
+def test_with_the_login_on_this_machine_the_agent_holds_a_placeholder(
     root: Path,
 ) -> None:
     config = cfg.load(root)
-    config.agent_credentials = "proxy"
+    config.agent_login = "this-machine"
     path = generate.write_all(
         config, CLAUDE, None, networks=[], git_identity={}, token="sk-ant-oat01-real"
     )
@@ -516,7 +516,7 @@ def test_with_agent_credentials_proxy_the_agent_holds_a_placeholder(
     assert {"CHOWN", "DAC_OVERRIDE"} <= set(service["cap_add"])
 
 
-def test_without_agent_credentials_nothing_changes(root: Path) -> None:
+def test_with_the_login_in_the_sandbox_nothing_changes(root: Path) -> None:
     _, doc = compose(root)
     environment = doc["services"]["claude"]["environment"]
     assert "ANTHROPIC_BASE_URL" not in environment
