@@ -31,6 +31,7 @@ from .config import (
     checked_source,
     replacements,
 )
+from .rules import RULES_NAME
 
 HOME = "/home/agent"
 SSH_KEY_TARGET = "/run/agbox/ssh_key"
@@ -342,6 +343,18 @@ def compose_yaml(
                     "read_only": True,
                 }
             )
+    # The project's rules for agents: read-only too, so an agent can't rewrite
+    # its own; a link is left alone (it could point at a file of the host's).
+    rules = config.root / RULES_NAME
+    if not config.is_global and rules.is_file() and not rules.is_symlink():
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(rules),
+                "target": str(rules),
+                "read_only": True,
+            }
+        )
     # The whole folder, not the file: a file mount keeps the file it found, so
     # a sandbox still running would hold on to settings since replaced.
     managed = managed_settings(config, agent)

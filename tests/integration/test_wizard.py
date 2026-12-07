@@ -24,6 +24,7 @@ ALL_STEPS = [
     "Internet",
     "SSH key",
     "Hidden files",
+    "Agent rules",
     ".gitignore",
 ]
 KEY = sshkeys.parse_lines(
@@ -68,7 +69,7 @@ def test_the_proposals_take_one_answer(root: Path) -> None:
 
 
 def test_defaults_all_the_way(root: Path) -> None:
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 12)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 13)
     answers = wizard.run(root, ui)
     assert answers is not None
     assert ui.steps == ALL_STEPS
@@ -98,6 +99,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
         None,  # ssh: none
         None,  # hidden: as proposed
         "storage/app/private/, *.p8",  # more patterns
+        False,  # agent rules: no
         True,  # .gitignore
         True,  # write
     )
@@ -126,17 +128,24 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
 
 def test_declining_writes_nothing(root: Path) -> None:
     assert wizard.run(root, ScriptedUI(wizard.CANCEL)) is None
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 11, False)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 12, False)
     assert wizard.run(root, ui) is None
     assert not (root / cfg.CONFIG_NAME).exists()
 
 
 def test_without_compose_or_git_fewer_steps(tmp_path: Path) -> None:
     with mock.patch("shutil.which", return_value=None):
-        ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7)
+        ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 8)
         answers = wizard.run(tmp_path, ui)
     assert answers is not None
-    assert ui.steps == ["Agents", "Login", "Base image", "Internet", "Hidden files"]
+    assert ui.steps == [
+        "Agents",
+        "Login",
+        "Base image",
+        "Internet",
+        "Hidden files",
+        "Agent rules",
+    ]
     assert answers.image is None
 
 
@@ -192,7 +201,7 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
     ):
         notes: list[str] = []
         # identity, agents, login, base, services (how, which), internet
-        ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7, pick, *[None] * 4)
+        ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7, pick, *[None] * 5)
         ui.note = notes.append  # type: ignore[method-assign]
         answers = wizard.run(root, ui)
     assert answers is not None
@@ -210,3 +219,14 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
         "~/.ssh/id_work.pub", usual, KEY, key_file=tmp_path / "id_work"
     )
     assert any(n.startswith("Secretive: make a new key in the app") for n in notes)
+
+
+def test_the_rules_are_proposed_and_pointed_to(root: Path) -> None:
+    ui = ScriptedUI(None)
+    answers = wizard.run(root, ui)
+    assert answers is not None
+    assert answers.rules == ["CLAUDE.md"]  # Claude chosen, no instruction file yet
+    assert "rules      AGBOX-RULES.md, from CLAUDE.md" in ui.summary
+    wizard.write(root, answers)
+    assert (root / "AGBOX-RULES.md").read_text().startswith("# Rules for coding agents")
+    assert (root / "CLAUDE.md").read_text() == "@AGBOX-RULES.md\n"

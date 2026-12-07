@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from . import detect, sshkeys
+from . import detect, rules, sshkeys
 from .agents import AGENTS, Agent
 from .config import DEFAULT_HIDDEN, OVERRIDE_NAME
 from .docker import DEFAULT_IMAGE, Check
@@ -87,6 +87,7 @@ class Answers:
     gitignore: bool = False
     agent_credentials: str | None = None
     ssh: SshChoice | None = None
+    rules: list[str] = field(default_factory=list)  # files that point to them
     # What agbox.yaml lists, once `ssh` is set up (a new key made, a key file
     # added to the agent): see cli/initialization.py.
     ssh_agent: list[str] = field(default_factory=list)
@@ -135,6 +136,8 @@ class Answers:
                 )
             )
         lines.append(f"ssh key    {self.ssh.label if self.ssh else 'none'}")
+        if self.rules:
+            lines.append(f"rules      {rules.RULES_NAME}, from {', '.join(self.rules)}")
         return lines
 
 
@@ -168,6 +171,8 @@ def run(
         steps.append(_ssh)
         ssh_agents = [(a, sshkeys.agent_keys(a)) for a in sshkeys.agents()]
     steps.append(_hidden)
+    if not global_:
+        steps.append(_rules)
     if in_repo:
         steps.append(_gitignore)
 
@@ -566,6 +571,25 @@ def _hidden(
     answers.hidden = hidden
 
 
+def _rules(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
+    ui.step(
+        number,
+        total,
+        "Agent rules",
+        f"{rules.RULES_NAME}: how agents should behave here (untrusted content,\n"
+        "secrets, asking before what is hard to undo). Yours to edit; read-only\n"
+        "in the sandbox. Guidance only: the sandbox's limits hold without it.",
+    )
+    targets = rules.targets(context.root, answers.agents)
+    if not targets:
+        ui.note("None of the chosen agents reads an instruction file agbox knows.")
+        return
+    if (context.root / rules.RULES_NAME).exists():
+        ui.note(f"{rules.RULES_NAME} is already here; it is kept as it is.")
+    if ui.confirm(f"Add it, pointed to from {' and '.join(targets)}?", True):
+        answers.rules = targets
+
+
 def _gitignore(
     ui: UI, number: int, total: int, answers: Answers, context: Context
 ) -> None:
@@ -602,6 +626,8 @@ def write(root: Path, answers: Answers) -> None:
     )
     if answers.gitignore:
         add_to_gitignore(root)
+    if answers.rules:
+        rules.add(root, answers.agents)
 
 
 def add_to_gitignore(root: Path) -> None:
