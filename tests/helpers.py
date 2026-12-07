@@ -109,3 +109,15 @@ class ScriptedUI:
 
     def accent(self, text: str) -> str:
         return text
+
+
+def public_key(seed: bytes, comment: str = "") -> str:
+    """A well-formed, made-up ed25519 public key line: nobody's key."""
+    import base64
+
+    def string(data: bytes) -> bytes:
+        return len(data).to_bytes(4, "big") + data
+
+    blob = string(b"ssh-ed25519") + string(seed * 32)
+    line = "ssh-ed25519 " + base64.b64encode(blob).decode()
+    return f"{line} {comment}" if comment else line

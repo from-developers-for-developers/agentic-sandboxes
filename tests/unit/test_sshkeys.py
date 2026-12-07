@@ -15,10 +15,9 @@ from unittest import mock
 import pytest
 
 from agentic_sandboxes import sshkeys
+from tests.helpers import public_key
 
-ED25519 = (
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr"
-)
+ED25519 = public_key(b"k")
 
 
 @pytest.fixture

@@ -14,7 +14,7 @@ from agentic_sandboxes import approval, credentials, generate, sshkeys, wizard
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
-from tests.helpers import ScriptedUI, edit_config, touch
+from tests.helpers import ScriptedUI, edit_config, public_key, touch
 
 
 @pytest.fixture
@@ -124,10 +124,7 @@ def test_global_wizard_skips_project_steps() -> None:
     assert not answers.gitignore
 
 
-KEY = sshkeys.parse_lines(
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr"
-    " deploy"
-)[0]
+KEY = sshkeys.parse_lines(public_key(b"k", "deploy"))[0]
 
 
 def set_up_ssh(choice: wizard.SshChoice) -> wizard.Answers:

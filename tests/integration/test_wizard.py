@@ -13,7 +13,7 @@ import pytest
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes import generate, sshkeys, wizard
 from agentic_sandboxes.docker import Check
-from tests.helpers import SAIL_COMPOSE, ScriptedUI, touch
+from tests.helpers import SAIL_COMPOSE, ScriptedUI, public_key, touch
 
 ALL_STEPS = [
     "Git identity",
@@ -27,10 +27,7 @@ ALL_STEPS = [
     "Agent rules",
     ".gitignore",
 ]
-KEY = sshkeys.parse_lines(
-    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGtra2tra2tra2tra2tra2tra2tra2tra2tra2tra2tr"
-    " work@laptop"
-)[0]
+KEY = sshkeys.parse_lines(public_key(b"k", "work@laptop"))[0]
 
 
 @pytest.fixture(autouse=True)
@@ -172,10 +169,7 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
     usual = sshkeys.Agent(sshkeys.YOUR_AGENT, tmp_path / "agent.sock", True)
     onepassword = sshkeys.Agent(sshkeys.ONEPASSWORD, tmp_path / "op.sock", False)
     secretive = sshkeys.Agent("Secretive", tmp_path / "s.sock", False)
-    held = sshkeys.parse_lines(
-        "ssh-ed25519 "
-        "AAAAC3NzaC1lZDI1NTE5AAAAIGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRk deploy"
-    )[0]
+    held = sshkeys.parse_lines(public_key(b"d", "deploy"))[0]
     (tmp_path / "id_work").write_text("private", encoding="utf-8")
     seen: list[str] = []
 
