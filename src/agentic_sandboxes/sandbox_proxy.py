@@ -22,7 +22,7 @@ lookup of any other name could carry data to whoever runs that name's DNS
 server, without a connection ever being made; the proxy resolves the domains
 it connects to itself.
 
-With `agent_login: host` it also listens on a port of its own for the
+With `agent.login: host` it also listens on a port of its own for the
 agent's API calls, in plain HTTP: it sends each one on to the agent's API
 over HTTPS with the agent's token, which only the proxy's user can read, in
 place of the placeholder the agent holds.

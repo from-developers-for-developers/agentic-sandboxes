@@ -108,6 +108,6 @@ def check(config: Config, store: Path, covered: Iterable[Path]) -> None:
     raise ConfigError(
         "not started: what agbox hid last time was moved where it would be "
         "visible:\n" + "\n".join(lines) + "\nMove it back, cover its new place "
-        "in `hidden`, or, if you moved it yourself and it may be seen, run "
+        "in `security.hidden`, or, if you moved it yourself and it may be seen, run "
         "`agbox approve`"
     )

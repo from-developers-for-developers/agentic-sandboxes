@@ -134,14 +134,14 @@ def _too_many(path: Path, root: Path | None, number: int | None) -> str:
     installed = _installed_folder(path)
     if installed is not None:
         hint = (
-            f"It is in installed code: add `{installed.name}/` to `hidden` to "
+            f"It is in installed code: add `{installed.name}/` to `security.hidden` to "
             "hide that whole folder, which works for any name inside"
         )
     elif root is not None and path.parent != root:
         folder = os.path.relpath(path.parent, root)
         hint = (
             f"Hide its folder instead, which works for any name inside: add "
-            f"`/{folder}/` to `hidden`, or move the file into a folder of its "
+            f"`/{folder}/` to `security.hidden`, or move the file into a folder of its "
             "own and hide that"
         )
     else:

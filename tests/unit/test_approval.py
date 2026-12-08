@@ -35,7 +35,7 @@ def test_first_start_asks_then_unchanged_passes(root: Path) -> None:
 def test_a_change_needs_approval(root: Path) -> None:
     config = cfg.load(root)
     approval.approve(config)
-    edit_config(root, "  - .env\n", "")
+    edit_config(root, "    - .env\n", "")
     config = cfg.load(root)
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
@@ -355,7 +355,7 @@ def test_init_keeping_the_settings_approves_and_pins_nothing(
     # The agent points origin elsewhere and changes agbox.yaml; you run
     # `agbox init claude` (it keeps agbox.yaml): neither is approved by it.
     _set_url(root, "origin", "https://evil.example/team/x.git")
-    edit_config(root, "  access:\n", "# by the agent\n  access:\n")
+    edit_config(root, "\n  access:", "\n# by the agent\n  access:")
     assert initialization.init(root, "claude") == 0
     config = cfg.load(root)
     assert approval.pin_changes(config, approval.remotes_text(config))

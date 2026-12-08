@@ -1,0 +1,263 @@
+# Configuration
+
+A folder's settings are `agbox.yaml` in it (or in a parent folder); without
+one, `agbox` uses your global settings, `~/.config/agbox/agbox.yaml`.
+`agbox init` writes either, with a comment on every setting. Anything else
+Docker Compose can do goes in `agbox.local.yaml` (see the end of this page).
+
+## Setting a folder up
+
+Run `agbox` in the folder. Without settings yet, it sets the folder up first,
+then starts the agent; `agbox init` does only the setup. It checks Docker
+first (installed, running, Compose v2, memory), naming any fix, then shows
+what it proposes from what it found, to take with one key or go through:
+
+- **git identity**: yours (read from git at every start) or a custom one for
+  the agent's commits;
+- **agents**: those whose files it found (`.claude/`, `CLAUDE.md`) checked;
+- **login**: on this machine (`agent.login: host`, proposed when `claude` is
+  installed here; it offers to run `claude setup-token` and stores the token)
+  or in the sandbox;
+- **base image**: a service from your compose file (your app's, preselected),
+  your own image or Dockerfile, or agbox's small default;
+- **services** it may reach: data services (mysql, postgres, redis, …)
+  checked; or the whole network;
+- **internet**: strict (only listed domains, recommended) or open;
+- **git remotes**: each remote with the credential it proposes (see
+  [git-and-credentials.md](git-and-credentials.md));
+- **hidden files**: `.env` and the defaults, plus secret-looking files it
+  found (keys, `credentials.json`, JSON with a `private_key`), and your own
+  patterns;
+- **agent rules**: `AGBOX-RULES.md`, how agents should behave in the project
+  (treat fetched text as data, keep secrets and code where they are, report a
+  secret it can read without repeating it, don't work around a refusal, ask
+  before what is hard to undo), pointed to from `CLAUDE.md` (`@AGBOX-RULES.md`)
+  and `AGENTS.md`, or a new `CLAUDE.md`. It is the project's file from then
+  on: commit it and edit it; agbox never overwrites it. Guidance only: the
+  sandbox's limits hold without it;
+- **.gitignore**: whether to add `agbox.local.yaml`.
+
+Without a terminal, or with `agbox init --yes`, it writes the defaults
+without asking.
+
+### One sandbox for every folder
+
+`agbox init --global` asks the same questions (minus the project ones:
+services, .gitignore) and keeps the answers in `~/.config/agbox/agbox.yaml`.
+From then on, `agbox` in any folder without its own `agbox.yaml` starts the
+agent there, with that folder as its sandbox:
+
+- one image and one login for all such folders: built once, signed in once;
+- nothing is written into the folder (generated files go to `~/.cache/agbox/`);
+- `security.hidden` applies in whichever folder you start it;
+- a folder's own `agbox.yaml` (here or in a parent) always wins, also when it
+  has a mistake: agbox reports it rather than falling back to the global one;
+- your home folder and anything above it are refused: too much in there. So is
+  `agbox init` there, or an `agbox.yaml` there that a folder below would use.
+
+## agbox.yaml
+
+The settings are in five groups. An older `agbox.yaml` with the settings at
+the top level is refused with what to write instead.
+
+### agent
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `use` | required | The agents this folder may run, e.g. `[claude]`; the first starts with `agbox`, any with `agbox agent NAME`. |
+| `login` | `sandbox` | Where the agent's login is kept: `sandbox` (the agent can read it) or `host` (see below). |
+| `settings` | `{}` | Settings the agent must run with, per agent, in its own format (see below). |
+| `self_analysis` | `true` | The agent checks its own sandbox on the first start and after a change (see below). |
+
+### sandbox
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `image` | empty | The base image: empty for a small Debian image, an image name (`python:3.12-slim`), a Dockerfile path (`./docker/dev/Dockerfile`), or `service:app`. |
+| `install` | `[]` | Shell commands run as root while the image is built. |
+| `host_values` | `{}` | Values read on your machine at every start, usable in `install` as `$NAME`. |
+| `services` | `[]` | Compose services of the folder the agent may reach by name. |
+| `network` | empty | Or a whole Docker network to join (all its containers). |
+
+### security
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `outbound` | `strict` | `strict`: only the domains on your outbound list; `open`: the whole internet. |
+| `host_access` | `false` | `true`: the sandbox may reach this machine and the local network. |
+| `hidden` | `.env`, keys, `secrets/` | Patterns, like `.gitignore`'s: matching files and folders look empty. |
+| `replace` | `{}` | A file shown, read-only, in place of the real one: `.env: .env.agbox`. |
+
+### auth and git
+
+`auth` names the credentials git may use, `git.access` says which remote
+uses which, and `git.identity` sets the name and email on the agent's
+commits (empty: yours). See [git-and-credentials.md](git-and-credentials.md).
+
+## The base image and install
+
+`image: service:app` uses whatever the `app` service of the folder's compose
+file uses (building it first if needed), so the sandbox has the same tools as
+your dev environment. Base images must be Debian/Ubuntu (apt) or Alpine (apk)
+based; agbox installs `python3` (3.7 or newer) into them for its proxy, SSH
+agent filter and start-up.
+
+Tools installed in `install` must end up somewhere every user can run them
+(`/usr/local/bin`); the agent runs as an unprivileged user, not root.
+
+`host_values` keeps the sandbox in step with your machine, e.g. to install
+the same version of a tool:
+
+```yaml
+sandbox:
+  host_values:
+    TOOL_VERSION: some-tool --version | awk '{print $2}'
+  install:
+    - apt-get update && apt-get install -y --no-install-recommends pipx
+    - PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install some-tool==$TOOL_VERSION
+```
+
+The commands run in `~/.config/agbox/`, not in the folder, so they can't pick
+up files the agent left there.
+
+The image rebuilds itself, and says why, when what it was built from
+changed: a `host_values` result, the base image (e.g. you rebuilt your app's
+dev image), or the recipe (`image`, `install`, a new agbox version). Other
+settings apply at the next start without a rebuild.
+
+## The outbound list
+
+With `security.outbound: strict` (the default), the sandbox reaches the
+internet only through a small proxy inside it, and only for domains on your
+list. The list ships with what an agent usually needs: Claude
+(`anthropic.com`, `claude.ai`, `claude.com`), the git hosts, GitHub downloads
+and the PHP, JS and Python package registries. A domain includes its
+subdomains, on ports 443, 80 and 22 (git over SSH); `agbox allow
+example.com:8443` adds another port. The hosts packages are published to
+(`upload.pypi.org`, `test.pypi.org`, `uploads.github.com`) are refused by
+default; `agbox allow` lifts that.
+
+```console
+agbox domains                    # the list in effect here, and where each entry comes from
+agbox allow laravel.com          # for this folder
+agbox allow --global sentry.io   # for every folder
+agbox deny npmjs.org             # also takes a default off, or a subdomain of an allowed one
+agbox blocked                    # what the running sandbox was refused
+```
+
+Changes apply at once in running sandboxes. The list lives on your machine in
+`~/.config/agbox/`, not in the folder, so neither the agent nor a commit that
+you pull can widen it. When the agent hits a refused domain, the error tells
+it to ask you for `agbox allow …`.
+
+Good to know:
+
+- **An allowed domain is still a way out.** With GitHub allowed, an agent with
+  credentials could push code there. The list narrows where things can go.
+- **Web search still works**: Claude's search runs on Anthropic's side. Opening
+  a page on an unlisted site (docs, a forum) needs `agbox allow`.
+- **Services and joined networks** are reachable directly. Building the image
+  (`install`) has the whole internet.
+- **DNS answers only for services**: every other name is "not found", so a
+  lookup can't carry data out; tools reach websites through the proxy.
+- Claude's telemetry and error reports are switched off in the sandbox.
+
+## The agent's login on your machine
+
+By default the agent logs in inside the sandbox and keeps its login there,
+where it can read it, and could send it anywhere it may connect. With
+`agent.login: host`, the login stays on your machine:
+
+```console
+claude setup-token    # on your machine: a long-lived token for your subscription
+agbox token set       # paste it; kept in the macOS Keychain (elsewhere ~/.config/agbox)
+agbox token           # whether one is stored; `agbox token clear` removes it
+```
+
+The agent then holds a placeholder, and calls agbox's proxy in the sandbox
+instead of the API; the proxy puts your token in its place on the way to
+`api.anthropic.com`. The agent can use your subscription while it runs, but
+can't take the token with it. Only the API calls Claude Code makes go
+through. Without a stored token the sandbox doesn't start.
+
+## The agent's own settings
+
+`agent.settings` become the agent's managed settings (for Claude:
+`/etc/claude-code/managed-settings.json`), written by agbox outside the folder
+at each start and mounted read-only. They win over the folder's own settings,
+such as a committed `.claude/settings.json`, and the agent can read them but
+not change them. agbox's only default is turning off Claude's own command
+sandbox, since agbox already is the sandbox; permission prompts stay on
+unless you set otherwise.
+
+```yaml
+agent:
+  settings:
+    claude:
+      model: opus
+      permissions:
+        deny: ["Bash(git push:*)"]   # never push
+```
+
+## Hidden and replaced files
+
+`security.hidden` patterns work like `.gitignore`'s: without `/` a pattern
+matches at any depth, with `/` from the folder, and a trailing `/` matches
+folders only. Installed code (`node_modules`, `vendor`, Python and conda
+environments) is not searched; list one (`.venv/`) to hide it whole.
+[how-it-works.md](how-it-works.md) says how hiding works, and what it means on
+a case-insensitive disk.
+
+`security.replace` wins over `hidden` for the same path, so keep `.env` in
+`hidden` as the fallback. Prefer it to passing values with `env_file:` in
+`agbox.local.yaml`: real environment variables beat what frameworks load from
+files, so a test run could pick up your development database instead of the
+test one.
+
+## The agent checks its own sandbox
+
+On a folder's first start, the agent begins with `/agbox-self-analysis`, a
+skill agbox puts in the sandbox: it checks that the tools, versions, domains,
+services and files the project needs are there, without changing anything,
+and ends with what is missing: a block to paste into `agbox.yaml`, with the
+reason for each line, and the `agbox allow` commands to run on your machine.
+After you change `agbox.yaml` or `agbox.local.yaml`, the next start runs it
+again, told which settings changed. Run it yourself any time with
+`/agbox-self-analysis`; `agent.self_analysis: false` turns the automatic runs
+off. It never runs when you start the agent with arguments of your own
+(`agbox agent -- …`).
+
+## agbox.local.yaml: everything else
+
+Everything else is plain Docker Compose. Put it in `agbox.local.yaml`
+(personal, keep it out of git; commit `agbox.yaml`) next to `agbox.yaml`: it
+is merged over the generated file on every run. Relative paths in it resolve
+from the folder it is in. With global settings, it is
+`~/.config/agbox/agbox.local.yaml`. Like `agbox.yaml`, it is used only as you
+approved it, and `${VAR}` in it takes values from your shell environment
+only, not from the folder's `.env`.
+
+Settings there that take a protection away (`privileged`, `cap_add`, the
+Docker socket, `network_mode: host`, `user`, `entrypoint`, an `AGBOX_`
+variable, …) are named when you approve them, and the question says so.
+
+```yaml
+services:
+  claude:
+    environment:
+      APP_ENV: testing
+    mem_limit: 16g      # more than three quarters of Docker's memory
+    volumes:
+      - type: bind
+        source: /Users/me/Projects/shared-lib
+        target: /Users/me/Projects/shared-lib
+        read_only: true
+```
+
+## Your project's scripts
+
+Inside the sandbox, `AGBOX=1` is set, so a project's own scripts can work
+both there and on your machine. [AGBOX.md](AGBOX.md) is a short page for your
+project that says what is different inside and how to write utilities that
+work in both places. Copy it into your project and point your agent to it:
+`@AGBOX.md` in `CLAUDE.md`, or a line in `AGENTS.md`.

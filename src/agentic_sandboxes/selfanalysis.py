@@ -12,11 +12,12 @@ of the sandbox's reach.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import yaml
 
-from .config import CONFIG_NAME, OVERRIDE_NAME, Config
+from .config import CONFIG_NAME, MOVED, OVERRIDE_NAME, Config, flatten
 
 SKILL = "agbox-self-analysis"
 STATE_NAME = "analysed.json"
@@ -26,8 +27,9 @@ SHOWN = 120
 
 def _settings(config: Config) -> dict[str, Any]:
     """The settings the analysis depends on, as approved."""
-    data = yaml.safe_load(config.texts.get(CONFIG_NAME) or "") or {}
-    data = {key: value for key, value in data.items() if key != "self_analysis"}
+    raw = yaml.safe_load(config.texts.get(CONFIG_NAME) or "") or {}
+    data = flatten(raw, Path(CONFIG_NAME)) if isinstance(raw, dict) else {}
+    data.pop("agent.self_analysis", None)
     data[OVERRIDE_NAME] = config.texts.get(OVERRIDE_NAME)
     # As JSON keeps it, so a saved copy compares equal (YAML has dates).
     normal: dict[str, Any] = json.loads(json.dumps(data, default=str))
@@ -47,7 +49,8 @@ def reason(config: Config) -> str | None:
         last = json.loads((config.state_dir / STATE_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         last = None
-    if not isinstance(last, dict):
+    # A record from before the settings had groups names none of today's.
+    if not isinstance(last, dict) or set(last) & set(MOVED):
         return "first start of this folder's sandbox: check everything."
     now = _settings(config)
     changed = []

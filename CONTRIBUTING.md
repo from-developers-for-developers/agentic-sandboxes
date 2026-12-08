@@ -21,7 +21,7 @@ Everyone taking part is expected to follow the
    branch from `dev` and target `dev`. A fix for a bug in the released code
    branches from `main` and targets `main`. The maintainers merge `dev` into
    `main` for each release. See the branch table in
-   [README.md](README.md#releases-and-branches).
+   [documentation/development.md](documentation/development.md#releases-and-branches).
 3. **Keep one change per pull request.** An unrelated refactor in the same
    branch makes the real change harder to review and harder to revert.
 4. **Enable the repository's Git hook** so staged sources get their SPDX
@@ -72,7 +72,7 @@ python3 -m venv .venv
 ```
 
 To use your checkout as the `agbox` command, install it in editable mode with
-pipx, as described in the README's [install section](README.md#1-install).
+pipx, as described in [documentation/development.md](documentation/development.md#running-from-a-source-checkout).
 
 Development and CI support POSIX systems (Linux and macOS). Trying a change
 in a real sandbox needs Docker with Compose v2.

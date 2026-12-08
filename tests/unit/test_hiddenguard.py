@@ -88,7 +88,7 @@ def test_changed_patterns_or_approve_take_the_layout_as_it_is(
     hiddenguard.save(config, store, covered(config))  # `agbox approve`
     start(config, store)
     (root / "config").rename(root / "vendor")
-    edit_config(root, "- .env", "- .env\n  - vendor/")  # approved by the user
+    edit_config(root, "- .env", "- .env\n    - vendor/")  # approved by the user
     start(cfg.load(root), store)
 
 
@@ -145,12 +145,12 @@ def test_too_many_spellings_under_installed_code_names_the_folder(
     root = tmp_path / "proj"
     path = touch(tmp_path, "proj/node_modules/pkg/certificates.pem")
     message = spellings._too_many(path, root, 512)
-    assert "add `node_modules/` to `hidden`" in message
+    assert "add `node_modules/` to `security.hidden`" in message
     other = touch(tmp_path, "proj/config/certs/server.pem")
     message = spellings._too_many(other, root, 768)
     assert message.startswith("not started: config/certs/server.pem can't be hidden")
     assert "768 spellings (SERVER.PEM, Server.pem, …)" in message
-    assert "add `/config/certs/` to `hidden`" in message
+    assert "add `/config/certs/` to `security.hidden`" in message
     top = touch(tmp_path, "proj/server.pem")
     assert "e.g. `secrets/`" in spellings._too_many(top, root, 768)
     assert "in all" in spellings._too_many(top, root, None)

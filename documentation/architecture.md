@@ -24,7 +24,7 @@ agbox.yaml (+ agbox.local.yaml)
         v
  docker compose run  -->  entrypoint (root): firewall, outbound proxy,
                                              its credential port (with
-                                             agent_login: host),
+                                             agent.login: host),
                                              SSH agent filter (with an ssh key)
                                 |
                                 v
@@ -45,11 +45,11 @@ All under `src/agentic_sandboxes/`:
 | `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
 | `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings (mounted, not in the image), the git identity. |
-| `docker.py` | Talking to Docker: the base image (including `image: service:…`), networks, the services network, running containers, exposure warnings. |
+| `docker.py` | Talking to Docker: the base image (including `sandbox.image: service:…`), networks, the services network, running containers, exposure warnings. |
 | `approval.py` | Approved copies of the settings, and the prompt when they changed; `risks` names what `agbox.local.yaml` takes away (`privileged`, `cap_add`, a Docker socket, host namespaces, compose's `!reset` of `cap_drop`, …) before asking; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
 | `outbound.py` | The outbound list on the host: defaults (and the upload hosts refused by default), per-folder and global changes, `domain:port` entries, and the effective list published for running sandboxes. |
-| `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. Listed domains on ports 443, 80 and 22 (others only as `domain:port`); on 443 the TLS ClientHello's SNI must name the domain asked for. With `agent_login: host`, a second port (127.0.0.1:3129) takes the agent's plain-HTTP API calls (`GET`/`POST`, the agent's paths only) and sends them over HTTPS to its API with the token in place of the placeholder. For remotes `git.access` gives a token, a third port (127.0.0.1:3130) takes git's smart-HTTP requests for those repositories only (`/HOST/PATH.git/info/refs`, `git-upload-pack`, `git-receive-pack`; a `host/path/*` pattern covers the repositories under the path) and sends them to the host with its token as Basic authorization; the entrypoint points those remotes' URLs there with `url.<port>.insteadOf` in the system git config, where it also writes out SSH remotes whose host is an alias of your ssh config, and sends a remote with an SSH key to a host of its own in the sandbox's ssh config (`access.py`). |
+| `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. Listed domains on ports 443, 80 and 22 (others only as `domain:port`); on 443 the TLS ClientHello's SNI must name the domain asked for. With `agent.login: host`, a second port (127.0.0.1:3129) takes the agent's plain-HTTP API calls (`GET`/`POST`, the agent's paths only) and sends them over HTTPS to its API with the token in place of the placeholder. For remotes `git.access` gives a token, a third port (127.0.0.1:3130) takes git's smart-HTTP requests for those repositories only (`/HOST/PATH.git/info/refs`, `git-upload-pack`, `git-receive-pack`; a `host/path/*` pattern covers the repositories under the path) and sends them to the host with its token as Basic authorization; the entrypoint points those remotes' URLs there with `url.<port>.insteadOf` in the system git config, where it also writes out SSH remotes whose host is an alias of your ssh config, and sends a remote with an SSH key to a host of its own in the sandbox's ssh config (`access.py`). |
 | `auth.py` | `auth:` entries on the host: an `ssh:` key read (a public key line, a `.pub` file, a private key file; refused inside the folder), the SSH agent that holds every key in use (found among the running agents, `sshkeys.py`), and a `token:` entry's stored token. |
 | `access.py` | `git.access`: which credential each remote gets (its name, then the most specific pattern, then `"*"`), and the sandbox's git setup from it: the proxy's token routes, git's `insteadOf` rewrites, a per-remote ssh host with its key, the hosts' known_hosts lines. |
 | `gitrepos.py` | The folder's remotes as git reads them, an SSH host resolved as your ssh does (`ssh -G`), repository patterns, and known_hosts lookups. |
@@ -58,7 +58,7 @@ All under `src/agentic_sandboxes/`:
 | `detect.py` | What `agbox init` proposes: agents, the compose stack, secret-looking files. |
 | `wizard.py` | The questions `agbox init` asks, against a `UI` protocol; it changes nothing itself. |
 | `tui.py` | The terminal widgets the wizard uses. |
-| `credentials.py` | The agent's token for `agent_login: host`: kept in the macOS Keychain or a private file, never in the folder. |
+| `credentials.py` | The agent's token for `agent.login: host`: kept in the macOS Keychain or a private file, never in the folder. |
 | `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings path. |
 | `assets/` | The shell scripts the image runs: `setup.sh` (build time) and `entrypoint.sh` (every start). |
 | `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell), `domains`. |
@@ -86,12 +86,12 @@ All under `src/agentic_sandboxes/`:
 6. Writes the compose file again, so newly matching hidden paths are covered,
    and the agent's managed settings, which the sandbox mounts read-only (a
    change needs no rebuild), and warns about reachable containers that mount a hidden path.
-   With `agent_login: host`, it loads the stored token (none: the
+   With `agent.login: host`, it loads the stored token (none: the
    start is refused) and writes it to the state folder for the mount.
 7. Runs the container. Its entrypoint starts as root, sets the firewall rules
    (host, the gateway of every network joined, as agbox read them on the host
-   (`AGBOX_GATEWAYS`), and the local network blocked; with `outbound: strict`,
-   only the proxy's user may leave), with `agent_login: host` closes
+   (`AGBOX_GATEWAYS`), and the local network blocked; with `security.outbound: strict`,
+   only the proxy's user may leave), with `agent.login: host` closes
    the token's mount folder to all but root and copies the token where only
    the proxy's user can read it, starts the proxy as its own user, with
    an SSH key from your agent starts the SSH agent filter (the host agent's socket is mounted

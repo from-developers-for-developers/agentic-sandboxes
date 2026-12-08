@@ -83,7 +83,7 @@ def test_bad_auth_or_access_is_refused(
         ("ssh_agent: [~/.ssh/deploy.pub]", "ssh: ~/.ssh/deploy.pub"),
         ("ssh_agent_socket: SSH_AUTH_SOCK", "finds the SSH agent"),
         ("git_identity: {name: A}", "`identity` under `git`"),
-        ("agent_credentials: proxy", "agent_login"),
+        ("agent_credentials: proxy", "`login` under `agent`"),
     ],
 )
 def test_old_keys_say_what_to_write_instead(

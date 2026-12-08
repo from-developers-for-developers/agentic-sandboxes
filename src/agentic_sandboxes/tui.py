@@ -15,12 +15,10 @@ from collections.abc import Sequence
 from typing import TextIO
 
 BANNER = r"""
-   ▄▀█ █▀▀ █▄▄ █▀█ ▀▄▀     ┌─────────────┐
-   █▀█ █▄█ █▄█ █▄█ █░█     │ ▗▄▖   ░░░░░ │
-                           │ ▐◉▌ → ░░░░░ │
-   agentic-sandboxes       │ ▝▀▘   ░░░░░ │
-   keep your coding agent  └─────────────┘
-   contained
+   ▄▀█ █▀▀ █▄▄ █▀█ ▀▄▀
+   █▀█ █▄█ █▄█ █▄█ █░█
+
+   agentic-sandboxes
 """
 
 # Below this, a terminal's reported width is not believable.

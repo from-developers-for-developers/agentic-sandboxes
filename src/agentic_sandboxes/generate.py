@@ -156,7 +156,7 @@ def write_all(
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
-    share of (None: no limit); `token`: the agent's, with `agent_login:
+    share of (None: no limit); `token`: the agent's, with `agent.login:
     host`, to mount for the proxy; `git`: what the folder's remotes get (their
     tokens, rewrites, host keys)."""
     state = config.state_dir
@@ -227,12 +227,12 @@ def dockerfile(
         "RUN set -e; " + " && ".join(agent.install),
     ]
     if values:
-        lines += ["", f"# host_values: from {CONFIG_NAME}, read on the host"]
+        lines += ["", f"# sandbox.host_values: from {CONFIG_NAME}, read on the host"]
         for name, value in values.items():
             lines.append(f"ARG {name}={json.dumps(value)}")
             lines.append(f"LABEL agbox.value.{name}={json.dumps(value)}")
     if config.install:
-        lines += ["", f"# install: from {CONFIG_NAME}"]
+        lines += ["", f"# sandbox.install: from {CONFIG_NAME}"]
         for command in config.install:
             lines += _run_step(command)
     # The agent never holds capabilities, and Linux refuses to start a program
@@ -294,7 +294,7 @@ def managed_settings(config: Config, agent: Agent) -> tuple[Path, str, str] | No
 
 
 def agent_settings(config: Config, agent: Agent) -> dict:
-    """agbox's defaults for the agent, with agbox.yaml's agent_settings on top."""
+    """agbox's defaults for the agent, with agbox.yaml's agent.settings on top."""
     return _merge(agent.default_settings, config.agent_settings.get(agent.name, {}))
 
 
