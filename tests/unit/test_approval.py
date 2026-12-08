@@ -355,7 +355,7 @@ def test_init_keeping_the_settings_approves_and_pins_nothing(
     # The agent points origin elsewhere and changes agbox.yaml; you run
     # `agbox init claude` (it keeps agbox.yaml): neither is approved by it.
     _set_url(root, "origin", "https://evil.example/team/x.git")
-    edit_config(root, "  access:\n", "# by the agent\n  access:\n")
+    edit_config(root, "\n  access:", "\n# by the agent\n  access:")
     assert initialization.init(root, "claude") == 0
     config = cfg.load(root)
     assert approval.pin_changes(config, approval.remotes_text(config))

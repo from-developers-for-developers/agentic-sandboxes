@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from .config import CONFIG_NAME, OVERRIDE_NAME, Config, flatten
+from .config import CONFIG_NAME, MOVED, OVERRIDE_NAME, Config, flatten
 
 SKILL = "agbox-self-analysis"
 STATE_NAME = "analysed.json"
@@ -49,7 +49,8 @@ def reason(config: Config) -> str | None:
         last = json.loads((config.state_dir / STATE_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         last = None
-    if not isinstance(last, dict):
+    # A record from before the settings had groups names none of today's.
+    if not isinstance(last, dict) or set(last) & set(MOVED):
         return "first start of this folder's sandbox: check everything."
     now = _settings(config)
     changed = []

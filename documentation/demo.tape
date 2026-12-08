@@ -5,8 +5,9 @@
 #
 # Run it from the repository's root, with Docker running and agbox on PATH.
 # The project is made in /tmp/agbox-demo/shop and removed at the end; the
-# answers below skip every token, so nothing is stored. With the `claude`
-# CLI installed, init offers `claude setup-token` first: the tape says no.
+# answers below skip every token, so nothing is stored. The `claude` CLI is
+# kept off PATH for the recording (its folder's other commands stay), so init
+# asks the same questions on every machine: no `claude setup-token` offer.
 
 Output documentation/demo.gif
 
@@ -19,7 +20,11 @@ Set TypingSpeed 60ms
 Set Theme "Catppuccin Mocha"
 
 Hide
-Type "rm -rf /tmp/agbox-demo && mkdir -p /tmp/agbox-demo/shop && cd /tmp/agbox-demo/shop"
+Type "rm -rf /tmp/agbox-demo && mkdir -p /tmp/agbox-demo/shop /tmp/agbox-demo/bin && cd /tmp/agbox-demo/shop"
+Enter
+Type `for d in $(echo "$PATH" | tr : ' '); do [ -e "$d/claude" ] && for f in "$d"/*; do [ "${f##*/}" = claude ] || ln -sf "$f" /tmp/agbox-demo/bin/; done; done`
+Enter
+Type `export PATH="/tmp/agbox-demo/bin:$(echo "$PATH" | tr : '\n' | while read -r d; do [ -e "$d/claude" ] || printf '%s:' "$d"; done)"`
 Enter
 Type "git init -q && git remote add origin https://github.com/example/shop.git"
 Enter
@@ -41,14 +46,7 @@ Sleep 5s
 
 # Use these (recommended).
 Enter
-Sleep 2s
-# Run `claude setup-token` now? No (only asked when claude is installed).
-Type "n"
-Enter
-Sleep 1500ms
-# Claude Code's token: later.
-Enter
-Sleep 1500ms
+Sleep 3s
 # The git remote's token: user name, then the token: none for the demo.
 Enter
 Sleep 1s

@@ -4,6 +4,7 @@ is told which."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -64,3 +65,13 @@ def test_self_analysis_must_be_true_or_false(root: Path) -> None:
     edit_config(root, "self_analysis: true", "self_analysis: sometimes")
     with pytest.raises(cfg.ConfigError, match="self_analysis"):
         cfg.load(root)
+
+
+def test_a_record_from_before_the_groups_counts_as_a_first_start(
+    tmp_path: Path,
+) -> None:
+    config = cfg.load(project(tmp_path))
+    config.state_dir.mkdir(parents=True, exist_ok=True)
+    old = {"agents": ["claude"], "outbound": "strict"}
+    (config.state_dir / selfanalysis.STATE_NAME).write_text(json.dumps(old))
+    assert (selfanalysis.reason(config) or "").startswith("first start")

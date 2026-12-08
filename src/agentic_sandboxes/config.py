@@ -373,6 +373,41 @@ def _settings_folder(start: Path) -> Path | None:
     return None
 
 
+class _UniqueKeys(yaml.SafeLoader):
+    """YAML that refuses a key given twice in one mapping. Plain YAML keeps
+    the last one silently: a second `security:` pasted below the first would
+    drop its `hidden` patterns."""
+
+
+def _mapping(loader: _UniqueKeys, node: yaml.MappingNode) -> dict[Any, Any]:
+    seen: set[Any] = set()
+    for key_node, _ in node.value:
+        if key_node.tag == "tag:yaml.org,2002:merge":
+            continue
+        key = loader.construct_object(key_node, deep=True)
+        try:
+            again = key in seen
+            seen.add(key)
+        except TypeError:
+            continue
+        if again:
+            raise yaml.constructor.ConstructorError(
+                None,
+                None,
+                f"`{key}` is given twice: merge them into one",
+                key_node.start_mark,
+            )
+    return loader.construct_mapping(node, deep=True)
+
+
+_UniqueKeys.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _mapping)
+
+
+def parse(text: str) -> Any:
+    """agbox.yaml's text as data; a key given twice is an error."""
+    return yaml.load(text, Loader=_UniqueKeys)  # noqa: S506 (a SafeLoader)
+
+
 def load(root: Path, settings: Path | None = None) -> Config:
     where = settings or root
     path = where / CONFIG_NAME
@@ -382,7 +417,7 @@ def load(root: Path, settings: Path | None = None) -> Config:
         )
     try:
         text = path.read_text(encoding="utf-8")
-        data = yaml.safe_load(text) or {}
+        data = parse(text) or {}
         override = where / OVERRIDE_NAME
         override_text = (
             override.read_text(encoding="utf-8") if override.is_file() else None
@@ -545,6 +580,22 @@ def write_in_folder(path: Path, text: str, append: bool = False) -> None:
         handle.write(text)
 
 
+def _agent_use(text: str) -> re.Match[str] | None:
+    """The `use: [..]` line of the top-level `agent:` block, never one nested
+    deeper (such as under `agent.settings`); group 2 is inside the brackets."""
+    block = re.search(r"^agent:[ \t]*(?:#.*)?$((?:\n(?:[ \t]+.*|[ \t]*))*)", text, re.M)
+    if not block:
+        return None
+    body = block.group(1)
+    indent = re.search(r"^([ \t]+)[^\s#]", body, re.M)
+    if not indent:
+        return None
+    line = re.compile(
+        rf"^({re.escape(indent.group(1))}use:[ \t]*\[)(.*)\][ \t]*(?:#.*)?$", re.M
+    )
+    return line.search(text, block.start(1), block.end(1))
+
+
 def add_agent(root: Path, agent: str) -> bool:
     """Add an agent to an existing config (to `agent.use`), keeping its
     comments. False if it is there already."""
@@ -554,16 +605,11 @@ def add_agent(root: Path, agent: str) -> bool:
     if agent in config.agents:
         return False
     text = path.read_text(encoding="utf-8")
-    flow = re.compile(r"^(\s+use:\s*)\[(.*)\]\s*$", re.M)
-    match = flow.search(text)
+    match = _agent_use(text)
     if not match:
         raise ConfigError(f"{path}: add `{agent}` to `agent.use` by hand")
     names = [n.strip() for n in match.group(2).split(",") if n.strip()]
-    text = (
-        text[: match.start()]
-        + f"{match.group(1)}[{', '.join(names + [agent])}]"
-        + text[match.end() :]
-    )
+    text = text[: match.start(2)] + ", ".join(names + [agent]) + text[match.end(2) :]
     write_in_folder(path, text)
     return True
 
@@ -829,7 +875,7 @@ def _global_auth() -> dict[str, Auth]:
     if not path.is_file():
         return {}
     try:
-        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+        data = parse(path.read_text(encoding="utf-8")) or {}
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
         raise ConfigError(f"{path}: {error}") from None
     if not isinstance(data, dict):

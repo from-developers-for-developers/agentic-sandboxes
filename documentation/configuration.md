@@ -64,7 +64,7 @@ the top level is refused with what to write instead.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `use` | `[claude]` | The agents this folder may run; the first starts with `agbox`, any with `agbox agent NAME`. |
+| `use` | required | The agents this folder may run, e.g. `[claude]`; the first starts with `agbox`, any with `agbox agent NAME`. |
 | `login` | `sandbox` | Where the agent's login is kept: `sandbox` (the agent can read it) or `host` (see below). |
 | `settings` | `{}` | Settings the agent must run with, per agent, in its own format (see below). |
 | `self_analysis` | `true` | The agent checks its own sandbox on the first start and after a change (see below). |

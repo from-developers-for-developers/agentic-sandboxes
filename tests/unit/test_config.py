@@ -201,3 +201,24 @@ def test_the_old_name_says_what_to_write_instead(root: Path) -> None:
     )
     with pytest.raises(cfg.ConfigError, match="now `login` under `agent`"):
         cfg.load(root)
+
+
+def test_a_group_given_twice_is_refused_not_merged(root: Path) -> None:
+    # YAML would keep the second `security:` and drop the first one's hidden.
+    path = root / cfg.CONFIG_NAME
+    path.write_text(path.read_text() + "security:\n  outbound: open\n")
+    with pytest.raises(cfg.ConfigError, match="`security` is given twice"):
+        cfg.load(root)
+
+
+def test_add_agent_edits_only_the_agents_own_use_line(root: Path) -> None:
+    edit_config(
+        root,
+        "  settings: {}\n",
+        "  settings:\n    claude:\n      use: [x]\n",
+    )
+    with mock.patch.dict(cfg.AGENTS, {"codex": CLAUDE}):  # a second agent
+        assert cfg.add_agent(root, "codex")
+    text = (root / cfg.CONFIG_NAME).read_text()
+    assert "      use: [x]\n" in text
+    assert "\n  use: [claude, codex]\n" in text
