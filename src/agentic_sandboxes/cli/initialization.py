@@ -46,7 +46,8 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     state = _write_generated(root, written)
     print(
         f"agbox: generated the sandbox files in {state}\n\n"
-        f"Next: check `hidden` and the other settings in {cfg.CONFIG_NAME}, then\n"
+        "Next: check `security.hidden` and the other settings in "
+        f"{cfg.CONFIG_NAME}, then\n"
         f"  agbox agent"
     )
     return 0
@@ -236,7 +237,7 @@ def _set_up_ssh(
 
 
 def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
-    """Store the agent's token for `agent_login: host` now, if the user
+    """Store the agent's token for `agent.login: host` now, if the user
     wants to and none is stored yet."""
     agent = known_agent(agent_name)
     if agent.credential is None or credentials.load(agent.name) is not None:

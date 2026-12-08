@@ -153,13 +153,13 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
 
 
 def _token(config: cfg.Config, agent: Agent) -> str | None:
-    """The agent's stored token, with `agent_login: host`."""
+    """The agent's stored token, with `agent.login: host`."""
     if not config.login_on_host or agent.credential is None:
         return None
     token = credentials.load(agent.name)
     if token is None:
         raise AgboxError(
-            f"`agent_login: host` needs {agent.title}'s token, and none is "
+            f"`agent.login: host` needs {agent.title}'s token, and none is "
             f"stored: {agent.credential.how_to_get}"
         )
     return token
@@ -276,7 +276,7 @@ def run(
             print(
                 "agbox: the agent starts by checking this sandbox ("
                 + ("first start" if why.startswith("first") else "settings changed")
-                + "); `self_analysis: false` in agbox.yaml turns it off",
+                + "); `agent.self_analysis: false` in agbox.yaml turns it off",
                 file=sys.stderr,
                 flush=True,
             )

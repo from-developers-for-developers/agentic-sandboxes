@@ -9,7 +9,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **What the agent reads, the agent's provider sees.** That is the price of
   using a hosted model at all; agbox only decides what it can read.
 - **What the agent sees can leave through what it may reach.** The outbound
-  list narrows that to known services (with `outbound: open`, to anywhere).
+  list narrows that to known services (with `security.outbound: open`, to anywhere).
   An allowed domain is still a way out: with GitHub allowed, an agent with
   credentials could push code there, and those may be someone else's (a
   token planted in a page or file it reads). Keep only what you could afford
@@ -27,16 +27,16 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **A Linux host's own addresses are reachable** where they are not in a
   local range: the gateways, `host.docker.internal` and the local ranges are
   blocked, but a Linux host's public address is the internet as far as the
-  sandbox can tell. With `outbound: strict` the proxy still decides where it
-  may connect; with `outbound: open` a service listening on that address can
+  sandbox can tell. With `security.outbound: strict` the proxy still decides where it
+  may connect; with `security.outbound: open` a service listening on that address can
   be reached.
-- **DNS lookups are filtered only with `outbound: strict`.** There, the
+- **DNS lookups are filtered only with `security.outbound: strict`.** There, the
   sandbox resolves only one-label names (its services and containers) and,
-  with `host_access`, `host.docker.internal`; the proxy resolves the domains
+  with `security.host_access`, `host.docker.internal`; the proxy resolves the domains
   it connects to. A program that looks a name up itself instead of using the
   proxy finds nothing. Those one-label lookups still go to Docker's DNS, and
   one it doesn't know may be passed on to your network's DNS server, though
-  not to a server of the agent's choosing. With `outbound: open`, lookups are
+  not to a server of the agent's choosing. With `security.outbound: open`, lookups are
   not filtered, and a determined agent could leak small amounts of data
   through them.
 - **Containers it can reach are part of the sandbox.** A container that
@@ -157,7 +157,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   have connected to.
 - **The agent's login can be used while it runs.** By default the login is
   stored in the sandbox, where the agent can read it. With
-  `agent_login: host` the token stays out of its reach, but the agent
+  `agent.login: host` the token stays out of its reach, but the agent
   can still make API calls with it through agbox's proxy while the sandbox
   runs (that is how it works). The token is also in agbox's state folder on
   your machine, readable by you alone, from a start until no sandbox of the
@@ -200,7 +200,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - Control of a running stack through a filtered Docker API proxy (logs,
   restart; no create, no exec).
 - Other credentials than the agent's and git's (an API key of your app) kept
-  out of the sandbox behind an injecting proxy, as `agent_login: host` and
+  out of the sandbox behind an injecting proxy, as `agent.login: host` and
   `token: stored` in `auth` do.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.

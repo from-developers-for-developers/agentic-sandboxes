@@ -23,7 +23,7 @@ DOCKERFILE = "FROM debian:bookworm-slim\nRUN echo hi\n"
 
 def set_image(root: Path, image: str) -> None:
     path = root / cfg.CONFIG_NAME
-    text, count = re.subn(r"(?m)^image:.*$", f"image: {image}", path.read_text())
+    text, count = re.subn(r"(?m)^  image:.*$", f"  image: {image}", path.read_text())
     assert count == 1
     path.write_text(text)
 

@@ -102,7 +102,7 @@ def test_global_settings_are_approved_once_for_all_folders(
     init_global()
     approval.check(cfg.find(folder), interactive=False)
     approval.check(cfg.find(home / "work"), interactive=False)
-    edit_config(cfg.global_dir(), "  - .env\n", "")
+    edit_config(cfg.global_dir(), "    - .env\n", "")
     with pytest.raises(cfg.ConfigError):
         approval.check(cfg.find(folder), interactive=False)
 
@@ -367,7 +367,7 @@ def test_init_approves_nothing_when_the_file_changed_after_writing(
     def create_then_change(folder: Path, *args: object, **kwargs: object) -> str:
         text = real(folder, *args, **kwargs)  # type: ignore[arg-type]
         with (folder / cfg.CONFIG_NAME).open("a", encoding="utf-8") as handle:
-            handle.write("host_values:\n  X: id\n")
+            handle.write("# changed by another sandbox\n")
         return text
 
     with mock.patch.object(cfg, "create", create_then_change):

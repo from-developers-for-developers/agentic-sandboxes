@@ -35,7 +35,7 @@ def test_first_start_asks_then_unchanged_passes(root: Path) -> None:
 def test_a_change_needs_approval(root: Path) -> None:
     config = cfg.load(root)
     approval.approve(config)
-    edit_config(root, "  - .env\n", "")
+    edit_config(root, "    - .env\n", "")
     config = cfg.load(root)
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)

@@ -1,0 +1,106 @@
+# Git and credentials
+
+The folder's remotes work in the sandbox as they do on your machine, for any
+host: an SSH remote written with an alias of your `~/.ssh/config` (such as
+`git@work-git:team/app.git`) reaches the host, user and port the alias
+names, and each SSH host's key comes from your own `known_hosts` (a host you
+never connected to gets a warning at start: connect once, `git fetch`, on
+your machine).
+
+## Credentials
+
+To fetch and push, a remote needs a credential. `auth:` names each one;
+`git.access` says which remote uses which:
+
+```yaml
+auth:
+  deploy:
+    ssh: ~/.ssh/app_deploy.pub   # or an `ssh-ed25519 AAAA…` line
+  work:
+    token: stored                # kept on this machine, never in agbox.yaml
+
+git:
+  access:
+    origin: deploy                  # a remote, by its name
+    git.example.com/team/*: work    # or the repositories under a path
+    # "*": deploy                   # or every remote (SSH keys only)
+```
+
+- **`ssh:`** a key from your SSH agent, named by its public key. agbox finds
+  the agent that holds it at each start (your usual agent, 1Password,
+  Bitwarden, Secretive: whichever holds it), so there is no socket to
+  configure. When no agent holds it and its private key sits next to the
+  `.pub` file, agbox offers to add it to your agent. Inside the sandbox, the
+  agent's socket is reachable only through a small filter that signs with
+  the keys in use and refuses anything else (other keys, adding or removing
+  keys, locking); your agent's own approval prompt still decides each use.
+  Each remote gets a host of its own in the sandbox's ssh configuration,
+  with its key alone, so two repositories on one host can use two deploy
+  keys. A private key file works too, but is copied into the sandbox, where
+  the agent can read it; agbox warns at each start.
+- **`token: stored`** a token kept in the macOS Keychain (elsewhere
+  `~/.config/agbox`), asked for at the first start in a terminal, or set with
+  `agbox auth set NAME` (a user name, `x-token-auth` if you leave it empty,
+  then the token). In the sandbox, git sends the remote to agbox's proxy,
+  which adds the token to its git requests only (fetch and push) and passes
+  them on over HTTPS; the agent never sees the token, and the proxy adds it
+  for the repositories `git.access` gives it alone, never for the host's API.
+  The remote keeps its URL, SSH or HTTPS. A token goes to remotes you name or
+  a pattern matches, never to `"*"`. A token is kept per folder (`auth:` in
+  your global settings: one for all folders). A host off the outbound list (a
+  server of your own) needs `agbox allow HOST`; agbox says so at start.
+
+Best is a credential for these repositories only: a deploy key, a repository
+or project access token, or a fine-grained token. `agbox auth` lists the
+entries and whether each is ready; `agbox auth clear NAME` removes a stored
+token.
+
+## Setting it up with agbox init
+
+`agbox init` does this in one step, "Git remotes": it proposes a token kept on
+this machine for each HTTPS remote, and for each SSH remote a new key for
+that remote alone, made in 1Password (with its `op` command) or in
+`~/.ssh`; its public key is shown, to add on the host as a deploy key. Never
+one of your own keys by default: it may open every repository of yours. Take
+them with one key, change one remote, or give none. A changed remote can get
+a key your agents hold (your usual one, and 1Password, Bitwarden or
+Secretive, found by their sockets) or a key file in `~/.ssh` (added to your
+agent). The tokens are asked for once `agbox.yaml` is written.
+
+## Several remotes
+
+Each remote is matched on its own: a remote's own name wins over a pattern, a
+longer pattern over a shorter one, and `"*"` comes last. A repository with a
+GitHub remote on an SSH key and a second remote on a token works:
+
+```yaml
+auth:
+  github:
+    ssh: ~/.ssh/app_deploy.pub
+  mirror:
+    token: stored
+git:
+  access:
+    origin: github
+    mirror: mirror
+```
+
+A repository whose own remote has an SSH key gets a token only through
+another remote of its own whose credential that token is (by its name, or
+the most specific pattern it matches). Two remotes of one repository can't
+have different tokens: the start stops and says so.
+
+## Remotes are pinned
+
+Every remote that gets a credential, with its URL, is part of what you
+approve, whether `git.access` names it, a pattern matches it or `"*"` does:
+an agent that pointed a remote elsewhere or added one (it can't write the
+folder's git config, but could set up a repository of its own) gets the
+next start to show the change ("remote origin: OLD → NEW, gets work") and
+ask you first. A credential from your global settings going to a host for
+the first time from this folder is said so. agbox follows a `.git` file only
+into the worktree or submodule it really is, never into another repository
+of yours.
+
+[limitations.md](limitations.md) lists what a credential in the sandbox can
+still be used for while it runs.

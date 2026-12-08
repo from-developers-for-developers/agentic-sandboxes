@@ -28,7 +28,7 @@ def change(config: cfg.Config, names: list[str], allow: bool, global_: bool) -> 
 def show(config: cfg.Config) -> int:
     allowed, denied = outbound.effective(config)
     print(
-        f"outbound: {config.outbound}"
+        f"security.outbound: {config.outbound}"
         + ("" if config.outbound == "strict" else " (the list below is not used)")
     )
     print("allowed, with subdomains:")

@@ -67,7 +67,7 @@ def build_parser() -> argparse.ArgumentParser:
         (
             "token",
             "the agent's token, kept on this machine for the sandbox's proxy to "
-            "add (agent_login: host); `set` reads from the terminal or stdin",
+            "add (agent.login: host); `set` reads from the terminal or stdin",
         ),
         (
             "auth",

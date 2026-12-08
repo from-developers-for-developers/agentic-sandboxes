@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`agbox token`: the agent's token, kept on this machine for the sandbox's
-proxy to add (`agent_login: host`). Git's credentials are `agbox auth`.
+proxy to add (`agent.login: host`). Git's credentials are `agbox auth`.
 
   agbox token                         whether it is stored
   agbox token set|clear [AGENT]       the agent's (default: claude)
@@ -37,7 +37,7 @@ def command(words: list[str], start: Path) -> int:
 def _agent(action: str | None, name: str) -> int:
     agent = known_agent(name)
     if agent.credential is None:
-        raise AgboxError(f"{agent.title} can't use `agent_login: host`")
+        raise AgboxError(f"{agent.title} can't use `agent.login: host`")
     if action == "set":
         if sys.stdin.isatty():
             text = getpass.getpass(f"agbox: {agent.title}'s token (not shown): ")

@@ -24,30 +24,36 @@ from .errors import ConfigError
 CONFIG_NAME = "agbox.yaml"
 OVERRIDE_NAME = "agbox.local.yaml"
 
-KEYS = (
-    "agents",
-    "default_agent",
-    "image",
-    "network",
-    "services",
-    "host_access",
-    "outbound",
-    "auth",
-    "git",
-    "hidden",
-    "replace",
-    "host_values",
-    "agent_settings",
-    "agent_login",
-    "install",
-    "self_analysis",
-)
+# agbox.yaml's groups, and the settings in each.
+GROUPS: dict[str, tuple[str, ...]] = {
+    "agent": ("use", "login", "settings", "self_analysis"),
+    "sandbox": ("image", "install", "services", "network", "host_values"),
+    "security": ("outbound", "host_access", "hidden", "replace"),
+}
+KEYS = (*GROUPS, "auth", "git")
+# Settings that were top-level before the groups: where each lives now.
+MOVED = {
+    "agents": "agent.use",
+    "default_agent": "agent.use",
+    "agent_login": "agent.login",
+    "agent_settings": "agent.settings",
+    "self_analysis": "agent.self_analysis",
+    "image": "sandbox.image",
+    "install": "sandbox.install",
+    "services": "sandbox.services",
+    "network": "sandbox.network",
+    "host_values": "sandbox.host_values",
+    "outbound": "security.outbound",
+    "host_access": "security.host_access",
+    "hidden": "security.hidden",
+    "replace": "security.replace",
+}
 
 # Settings agbox no longer has, and what to write instead.
 RENAMED = {
     "agent_credentials": (
-        "`agent_credentials` is now `agent_login`: write `agent_login: host` for "
-        "`proxy`, `sandbox` for empty"
+        "`agent_credentials` is now `login` under `agent`: write\n"
+        "  agent:\n    login: host\n(`host` for `proxy`, `sandbox` for empty)"
     ),
     "ssh_key": (
         "`ssh_key` is now an `auth` entry that `git.access` uses: write\n"
@@ -77,7 +83,7 @@ TOKEN_STORED = "stored"
 # Where a token of the global settings' `auth` is stored (auth_token_name).
 GLOBAL_SCOPE = "global"
 
-# Where the agent's login is kept (`agent_login`).
+# Where the agent's login is kept (`agent.login`).
 LOGIN_SANDBOX = "sandbox"
 LOGIN_HOST = "host"
 
@@ -85,151 +91,113 @@ TEMPLATE = """\
 # agbox: what the agent's sandbox gets. Only this folder is mounted into it.
 # Anything else is plain Docker Compose: put it in agbox.local.yaml, your
 # personal additions, kept out of git (relative paths there resolve from this
-# folder), such as a higher mem_limit or pids_limit. Settings there that take
-# a protection away (privileged, cap_add, the Docker socket, …) are named
-# when you approve it.
+# folder), such as a higher mem_limit. Settings there that take a protection
+# away (privileged, cap_add, the Docker socket, …) are named when you approve
+# them. Every change to these files is shown to you before the next start.
 
-# ---- The agent
+agent:
+  # The coding agents this folder may run (supported: claude); the first one
+  # starts with `agbox` alone, any of them with `agbox agent NAME`.
+  use: {agents}
 
-# The coding agents this folder may run (supported: claude). default_agent
-# starts with `agbox` alone; any of them with `agbox agent NAME`.
-agents: {agents}
-default_agent: {default_agent}
+  # Where the agent's login is kept:
+  #   sandbox: in the sandbox, where the agent can read it (and send it
+  #     anywhere it may connect).
+  #   host: on this machine only (Keychain, or ~/.config/agbox); agbox adds it
+  #     to the agent's API calls, so the agent can use it but never take it.
+  #     Store it with `agbox token set` (for Claude: `claude setup-token`).
+  login: {agent_login}
 
-# Where the agent's login is kept:
-#   sandbox: in the sandbox, as the agent stores it once you sign in there.
-#     The agent can read it, and so could send it anywhere it may connect.
-#   host: on this machine only (the macOS Keychain, or ~/.config/agbox). The
-#     agent gets a placeholder and agbox adds the real token to its API
-#     calls, so it can use the login while it runs but never take it. Store
-#     the token with `agbox token set` (for Claude: from `claude setup-token`).
-agent_login: {agent_login}
+  # Settings the agent must run with, in its own format (for Claude, Claude
+  # Code's settings.json). They win over the folder's own, the agent can't
+  # change them, and a change applies at the next start. E.g.:
+  #   settings:
+  #     claude:
+  #       model: opus
+  #       permissions:
+  #         deny: ["Bash(git push:*)"]   # never push
+  settings: {{}}
 
-# Settings each agent must run with, in the agent's own format (for Claude,
-# the keys of Claude Code's settings.json). They win over the folder's own
-# (.claude/settings.json), the agent can't change them, and a change applies
-# at the next start without a rebuild. Most command-line flags have a
-# setting: `model: opus` for --model opus, `permissions: defaultMode:` for
-# --permission-mode. Claude's built-in sandboxing is turned off (agbox is the
-# sandbox); permission prompts stay on unless you change them. E.g.:
-#   agent_settings:
-#     claude:
-#       model: opus
-#       permissions:
-#         deny: ["Bash(git push:*)"]   # never push
-#         defaultMode: acceptEdits     # edit files without asking first
-agent_settings: {{}}
+  # At the first start, and after a change here, the agent checks the
+  # sandbox has what this project needs and tells you what to add here.
+  self_analysis: true
 
-# On the sandbox's first start, and after a change to these settings, the
-# agent begins by checking the sandbox has what this project needs (tools,
-# versions, domains, services) and tells you what to add here, and why.
-# Run it yourself any time with /agbox-self-analysis.
-self_analysis: true
+sandbox:
+  # Base image. Empty: a small Debian image with the agent's CLI. Or:
+  #   image: python:3.12-slim          an image by name (Debian/Ubuntu or Alpine)
+  #   image: ./docker/dev/Dockerfile   your own Dockerfile
+  #   image: service:app               what a service of your compose file uses
+  image:{image}
 
-# ---- What the sandbox is built from
+  # Shell commands run as root while the image is built. The image is rebuilt
+  # by itself when these, `image` or the base image change.
+  install: []
 
-# Base image. Empty: a small Debian image with the agent's CLI. Or one of:
-#   image: python:3.12-slim          an image by name (Debian/Ubuntu or Alpine based)
-#   image: ./docker/dev/Dockerfile   your own Dockerfile
-#   image: service:app               whatever a service in your compose file uses
-# A Dockerfile or service built here is shown and approved first, like these
-# settings, and built without the hidden files.
-image:{image}
+  # Values read on this machine at every start, usable in `install` as $NAME;
+  # the image is rebuilt when one changes, e.g. to match a tool's version:
+  #   host_values:
+  #     NODE_VERSION: node --version
+  # The commands run in ~/.config/agbox, not here: don't make them read or run
+  # files from this folder, which the agent can change.
+  host_values: {{}}
 
-# Shell commands run as root while building the image, after the agent's CLI.
-# The image is rebuilt by itself when these, `image` or the base image change.
-install: []
+  # This folder's compose services the agent may reach by name (e.g. mysql),
+  # over a private network. Each one listed becomes part of what the agent
+  # can use: it should hold nothing hidden from the agent.
+  services: {services}
 
-# Values read on this machine at every start, usable in `install` as $NAME.
-# The commands run in ~/.config/agbox, not in this folder: don't make them
-# read or run files from here, which the agent can change. When one changes,
-# the sandbox image is rebuilt, e.g. to keep a tool in step:
-#   host_values:
-#     NODE_VERSION: node --version
-host_values: {{}}
+  # Or join a whole Docker network (all its containers).
+  network:{network}
 
-# ---- What it may reach
+security:
+  # Where the sandbox may connect on the internet:
+  #   strict: only the domains on your outbound list (Claude, git hosts,
+  #     package registries to start with), kept on this machine where neither
+  #     the agent nor a commit can widen it: `agbox allow DOMAIN`,
+  #     `agbox domains`, `agbox blocked`.
+  #   open: the whole internet.
+  outbound: {outbound}
 
-# Reach only these services of this folder's compose stack, by name (e.g.
-# mysql), over a private network; the stack's other containers stay out of
-# reach. Every container listed becomes part of what the agent can use: it
-# should not mount or hold anything hidden from the agent.
-services: {services}
+  # Let the sandbox reach this machine (host.docker.internal, published
+  # ports) and the local network.
+  host_access: false
 
-# Or join a whole Docker network (all its containers), as `docker network ls`
-# shows it or as your compose file names it.
-network:{network}
+  # Hidden from the agent: matching files and folders look empty. Without "/"
+  # a pattern matches at any depth; with "/" from this folder; a trailing "/"
+  # matches folders only. On macOS patterns ignore case, and a hidden file
+  # with a long name (e.g. .env.production) stops the start: put it in a
+  # hidden folder.
+  hidden:
+{hidden}
 
-# Let the sandbox reach this machine (host.docker.internal, published ports)
-# and the local network. Off: only the internet and the networks above.
-host_access: false
+  # Shown to the agent in place of the real file (read-only), e.g. a .env
+  # with local values only:
+  #   replace:
+  #     .env: .env.agbox
+  replace: {{}}
 
-# Where the sandbox may connect on the internet:
-#   strict: only to the domains on your outbound list. It ships with Claude, the
-#     git hosts and the package registries, and is kept on this machine, outside
-#     this folder, so neither the agent nor a commit can widen it. Change it
-#     with `agbox allow DOMAIN` / `agbox deny DOMAIN` (applies at once), see it
-#     with `agbox domains`, and see what was refused with `agbox blocked`.
-#     Domains are reachable on ports 443, 80 and 22; `agbox allow DOMAIN:PORT`
-#     adds another. Upload hosts (upload.pypi.org, …) are refused by default.
-#   open: the whole internet.
-# The services and networks above are reachable either way; building the
-# image (install) always has the whole internet.
-outbound: {outbound}
-
-# ---- Git and credentials
-
-# Credentials the sandbox may use, each under a name of your choice. Their
+# Credentials the sandbox may use, each under a name of your choice; their
 # secrets stay on this machine:
-#   ssh: a key from your SSH agent (1Password, ssh-agent, …): its public key,
-#        an `ssh-ed25519 AAAA…` line or a .pub file. agbox finds the agent
-#        that holds it, and the private key never enters the sandbox. (A
-#        private key file works too, but is copied in, where the agent can
-#        read it.)
-#   token: stored  a token kept in your Keychain (elsewhere ~/.config/agbox);
-#        agbox asks for it at the first start, or `agbox auth set NAME`.
-# Best: a key or token for these repositories only (a deploy key, a
-# repository or project access token). E.g.:
+#   ssh: a key from your SSH agent: its .pub file or `ssh-ed25519 AAAA…` line.
+#        agbox finds the agent that holds it; the private key never enters.
+#   token: stored  a token in your Keychain (else ~/.config/agbox); agbox asks
+#        for it at the first start, or `agbox auth set NAME`.
+# Best: a key or token for these repositories only. E.g.:
 #   auth:
 #     deploy:
 #       ssh: ~/.ssh/app_deploy.pub
-#     work-token:
-#       token: stored
 auth:{auth}
 
 git:
-  # The name and email on the agent's commits. Empty: yours, read from git on
-  # this machine at every start.
+  # The name and email on the agent's commits. Empty: yours, from git here.
   identity:{identity}
-  # Which credential each of the folder's git remotes uses, by the remote's
-  # name (origin), a repository pattern (git.example.com/team/*), or "*" for
-  # every remote (SSH keys only). A token goes only to the repositories listed
-  # (a pattern: every one under it, with a remote or not); an SSH key can sign
-  # for any host the sandbox reaches, so give it a key of its own.
-  # Remotes work as on this machine: an alias of your ~/.ssh/config is
-  # resolved, and SSH hosts' keys come from your known_hosts. E.g.:
+  # Which credential each git remote uses: by remote name (origin), a
+  # repository pattern (git.example.com/team/*), or "*" (SSH keys only). A
+  # token goes only to the repositories listed; an SSH key can sign for any
+  # host the sandbox reaches, so give it a key of its own. E.g.:
   #   access:
   #     origin: deploy
   access:{access}
-
-# ---- Files
-
-# Hidden from the agent: matching files look empty, matching folders look
-# empty (in memory). A pattern without "/" matches at any depth, one with "/"
-# matches from this folder; a trailing "/" matches folders only.
-# Not searched: .git and installed code (node_modules, vendor, .tox, .nox,
-# Python and conda environments); list one (".venv/") to hide it whole.
-# On a case-insensitive disk (macOS) patterns ignore case, and a hidden file
-# with a long name (e.g. .env.production) stops the start: put it in a hidden folder.
-hidden:
-{hidden}
-
-# Shown to the agent in place of the real file or folder (read-only), e.g. a
-# .env with local values only. Wins over `hidden` for the same path. A source
-# in this folder must be a real file, not a link.
-#   replace:
-#     .env: .env.agbox
-replace: {{}}
 """
 
 
@@ -287,7 +255,7 @@ class Config:
 
     @property
     def login_on_host(self) -> bool:
-        """The agent's login stays on this machine (`agent_login`)."""
+        """The agent's login stays on this machine (`agent.login`)."""
         return self.agent_login == LOGIN_HOST
 
     @property
@@ -428,35 +396,36 @@ def load(root: Path, settings: Path | None = None) -> Config:
             value = data[old]
             shown = value[0] if isinstance(value, list) and value else value
             raise ConfigError(f"{path}: {hint.format(value=shown or '~/.ssh/KEY.pub')}")
+    moved = [key for key in data if key in MOVED]
+    if moved:
+        raise ConfigError(f"{path}: {_moved_hint(moved, data)}")
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
         raise ConfigError(f"{path}: unknown setting(s): {', '.join(unknown)}")
+    data = flatten(data, path)
 
-    agents = _str_list(data, "agents", path)
-    default = _opt_str(data, "default_agent", path) or (agents[0] if agents else None)
-    if not default:
-        raise ConfigError(f"{path}: no agent configured; run `agbox init claude`")
+    agents = _str_list(data, "agent.use", path)
+    if not agents:
+        raise ConfigError(
+            f"{path}: no agent configured: write\n  agent:\n    use: [claude]"
+        )
+    default = agents[0]
     unknown_agents = [name for name in agents if name not in AGENTS]
     if unknown_agents:
         raise ConfigError(
-            f"{path}: agents: unknown agent(s) {', '.join(unknown_agents)}; "
+            f"{path}: agent.use: unknown agent(s) {', '.join(unknown_agents)}; "
             f"available: {', '.join(AGENTS)}"
         )
-    if default not in agents:
-        raise ConfigError(
-            f"{path}: default_agent: `{default}` is not in agents "
-            f"({', '.join(agents) or 'none'})"
-        )
     if settings is not None and settings != root:
-        if data.get("services"):
+        if data.get("sandbox.services"):
             raise ConfigError(
-                f"{path}: `services` is for a folder's own agbox.yaml, not the global "
-                "one"
-            )
-        if str(data.get("image") or "").startswith("service:"):
-            raise ConfigError(
-                f"{path}: `image: service:…` is for a folder's own agbox.yaml, not "
+                f"{path}: `sandbox.services` is for a folder's own agbox.yaml, not "
                 "the global one"
+            )
+        if str(data.get("sandbox.image") or "").startswith("service:"):
+            raise ConfigError(
+                f"{path}: `sandbox.image: service:…` is for a folder's own "
+                "agbox.yaml, not the global one"
             )
     is_global = settings is not None and settings != root
     scope = GLOBAL_SCOPE if is_global else _folder_id(root)
@@ -471,21 +440,21 @@ def load(root: Path, settings: Path | None = None) -> Config:
         root=root,
         agents=agents,
         default_agent=default,
-        image=_opt_str(data, "image", path),
-        network=_opt_str(data, "network", path),
-        services=_str_list(data, "services", path),
-        host_access=_bool(data, "host_access", path),
-        outbound=_choice(data, "outbound", ("strict", "open"), path),
+        image=_opt_str(data, "sandbox.image", path),
+        network=_opt_str(data, "sandbox.network", path),
+        services=_str_list(data, "sandbox.services", path),
+        host_access=_bool(data, "security.host_access", path),
+        outbound=_choice(data, "security.outbound", ("strict", "open"), path),
         auth=auth,
         git_identity=_git_identity(git, path),
         git_access=access,
-        hidden=_str_list(data, "hidden", path),
-        replace=_str_map(data, "replace", path),
+        hidden=_str_list(data, "security.hidden", path),
+        replace=_str_map(data, "security.replace", path),
         host_values=_host_values(data, path),
         agent_settings=_agent_settings(data, path),
         agent_login=_agent_login(data, agents, path),
-        install=_str_list(data, "install", path),
-        self_analysis=_bool(data, "self_analysis", path, default=True),
+        install=_str_list(data, "sandbox.install", path),
+        self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
     )
 
@@ -519,17 +488,16 @@ def render(
     )
     return TEMPLATE.format(
         agents="[" + ", ".join(agents) + "]",
-        default_agent=agents[0],
         image=f" {_scalar(image)}" if image else "",
         services="[" + ", ".join(_scalar(s) for s in services or []) + "]",
         network=f" {_scalar(network)}" if network else "",
-        hidden="\n".join(f"  - {_scalar(p)}" for p in hidden) if hidden else "  []",
+        hidden="\n".join(f"    - {_scalar(p)}" for p in hidden) if hidden else "    []",
         identity=identity,
         outbound=outbound,
         auth=auth_text or " {}",
         access=access_text or " {}",
         agent_login=agent_login,
-    ).replace("hidden:\n  []", "hidden: []")
+    ).replace("hidden:\n    []", "hidden: []")
 
 
 def _scalar(value: str) -> str:
@@ -578,28 +546,24 @@ def write_in_folder(path: Path, text: str, append: bool = False) -> None:
 
 
 def add_agent(root: Path, agent: str) -> bool:
-    """Add an agent to an existing config, keeping its comments.
-
-    False if it is there already."""
+    """Add an agent to an existing config (to `agent.use`), keeping its
+    comments. False if it is there already."""
     path = root / CONFIG_NAME
     refuse_link(path)
     config = load(root)
     if agent in config.agents:
         return False
     text = path.read_text(encoding="utf-8")
-    flow = re.compile(r"^agents:\s*\[(.*)\]\s*$", re.M)
+    flow = re.compile(r"^(\s+use:\s*)\[(.*)\]\s*$", re.M)
     match = flow.search(text)
-    if match:
-        names = [n.strip() for n in match.group(1).split(",") if n.strip()]
-        text = (
-            text[: match.start()]
-            + f"agents: [{', '.join(names + [agent])}]"
-            + text[match.end() :]
-        )
-    elif re.search(r"^agents:", text, re.M):
-        raise ConfigError(f"{path}: add `{agent}` to `agents` by hand")
-    else:
-        text = f"agents: [{agent}]\n" + text
+    if not match:
+        raise ConfigError(f"{path}: add `{agent}` to `agent.use` by hand")
+    names = [n.strip() for n in match.group(2).split(",") if n.strip()]
+    text = (
+        text[: match.start()]
+        + f"{match.group(1)}[{', '.join(names + [agent])}]"
+        + text[match.end() :]
+    )
     write_in_folder(path, text)
     return True
 
@@ -676,23 +640,27 @@ def read_host_values(config: Config) -> dict[str, str]:
                 timeout=30,
             )
         except subprocess.TimeoutExpired:
-            raise ConfigError(f"host_values: `{name}` took longer than 30s") from None
+            raise ConfigError(
+                f"sandbox.host_values: `{name}` took longer than 30s"
+            ) from None
         value = result.stdout.strip()
         if result.returncode != 0 or not value:
             detail = result.stderr.strip() or "no output"
-            raise ConfigError(f"host_values: `{name}` failed ({detail})")
+            raise ConfigError(f"sandbox.host_values: `{name}` failed ({detail})")
         if "\n" in value:
-            raise ConfigError(f"host_values: `{name}` printed more than one line")
+            raise ConfigError(
+                f"sandbox.host_values: `{name}` printed more than one line"
+            )
         values[name] = value
     return values
 
 
 def _host_values(data: dict[str, Any], path: Path) -> dict[str, str]:
-    values = _str_map(data, "host_values", path)
+    values = _str_map(data, "sandbox.host_values", path)
     for name in values:
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
             raise ConfigError(
-                f"{path}: host_values: `{name}` is not a valid variable name"
+                f"{path}: sandbox.host_values: `{name}` is not a valid variable name"
             )
     return values
 
@@ -700,21 +668,70 @@ def _host_values(data: dict[str, Any], path: Path) -> dict[str, str]:
 def _agent_settings(data: dict[str, Any], path: Path) -> dict[str, dict]:
     from .agents import AGENTS
 
-    value = data.get("agent_settings")
+    value = data.get("agent.settings")
     if value is None:
         return {}
     if not isinstance(value, dict) or not all(
         isinstance(v, dict) for v in value.values()
     ):
         raise ConfigError(
-            f"{path}: `agent_settings` must map agent names to their settings"
+            f"{path}: `agent.settings` must map agent names to their settings"
         )
     unknown = sorted(set(value) - set(AGENTS))
     if unknown:
         raise ConfigError(
-            f"{path}: agent_settings: unknown agent(s): {', '.join(unknown)}"
+            f"{path}: agent.settings: unknown agent(s): {', '.join(unknown)}"
         )
     return value
+
+
+def flatten(data: dict[str, Any], path: Path) -> dict[str, Any]:
+    """The grouped settings as `group.key` -> value (auth and git as they
+    are); a group that isn't a mapping, or holds an unknown key, is refused."""
+    flat: dict[str, Any] = {}
+    for key, value in data.items():
+        if key not in GROUPS:
+            flat[key] = value
+            continue
+        if value is None:
+            continue
+        if not isinstance(value, dict):
+            raise ConfigError(
+                f"{path}: `{key}` must be a mapping ({', '.join(GROUPS[key])})"
+            )
+        unknown = sorted(str(k) for k in set(value) - set(GROUPS[key]))
+        if unknown:
+            raise ConfigError(
+                f"{path}: {key}: unknown setting(s) {', '.join(unknown)}; "
+                f"it holds {', '.join(GROUPS[key])}"
+            )
+        flat.update({f"{key}.{name}": v for name, v in value.items()})
+    return flat
+
+
+def _moved_hint(moved: list[str], data: dict[str, Any]) -> str:
+    """What to write instead of the top-level settings agbox.yaml had before
+    its groups (agent, sandbox, security)."""
+    lines = []
+    if {"agents", "default_agent"} & set(moved):
+        agents = data.get("agents")
+        names = agents if isinstance(agents, list) else [agents] if agents else []
+        default = data.get("default_agent")
+        if default in names:
+            names = [default] + [n for n in names if n != default]
+        use = ", ".join(map(str, names)) or "claude"
+        lines.append(
+            f"agents/default_agent -> agent.use: [{use}] (the first is the default)"
+        )
+    lines += [
+        f"{key} -> {MOVED[key]}"
+        for key in moved
+        if key not in ("agents", "default_agent")
+    ]
+    return (
+        "agbox.yaml's settings are grouped now (agent, sandbox, security); "
+        "move these:\n  " + "\n  ".join(lines)
+    )
 
 
 def _choice(
@@ -854,17 +871,17 @@ def _access(git: dict[str, Any], path: Path, auth: dict[str, Auth]) -> dict[str,
 
 
 def _agent_login(data: dict[str, Any], agents: list[str], path: Path) -> str:
-    value = data.get("agent_login")
+    value = data.get("agent.login")
     if value is None or value == "":
         return LOGIN_SANDBOX
     if value not in (LOGIN_SANDBOX, LOGIN_HOST):
         raise ConfigError(
-            f"{path}: `agent_login` must be `{LOGIN_SANDBOX}` or `{LOGIN_HOST}`"
+            f"{path}: `agent.login` must be `{LOGIN_SANDBOX}` or `{LOGIN_HOST}`"
         )
     unable = [name for name in agents if AGENTS[name].credential is None]
     if value == LOGIN_HOST and unable:
         raise ConfigError(
-            f"{path}: `agent_login: {LOGIN_HOST}` is not available for "
+            f"{path}: `agent.login: {LOGIN_HOST}` is not available for "
             + ", ".join(unable)
         )
     return str(value)
