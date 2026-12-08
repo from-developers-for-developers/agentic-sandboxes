@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes import generate, outbound
+from agentic_sandboxes import generate, gitrepos, outbound
 from agentic_sandboxes.agents import CLAUDE
 from tests.helpers import project, touch
 
@@ -544,30 +544,35 @@ def test_home_volume_names_follow_the_compose_project(root: Path) -> None:
     ]
 
 
-def test_git_repos_go_through_the_proxys_git_port(root: Path) -> None:
-    import subprocess
+APP = gitrepos.Repo("bitbucket.org", "team/app")
+GIT = gitrepos.Setup(
+    tokens=[(APP, "x-token-auth:test-token")],
+    rewrites=[
+        (APP.endpoint, "git@bitbucket.org:team/app.git"),
+        ("ssh://git@git.example.com/team/x.git", "git@work-git:team/x.git"),
+    ],
+    known_hosts=["git.example.com ssh-ed25519 AAAA"],
+)
 
-    subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(
-        [
-            "git",
-            "-C",
-            str(root),
-            "remote",
-            "add",
-            "bb",
-            "https://someone@bitbucket.org/team/app.git",
-        ],
-        check=True,
+
+def _git_compose(root: Path, git: gitrepos.Setup) -> tuple[cfg.Config, dict[str, Any]]:
+    config = cfg.load(root)
+    path = generate.write_all(
+        config, CLAUDE, dockerfile_text=None, networks=[], git_identity={}, git=git
     )
-    config, data = compose(root, git_repos=["https://bitbucket.org/team/app.git"])
+    return config, yaml.safe_load(path.read_text())
+
+
+def test_remotes_with_a_token_go_through_the_proxys_git_port(root: Path) -> None:
+    config, data = _git_compose(root, GIT)
     service = data["services"]["claude"]
     environment = service["environment"]
     assert environment["AGBOX_GIT_REPOS"] == "bitbucket.org/team/app"
-    rewrites = environment["AGBOX_GIT_REWRITES"].splitlines()
-    endpoint = "http://127.0.0.1:3130/bitbucket.org/team/app.git"
-    assert f"{endpoint} git@bitbucket.org:team/app.git" in rewrites
-    assert f"{endpoint} https://someone@bitbucket.org/team/app.git" in rewrites
+    assert environment["AGBOX_GIT_REWRITES"].splitlines() == [
+        f"{APP.endpoint} git@bitbucket.org:team/app.git",
+        "ssh://git@git.example.com/team/x.git git@work-git:team/x.git",
+    ]
+    assert environment["AGBOX_SSH_KNOWN_HOSTS"] == "git.example.com ssh-ed25519 AAAA"
     assert {
         "type": "bind",
         "source": str(generate.git_token_folder(config)),
@@ -578,17 +583,19 @@ def test_git_repos_go_through_the_proxys_git_port(root: Path) -> None:
     assert {"CHOWN", "DAC_OVERRIDE"} <= set(service["cap_add"])
 
 
+def test_without_a_token_no_git_port_and_no_token_mount(root: Path) -> None:
+    git = gitrepos.Setup(rewrites=GIT.rewrites[1:])
+    config, data = _git_compose(root, git)
+    service = data["services"]["claude"]
+    assert "AGBOX_GIT_REPOS" not in service["environment"]
+    assert "AGBOX_GIT_REWRITES" in service["environment"]
+    sources = [v.get("source") for v in service["volumes"] if isinstance(v, dict)]
+    assert str(generate.git_token_folder(config)) not in sources
+
+
 def test_git_tokens_are_written_privately_for_the_mount(root: Path) -> None:
-    config = cfg.load(root)
-    config.git_repos = ["https://bitbucket.org/team/app.git"]
-    generate.write_all(
-        config,
-        CLAUDE,
-        dockerfile_text=None,
-        networks=[],
-        git_tokens={"bitbucket.org": "x-token-auth:test-token"},
-    )
-    path = generate.git_token_folder(config) / "bitbucket.org"
+    config, _ = _git_compose(root, GIT)
+    path = generate.git_token_folder(config) / "1"
     assert path.read_text() == "x-token-auth:test-token\n"
     assert path.stat().st_mode & 0o777 == 0o600
 

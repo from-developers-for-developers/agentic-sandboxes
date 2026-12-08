@@ -14,7 +14,7 @@ from agentic_sandboxes import approval, credentials, generate, sshkeys, wizard
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
-from tests.helpers import ScriptedUI, edit_config, public_key, touch
+from tests.helpers import ScriptedUI, edit_config, project, public_key, touch
 
 
 @pytest.fixture
@@ -202,15 +202,22 @@ def test_the_token_is_offered_once_and_stored(home: Path) -> None:
         again.assert_not_called()
 
 
-def test_the_git_token_is_offered_with_where_to_make_it(home: Path) -> None:
+def test_the_git_token_is_offered_with_what_to_make(home: Path, tmp_path: Path) -> None:
+    from agentic_sandboxes import gitrepos
+
     written: list[str] = []
     ui = ScriptedUI()
     ui.write = written.append  # type: ignore[method-assign]
+    (tmp_path / "app").mkdir()
+    config = cfg.load(project(tmp_path / "app"))
+    remote = gitrepos.remote("bb", "https://bitbucket.org/team/app.git")
+    assert remote.repo is not None
+    name = gitrepos.token_name(config.folder_id, remote.repo)
     with (
         mock.patch.object(credentials, "_keychain", return_value=False),
         mock.patch("builtins.input", return_value=""),  # the default user
         mock.patch("getpass.getpass", return_value="test-token"),
     ):
-        initialization._offer_git_token(ui, "bitbucket.org")  # type: ignore[arg-type]
-        assert credentials.load("git-bitbucket.org") == "x-token-auth:test-token"
-    assert any("Access tokens" in line for line in written)
+        initialization._offer_git_token(ui, config, remote)  # type: ignore[arg-type]
+        assert credentials.load(name) == "x-token-auth:test-token"
+    assert any("repository or project access token" in line for line in written)

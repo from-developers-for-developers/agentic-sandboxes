@@ -34,7 +34,6 @@ KEYS = (
     "ssh_key",
     "ssh_agent",
     "ssh_agent_socket",
-    "git_repos",
     "git_identity",
     "hidden",
     "replace",
@@ -175,17 +174,11 @@ ssh_agent:{ssh_agent}
 # each login).
 ssh_agent_socket:{ssh_agent_socket}
 
-# Repositories git in the sandbox may fetch from and push to with a token
-# that stays on this machine: agbox's proxy adds it to these repositories'
-# requests only, so the agent can use it here but never take it, nor reach
-# another repository with it. Their remotes keep their URLs (HTTPS, or SSH
-# such as git@bitbucket.org:team/app.git): inside the sandbox git sends them
-# through the proxy. Store a token per host with `agbox token set git HOST`,
-# best one limited to these repositories (a Bitbucket repository access
-# token, a GitHub fine-grained token). E.g.:
-#   git_repos:
-#     - https://bitbucket.org/team/app.git
-git_repos:{git_repos}
+# The folder's git remotes work as on this machine: SSH ones through the
+# key above, an alias of your ~/.ssh/config resolved and the host's key taken
+# from your known_hosts. To fetch and push over HTTPS with a token instead,
+# kept on this machine and added by agbox's proxy for that remote alone (the
+# agent never sees it): `agbox token set git REMOTE` (e.g. origin).
 
 # ---- Files
 
@@ -221,7 +214,6 @@ class Config:
     ssh_key: str | None = None
     ssh_agent: list[str] = field(default_factory=list)
     ssh_agent_socket: str | None = None
-    git_repos: list[str] = field(default_factory=list)  # https://host/path.git
     git_identity: dict[str, str] = field(default_factory=dict)
     hidden: list[str] = field(default_factory=list)
     replace: dict[str, str] = field(default_factory=dict)
@@ -439,7 +431,6 @@ def load(root: Path, settings: Path | None = None) -> Config:
         ssh_key=ssh_key,
         ssh_agent=ssh_agent,
         ssh_agent_socket=_opt_str(data, "ssh_agent_socket", path),
-        git_repos=_git_repos(data, path),
         git_identity=_git_identity(data, path),
         hidden=_str_list(data, "hidden", path),
         replace=_str_map(data, "replace", path),
@@ -465,7 +456,6 @@ def render(
     outbound: str = "strict",
     ssh_agent: list[str] | None = None,
     ssh_agent_socket: str | None = None,
-    git_repos: list[str] | None = None,
     agent_login: str = "sandbox",
 ) -> str:
     """agbox.yaml with these values and all the explaining comments."""
@@ -486,9 +476,6 @@ def render(
             "".join(f"\n  - {_scalar(k)}" for k in ssh_agent) if ssh_agent else " []"
         ),
         ssh_agent_socket=f" {_scalar(ssh_agent_socket)}" if ssh_agent_socket else "",
-        git_repos=(
-            "".join(f"\n  - {_scalar(r)}" for r in git_repos) if git_repos else " []"
-        ),
         agent_login=agent_login,
     ).replace("hidden:\n  []", "hidden: []")
 
@@ -668,24 +655,6 @@ def _git_identity(data: dict[str, Any], path: Path) -> dict[str, str]:
             f"{path}: git_identity: only `name` and `email` (not {', '.join(unknown)})"
         )
     return {k: v for k, v in values.items() if v}
-
-
-def _git_repos(data: dict[str, Any], path: Path) -> list[str]:
-    """Each repository as https://host/path.git, once."""
-    from . import gitrepos
-
-    repos: list[str] = []
-    for entry in _str_list(data, "git_repos", path):
-        repo = gitrepos.parse(entry)
-        if repo is None:
-            raise ConfigError(
-                f"{path}: git_repos: `{entry}` is not a repository URL agbox can "
-                "take (e.g. https://bitbucket.org/team/app.git or "
-                "git@bitbucket.org:team/app.git)"
-            )
-        if repo.url not in repos:
-            repos.append(repo.url)
-    return repos
 
 
 def _agent_login(data: dict[str, Any], agents: list[str], path: Path) -> str:

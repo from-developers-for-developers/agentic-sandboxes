@@ -227,16 +227,29 @@ def test_the_rules_are_proposed_and_pointed_to(root: Path) -> None:
 
 
 def test_remotes_are_offered_for_a_git_token(root: Path) -> None:
+    from agentic_sandboxes import gitrepos
+
     for name, url in (
         ("origin", "git@github.com:me/app.git"),
-        ("bb", "git@bitbucket.org:team/app.git"),
+        ("work", "https://git.example.com/team/app.git"),
+        ("alias", "git@work-git:team/other.git"),
     ):
         subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
-    ui = ScriptedUI(None)
-    answers = wizard.run(root, ui)
+    work_git = gitrepos.Ssh("git", "git.example.com", 22)
+    with mock.patch.object(
+        gitrepos,
+        "resolve_ssh",
+        lambda host, user, port: (
+            work_git if host == "work-git" else gitrepos.Ssh("git", host, 22)
+        ),
+    ):
+        ui = ScriptedUI(None)
+        answers = wizard.run(root, ui)
+        shown = [f"{r.name}  {r.shown}" for r in wizard._remote_repos(root)]
+    assert "alias  git.example.com/team/other" in shown
     assert answers is not None
-    # Bitbucket has no deploy keys that push: proposed; GitHub over SSH: not.
-    assert answers.git_repos == ["https://bitbucket.org/team/app.git"]
-    assert "git token  bitbucket.org/team/app" in ui.summary
+    # HTTPS remotes proposed; SSH ones, aliases resolved, left for a key.
+    assert [r.name for r in answers.git_tokens] == ["work"]
+    assert "git token  work (git.example.com/team/app)" in ui.summary
     wizard.write(root, answers)
-    assert cfg.load(root).git_repos == ["https://bitbucket.org/team/app.git"]
+    assert "git_repos" not in (root / cfg.CONFIG_NAME).read_text()

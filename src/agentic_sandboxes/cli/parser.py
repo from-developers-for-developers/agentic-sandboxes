@@ -66,7 +66,7 @@ def build_parser() -> argparse.ArgumentParser:
         (
             "token",
             "tokens kept on this machine for the sandbox's proxy to add: the "
-            "agent's (agent_login: host) and git hosts' (git_repos); `set` "
+            "agent's (agent_login: host) and this folder's git remotes'; `set` "
             "reads from the terminal or stdin",
         ),
     ):
@@ -108,10 +108,10 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "words",
                 nargs="*",
-                metavar="[set|clear] [AGENT | git HOST]",
+                metavar="[set|clear] [AGENT | git [REMOTE]]",
                 help="nothing: what is stored; set or clear the agent's token "
-                f"(one of {', '.join(AGENTS)}; default claude), or a git host's "
-                "for git_repos (`git bitbucket.org`)",
+                f"(one of {', '.join(AGENTS)}; default claude), or the token of "
+                "a git remote of this folder (`git origin`; the only one if omitted)",
             )
         elif name not in ("approve", "domains", "blocked", "reset"):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")

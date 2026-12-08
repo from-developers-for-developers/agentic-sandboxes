@@ -707,7 +707,7 @@ def git_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
 
     class Handler(sandbox_proxy.GitHandler):
         repos = (("bitbucket.org", "team/app"),)
-        tokens = {"bitbucket.org": "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="}
+        tokens = {("bitbucket.org", "team/app"): "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="}
 
         def open_upstream(self, host: str) -> socket.socket:
             assert host == "bitbucket.org"
@@ -788,20 +788,23 @@ def test_a_refused_repository_says_how_to_allow_it(
     response = exchange(
         address, b"POST /bitbucket.org/team/other.git/git-receive-pack HTTP/1.1\r\n\r\n"
     )
-    assert b"bitbucket.org/team/other is not one of the repositories" in response
-    assert b"git_repos" in response
+    assert b"bitbucket.org/team/other is not one of this folder's remotes" in response
+    assert b"agbox token set git" in response
 
 
 def test_git_tokens_become_basic_authorization(tmp_path: Path) -> None:
-    (tmp_path / "bitbucket.org").write_text("x-token-auth:secret\n")
-    (tmp_path / "empty.example").write_text("x-token-auth:\n")
+    # One file per repository, numbered in AGBOX_GIT_REPOS's order.
+    (tmp_path / "1").write_text("x-token-auth:secret\n")
+    (tmp_path / "2").write_text("x-token-auth:\n")
+    app, other = ("bitbucket.org", "team/app"), ("example.com", "a/b")
     with mock.patch.object(sandbox_proxy, "GIT_TOKENS", str(tmp_path)):
-        assert sandbox_proxy.git_tokens(["bitbucket.org"]) == {
-            "bitbucket.org": "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="
+        assert sandbox_proxy.git_tokens([app]) == {
+            app: "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="
         }
-        for host in ("empty.example", "missing.example"):
-            with pytest.raises(SystemExit):
-                sandbox_proxy.git_tokens([host])
+        with pytest.raises(SystemExit):
+            sandbox_proxy.git_tokens([app, other])  # 2: empty
+        with pytest.raises(SystemExit):
+            sandbox_proxy.git_tokens([app, other, other])  # 3: missing
 
 
 def test_git_repos_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:

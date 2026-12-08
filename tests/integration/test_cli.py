@@ -207,33 +207,72 @@ def test_reset_removes_the_old_agbox_folder_but_not_through_a_link(
     assert (outside / "keep").exists()
 
 
-def test_a_git_hosts_token_is_set_read_and_cleared(
+def _remote(root: Path, name: str, url: str) -> None:
+    import subprocess
+
+    if not (root / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
+
+
+def test_a_remotes_token_is_set_read_and_cleared(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import io
 
-    from agentic_sandboxes import credentials
+    from agentic_sandboxes import config as cfg
+    from agentic_sandboxes import credentials, gitrepos
 
+    _remote(root, "bb", "https://bitbucket.org/team/app.git")
+    name = gitrepos.token_name(
+        cfg.load(root).folder_id, gitrepos.Repo("bitbucket.org", "team/app")
+    )
     with mock.patch.object(credentials, "_keychain", return_value=False):
-        # No terminal: one line, the user name filled in where it's fixed.
+        # No terminal: one line; a token alone goes with the default user.
         with mock.patch("sys.stdin", io.StringIO("test-token\n")):
-            assert agbox(root, "token", "set", "git", "bitbucket.org") == 0
-        assert credentials.load("git-bitbucket.org") == "x-token-auth:test-token"
+            assert agbox(root, "token", "set", "git") == 0  # the only remote
+        assert credentials.load(name) == "x-token-auth:test-token"
         with mock.patch("sys.stdin", io.StringIO("me:test-token\n")):
-            assert agbox(root, "token", "set", "git", "git.example.com") == 0
-        assert credentials.load("git-git.example.com") == "me:test-token"
-        assert agbox(root, "token", "git", "bitbucket.org") == 0
-        assert "for bitbucket.org is stored" in capsys.readouterr().out
-        assert agbox(root, "token", "clear", "git", "bitbucket.org") == 0
-        assert credentials.load("git-bitbucket.org") is None
-        assert agbox(root, "token", "set", "git") == 1
-        assert "name the git host" in capsys.readouterr().err
-        # No user name where the host doesn't fix one, or no token: nothing kept.
-        for line in ("test-token\n", ":test-token\n", "me:\n", "\n"):
+            assert agbox(root, "token", "set", "git", "bb") == 0
+        assert credentials.load(name) == "me:test-token"
+        assert agbox(root, "token", "git", "bb") == 0
+        assert "for bb (bitbucket.org/team/app) is stored" in capsys.readouterr().out
+        assert agbox(root, "token") == 1  # the agent's isn't
+        assert "bb (bitbucket.org/team/app) is stored" in capsys.readouterr().out
+        assert agbox(root, "token", "clear", "git", "bb") == 0
+        assert credentials.load(name) is None
+        # No user name, or no token: nothing kept.
+        for line in (":test-token\n", "me:\n", "\n"):
             with mock.patch("sys.stdin", io.StringIO(line)):
-                assert agbox(root, "token", "set", "git", "git.example.org") == 1
-        assert credentials.load("git-git.example.org") is None
-        assert "user:token" in capsys.readouterr().err
+                assert agbox(root, "token", "set", "git", "bb") == 1
+        assert credentials.load(name) is None
+        capsys.readouterr()
+        assert agbox(root, "token", "set", "git", "nope") == 1
+        assert (
+            "`nope` is not one of this folder's remotes (bb)" in capsys.readouterr().err
+        )
+
+
+def test_several_remotes_must_be_named(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _remote(root, "bb", "https://bitbucket.org/team/app.git")
+    _remote(root, "origin", "git@github.com:me/app.git")
+    assert agbox(root, "token", "set", "git") == 1
+    assert "one of bb, origin" in capsys.readouterr().err
+
+
+def test_a_token_is_for_one_folder(root: Path, tmp_path: Path) -> None:
+    from agentic_sandboxes import config as cfg
+    from agentic_sandboxes import gitrepos
+    from tests.helpers import project
+
+    (tmp_path / "other").mkdir()
+    other = project(tmp_path / "other")
+    repo = gitrepos.Repo("bitbucket.org", "team/app")
+    assert gitrepos.token_name(cfg.load(root).folder_id, repo) != gitrepos.token_name(
+        cfg.load(other).folder_id, repo
+    )
 
 
 def test_a_git_prompt_ended_by_ctrl_d_stores_nothing() -> None:
@@ -246,15 +285,10 @@ def test_a_git_prompt_ended_by_ctrl_d_stores_nothing() -> None:
     assert ask_git_secret("bitbucket.org", lambda p: "", ended) is None
 
 
-def test_a_start_with_a_git_host_off_the_outbound_list_says_to_allow_it(
-    root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _start(root: Path) -> mock.MagicMock:
+    """Start up to the build, a stored token for every remote."""
     from agentic_sandboxes import credentials, docker
-    from tests.helpers import edit_config
 
-    edit_config(
-        root, "git_repos: []\n", "git_repos: [https://git.example.org/t/a.git]\n"
-    )
     with (
         mock.patch.object(credentials, "load", return_value="me:test-token"),
         mock.patch.object(docker, "require_docker"),
@@ -265,43 +299,12 @@ def test_a_start_with_a_git_host_off_the_outbound_list_says_to_allow_it(
         mock.patch.object(sandbox, "_outdated") as outdated,
     ):
         assert agbox(root) == 1
-    outdated.assert_not_called()
+    return outdated
+
+
+def test_a_start_with_a_token_for_a_host_off_the_outbound_list_says_to_allow_it(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _remote(root, "work", "https://git.example.org/t/a.git")
+    _start(root).assert_not_called()
     assert "agbox allow git.example.org" in capsys.readouterr().err
-
-
-def test_token_status_names_this_folders_git_hosts(
-    root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from agentic_sandboxes import credentials
-    from tests.helpers import edit_config
-
-    edit_config(root, "git_repos: []\n", "git_repos: [git@bitbucket.org:t/a.git]\n")
-    with mock.patch.object(credentials, "_keychain", return_value=False):
-        assert agbox(root, "token") == 1
-    out = capsys.readouterr().out
-    assert "Claude Code's token is not stored" in out
-    assert "git token for bitbucket.org is not stored; `agbox token set git" in out
-
-
-def test_a_start_without_a_git_token_says_how_to_store_one(
-    root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from agentic_sandboxes import credentials, docker
-    from tests.helpers import edit_config
-
-    edit_config(root, "git_repos: []\n", "git_repos: [git@bitbucket.org:t/a.git]\n")
-    with (
-        mock.patch.object(credentials, "_keychain", return_value=False),
-        mock.patch.object(docker, "require_docker"),
-        mock.patch("agentic_sandboxes.approval.check"),
-        mock.patch("agentic_sandboxes.gitguard.check"),
-        mock.patch("agentic_sandboxes.buildguard.check"),
-        mock.patch("agentic_sandboxes.hiddenguard.check"),
-        mock.patch.object(sandbox, "_outdated") as outdated,
-    ):
-        assert agbox(root) == 1
-    outdated.assert_not_called()  # stopped before any build
-    err = capsys.readouterr().err
-    assert "git_repos needs a token for bitbucket.org" in err
-    assert "agbox token set git bitbucket.org" in err
-    assert "Access tokens" in err

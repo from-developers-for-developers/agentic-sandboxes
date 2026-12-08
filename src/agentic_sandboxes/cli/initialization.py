@@ -99,16 +99,17 @@ def _init_interactive(
         if answers.agent_login == "host":
             for agent_name in answers.agents:
                 _offer_token(ui, agent_name)
-        for host in sorted(
-            {r.host for r in map(gitrepos.parse, answers.git_repos) if r}
-        ):
-            _offer_git_token(ui, host)
+        if answers.git_tokens and not global_:
             written = cfg.load(root)
-            if written.outbound == "strict" and not outbound.reaches(written, host):
-                ui.write(
-                    f"   {host} is not on the outbound list: run "
-                    f"{ui.accent(f'agbox allow {host}')} before the first start."
-                )
+            for remote in answers.git_tokens:
+                _offer_git_token(ui, written, remote)
+            hosts = sorted({r.repo.host for r in answers.git_tokens if r.repo})
+            for host in hosts:
+                if written.outbound == "strict" and not outbound.reaches(written, host):
+                    ui.write(
+                        f"   {host} is not on the outbound list: run "
+                        f"{ui.accent(f'agbox allow {host}')} before the first start."
+                    )
     except (tui.AbortedError, KeyboardInterrupt):
         ui.write()
     if global_:
@@ -216,32 +217,35 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
     ui.done(f"stored {agent.title}'s token on this machine")
 
 
-def _offer_git_token(ui: tui.Terminal, host: str) -> None:
-    """Store a git host's token for git_repos now, if none is stored yet."""
+def _offer_git_token(
+    ui: tui.Terminal, config: cfg.Config, remote: gitrepos.Remote
+) -> None:
+    """Store a remote's token now, if none is stored yet."""
     from .token import ask_git_secret
 
-    name = gitrepos.token_name(host)
+    assert remote.repo is not None
+    name = gitrepos.token_name(config.folder_id, remote.repo)
+    what = f"{remote.name} ({remote.shown})"
     if credentials.load(name) is not None:
-        ui.done(f"a git token for {host} is stored already")
+        ui.done(f"a git token for {what} is stored already")
         return
-    ui.write(f"   A token for {host}, kept on this machine; best one for these")
-    ui.write("   repositories only.")
-    if host in gitrepos.HOW_TO_GET:
-        ui.write(f"   Make it in {gitrepos.HOW_TO_GET[host]}.")
+    ui.write(f"   A token for {what}, kept on this machine;")
+    ui.write(f"   {gitrepos.HOW_TO_GET}.")
     secret = ask_git_secret(
-        host,
+        remote.repo.host,
         lambda prompt: input(f"   › {prompt}"),
         lambda prompt: getpass.getpass(f"   › {prompt}"),
     )
+    later = f"`agbox token set git {remote.name}`"
     if secret is None:
-        ui.note(f"Before starting: `agbox token set git {host}`.")
+        ui.note(f"Later: {later}.")
         return
     try:
         credentials.store(name, credentials.checked(secret))
     except AgboxError as error:
-        ui.note(f"⚠ {error}; later: `agbox token set git {host}`")
+        ui.note(f"⚠ {error}; later: {later}")
         return
-    ui.done(f"stored the git token for {host} on this machine")
+    ui.done(f"stored the git token for {what} on this machine")
 
 
 def _home_relative(path: Path) -> str:

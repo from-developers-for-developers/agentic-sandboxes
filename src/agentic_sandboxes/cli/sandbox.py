@@ -101,7 +101,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
     # Before a build: a missing token stops the start at once.
     token = _token(config, agent)
-    git_tokens = _git_tokens(config)
+    git = _git(config)
     reason = _outdated(config, agent)
     if reason:
         print(
@@ -130,7 +130,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         gateways=docker.network_gateways(networks),
         memory=docker.memory_total(),
         token=token,
-        git_tokens=git_tokens,
+        git=git,
     )
     files, dirs, replaced = generate.covered(config)
     hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
@@ -157,33 +157,31 @@ def _token(config: cfg.Config, agent: Agent) -> str | None:
     return token
 
 
-def _git_tokens(config: cfg.Config) -> dict[str, str]:
-    """Each git_repos host's stored "user:token"; stops when one is missing,
-    or when a strict sandbox may not reach the host."""
-    tokens = {}
-    for host in sorted({r.host for r in _repos(config)}):
-        if config.outbound == "strict" and not outbound.reaches(config, host):
+def _git(config: cfg.Config) -> gitrepos.Setup:
+    """What the folder's remotes get in the sandbox: read on this machine at
+    each start. Stops when a remote with a token is on a host a strict
+    sandbox may not reach."""
+    strict = config.outbound == "strict"
+    git = gitrepos.setup(
+        gitrepos.read(config.root),
+        lambda repo: credentials.load(gitrepos.token_name(config.folder_id, repo)),
+        reachable=lambda host: not strict or outbound.reaches(config, host),
+    )
+    for repo, _ in git.tokens:
+        if strict and not outbound.reaches(config, repo.host):
             raise AgboxError(
-                f"git_repos lists a repository on {host}, which is not on this "
-                f"sandbox's outbound list: run `agbox allow {host}` on this machine"
+                f"a git token is stored for {repo.host}/{repo.path}, but "
+                f"{repo.host} is not on this sandbox's outbound list: run "
+                f"`agbox allow {repo.host}` on this machine"
             )
-        secret = credentials.load(gitrepos.token_name(host))
-        if secret is None:
-            raise AgboxError(
-                f"git_repos needs a token for {host}, and none is stored: run "
-                f"`agbox token set git {host}` on this machine"
-                + (
-                    f" ({gitrepos.HOW_TO_GET[host]})"
-                    if host in gitrepos.HOW_TO_GET
-                    else ""
-                )
-            )
-        tokens[host] = secret
-    return tokens
-
-
-def _repos(config: cfg.Config) -> list[gitrepos.Repo]:
-    return [r for r in map(gitrepos.parse, config.git_repos) if r is not None]
+    for name in git.unknown_hosts:
+        print(
+            f"agbox: warning: your known_hosts has no key for {name}, so ssh in "
+            "the sandbox will refuse it; connect to it once on this machine "
+            "(`git fetch`), then start again",
+            file=sys.stderr,
+        )
+    return git
 
 
 def _drop_token(config: cfg.Config, agent: Agent) -> None:

@@ -133,13 +133,22 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   runs (that is how it works). The token is also in agbox's state folder on
   your machine, readable by you alone, from a start until no sandbox of the
   folder runs.
-- **A git token from `git_repos` can be used for its repositories while
-  the sandbox runs.** The agent never reads it, and the proxy adds it to
-  those repositories' git requests only (fetch and push over HTTPS), so it
-  can't reach another repository or the host's API with it. Within a listed
-  repository it can do whatever the token allows: push to any branch, for
-  one. Branch protection on the host's side is the check for that. Git LFS
-  and submodules on other URLs don't go through the git port.
+- **A remote's git token can be used for its repository while the sandbox
+  runs.** The agent never reads it, and the proxy adds it to that
+  repository's git requests only (fetch and push over HTTPS), so it can't
+  reach another repository or the host's API with it. Within the repository
+  it can do whatever the token allows: push to any branch, for one. Branch
+  protection on the host's side is the check for that. Git LFS and
+  submodules on other URLs don't go through the git port. Remotes are read
+  from the folder's git config at each start; the agent can't change that
+  file in the sandbox, but could move the whole `.git` folder aside and
+  write its own: its remotes then get only the tokens stored for this
+  folder.
+- **SSH remotes follow your ssh config for their host, not all of it.** An
+  alias's host name, user and port are used, and the host's key comes from
+  your `known_hosts`; other settings (`ProxyJump`, `IdentityFile`) are not
+  carried over. A port other than 22 or 443 needs `agbox allow HOST:PORT`
+  with strict outbound.
 - **The container shares the host's kernel.** A kernel or container runtime
   vulnerability is outside what agbox can contain; a microVM-based sandbox
   isolates more.
@@ -152,7 +161,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   restart; no create, no exec).
 - Other credentials than the agent's and git's (an API key of your app) kept
   out of the sandbox behind an injecting proxy, as `agent_login: host` and
-  `git_repos` do.
+  `agbox token set git` do.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 

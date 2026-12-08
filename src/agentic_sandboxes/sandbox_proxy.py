@@ -83,8 +83,8 @@ DNS_LISTEN = ("127.0.0.1", 3053)
 # put there by the entrypoint for the proxy's user alone.
 CREDENTIAL_LISTEN = ("127.0.0.1", 3129)
 CREDENTIAL_FILE = "/run/agbox-proxy/credential"
-# git_repos (gitrepos.GIT_PORT): their git requests, and each host's token
-# ("user:token"), in GIT_TOKENS/<host>.
+# The folder's remotes with a stored token (gitrepos.GIT_PORT): their git
+# requests, and each repository's token ("user:token") in GIT_TOKENS/<n>.
 GIT_LISTEN = ("127.0.0.1", 3130)
 GIT_TOKENS = "/run/agbox-proxy/git"
 RESOLV_CONF = "/etc/resolv.conf"
@@ -849,7 +849,7 @@ class GitHandler(TokenHandler):
 
     port_name = "agbox's git port"
     repos = ()  # type: tuple[tuple[str, str], ...]
-    tokens = {}  # type: dict[str, str]  # host -> "Basic …"
+    tokens = {}  # type: dict[tuple[str, str], str]  # (host, path) -> "Basic …"
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
         host, _, rest = path.lstrip("/").partition("/")
@@ -861,13 +861,13 @@ class GitHandler(TokenHandler):
             if (method == "GET" and service == "info/refs") or (
                 method == "POST" and service in GIT_SERVICES
             ):
-                return host, self.tokens[host]
+                return host, self.tokens[(host, repo_path)]
             break
         self.log_blocked(f"{host}/{rest} (git port)")
         self.reply(
             403,
-            "agbox's git port: {}/{} is not one of the repositories in git_repos "
-            "of agbox.yaml ({}); add it there on your machine".format(
+            "agbox's git port: {}/{} is not one of this folder's remotes with a "
+            "token ({}); on your machine: `agbox token set git REMOTE`".format(
                 host,
                 rest.split(".git/", 1)[0],
                 ", ".join(h + "/" + p for h, p in self.repos) or "none",
@@ -1015,7 +1015,7 @@ def serve() -> None:
     repos = git_repos()
     if repos:
         GitHandler.repos = tuple(repos)
-        GitHandler.tokens = git_tokens({host for host, _ in repos})
+        GitHandler.tokens = git_tokens(repos)
         GitHandler.rules = Handler.rules
         GitHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(GIT_LISTEN, GitHandler))
@@ -1035,18 +1035,19 @@ def git_repos() -> list[tuple[str, str]]:
     return found
 
 
-def git_tokens(hosts: Iterable[str]) -> dict[str, str]:
-    """Each host's Authorization value; a missing or empty token stops the
-    proxy, and with it the sandbox."""
+def git_tokens(repos: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
+    """Each repository's Authorization value, from GIT_TOKENS/<n>, n counting
+    the repositories from 1; a missing or empty token stops the proxy, and
+    with it the sandbox."""
     tokens = {}
-    for host in hosts:
+    for number, repo in enumerate(repos, 1):
         try:
-            secret = Path(GIT_TOKENS, host).read_text().strip()
+            secret = Path(GIT_TOKENS, str(number)).read_text().strip()
         except OSError:
             secret = ""
-        if ":" not in secret or secret.endswith(":"):
-            sys.exit(f"agbox: the git token for {host} is missing")
-        tokens[host] = "Basic " + base64.b64encode(secret.encode()).decode()
+        if ":" not in secret or secret.startswith(":") or secret.endswith(":"):
+            sys.exit(f"agbox: the git token for {repo[0]}/{repo[1]} is missing")
+        tokens[repo] = "Basic " + base64.b64encode(secret.encode()).decode()
     return tokens
 
 
