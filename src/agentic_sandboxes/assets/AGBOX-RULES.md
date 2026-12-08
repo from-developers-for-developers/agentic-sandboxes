@@ -27,8 +27,8 @@ limits whatever an agent does.
   (a private key, a token, a password, a credentials or `.env` file with real
   values): stop using it, never repeat its value (not in chat, files, commits,
   commands or logs), and tell the user which file holds it and what kind of
-  secret it is. Suggest hiding it (`hidden` in `agbox.yaml`) and treating it
-  as exposed: rotating it.
+  secret it is. Suggest hiding it (`security.hidden` in `agbox.yaml`) and
+  treating it as exposed: rotating it.
 
 ## Limits
 

@@ -43,7 +43,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   mounts or holds what is hidden from the agent, and that runs code from the
   folder (your app) or reads files on request, can hand it over. agbox warns
   at start when a reachable container mounts a hidden path. List only what the
-  agent needs in `services:`.
+  agent needs in `sandbox.services`.
 - **Code it writes runs elsewhere later.** Your app container, your browser,
   and tests you run on your machine run the agent's changes with your real
   settings. Keep local secrets local-only (a development `.env` with nothing
@@ -62,7 +62,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `pyvenv.cfg` written beside it, stops the next start
   (agbox remembers each one's device and inode, out of the sandbox's reach),
   but only from the second start with this check on, and not when you change
-  `hidden` or `replace` at the same time (the new settings start a new
+  `security.hidden` or `security.replace` at the same time (the new settings start a new
   baseline).
 - **Git history is not hidden.** A hidden file that was ever committed can be
   read from the repository's history (`git show`, `git log -p`) inside the
@@ -108,7 +108,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   building, but builds from the file on disk, and its context is the
   folder the service names, hidden files included: an agent running in
   another sandbox of the same folder could change it in between. A
-  Dockerfile named in `image:` has neither gap: its approved text is built,
+  Dockerfile named in `sandbox.image` has neither gap: its approved text is built,
   without the hidden paths. `docker compose config`, which agbox runs to see
   what changed, still reads the folder's compose files and `.env`, though
   never a remote `include:` (git or OCI): agbox's own compose calls turn

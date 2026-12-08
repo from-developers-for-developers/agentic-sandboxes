@@ -15,8 +15,9 @@ Why this runs now: $ARGUMENTS
 
 - **First start** (or no reason given): check everything below.
 - **Settings changed**: check only what those changes affect, and say in one
-  line what you skipped and why. A new `install` line: check that tool. A new
-  domain or `outbound`: the network. A new `image`: the whole toolchain.
+  line what you skipped and why. A new `sandbox.install` line: check that
+  tool. A new domain or `security.outbound`: the network. A new
+  `sandbox.image`: the whole toolchain.
 
 If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 
@@ -51,7 +52,7 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
    `AGBOX_HOST_ACCESS` is `1`.
 6. **Files it needs to run.** Settings files that read as empty are hidden by
    agbox: name the ones the project needs, never try to get around it. A
-   stand-in with local values (`replace`) is the usual answer.
+   stand-in with local values (`security.replace`) is the usual answer.
 7. **Scripts that assume the host**: `docker`, `docker compose exec`, `sudo`,
    absolute paths of the user's machine, `~`. They need a branch on `AGBOX=1`.
 

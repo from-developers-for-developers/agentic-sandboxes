@@ -16,7 +16,7 @@ checkout should update to the latest commit before reporting a vulnerability.
 agbox is a sandbox, so a vulnerability is a way for the agent inside it to do
 what the sandbox says it cannot. For example:
 
-- reading a file that `hidden` matches, or anything outside the folder;
+- reading a file that `security.hidden` matches, or anything outside the folder;
 - reaching the host, the local network, or a service not listed;
 - with `security.outbound: strict`, connecting to a domain not on the list, or
   widening the list from inside;
@@ -39,12 +39,12 @@ vulnerability; ideas for closing one are welcome as a feature request.
 
 The trust boundary, so you can check it rather than take it on faith:
 
-**`agbox.yaml` is executable configuration.** `host_values` commands run on
-your machine through the shell, and `install` commands run while building the
-image. agbox runs settings only after you approved them: the first start in a
-folder, and every change since, shows them and asks. Review a cloned
-repository's `agbox.yaml` the way you would its CI configuration. What the
-image is built from (a Dockerfile named in `image:`, or the build of the
+**`agbox.yaml` is executable configuration.** `sandbox.host_values`
+commands run on your machine through the shell, and `sandbox.install`
+commands run while building the image. agbox runs settings only after you
+approved them: the first start in a folder, and every change since, shows
+them and asks. Review a cloned repository's `agbox.yaml` the way you would
+its CI configuration. What the image is built from (a Dockerfile named in `sandbox.image`, or the build of the
 compose service it names) is approved the same way, and so is what git in the
 folder would run on your machine: hooks and settings that run a command.
 

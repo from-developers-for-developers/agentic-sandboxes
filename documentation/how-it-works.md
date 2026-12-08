@@ -18,7 +18,7 @@ what happens at a start, and where state is kept.
   start, so a secret created during a session is visible until the next one.
   Installed code is not searched: `node_modules`, `vendor`, `.tox`, `.nox`
   and Python or conda environments (a folder with `pyvenv.cfg` or
-  `conda-meta`); list one in `hidden` (`.venv/`) to hide it whole. A hidden
+  `conda-meta`); list one in `security.hidden` (`.venv/`) to hide it whole. A hidden
   file the agent moves where it would be visible (renaming its folder to
   `node_modules`, say) stops the next start; `agbox approve` accepts a move
   you made yourself. On a case-insensitive disk (macOS's default), where
