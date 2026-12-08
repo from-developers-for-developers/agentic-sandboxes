@@ -347,7 +347,8 @@ def _pins_store(config: Config) -> Path:
 
 
 def remotes_text(config: Config, remotes: list[Remote] | None = None) -> str:
-    """Each remote that gets a credential: "name<TAB>url<TAB>auth" lines."""
+    """Each remote that gets a credential: "name<TAB>url<TAB>auth<TAB>where"
+    lines, `where` the repository it reaches (host/path, an alias resolved)."""
     from . import access, gitrepos
 
     if not config.git_access:
@@ -356,21 +357,26 @@ def remotes_text(config: Config, remotes: list[Remote] | None = None) -> str:
         remotes = gitrepos.read(config.root)
     lines = []
     for remote in remotes:
+        if remote.secret:
+            continue  # gets nothing (access.plan), and its URL is never kept
         name = access.credential(remote, config.git_access)
         if name is not None:
-            line = f"{remote.name}\t{remote.url}\t{name}"
+            line = f"{remote.name}\t{remote.url}\t{name}\t{remote.shown}"
             if line not in lines:
                 lines.append(line)
     return "".join(line + "\n" for line in sorted(lines))
 
 
-def _parse_pins(text: str) -> set[tuple[str, str, str]]:
+def _parse_pins(text: str) -> tuple[set[tuple[str, str, str]], dict[str, str]]:
+    """The (name, url, auth) pins, and where each URL goes (host/path)."""
     found = set()
+    where: dict[str, str] = {}
     for line in text.splitlines():
         parts = line.split("\t")
-        if len(parts) == 3:  # noqa: PLR2004
+        if len(parts) in (3, 4):  # noqa: PLR2004
             found.add((parts[0], parts[1], parts[2]))
-    return found
+            where[parts[1]] = parts[3] if len(parts) == 4 else _where(parts[1])  # noqa: PLR2004
+    return found, where
 
 
 def _read_pins(config: Config) -> str | None:
@@ -390,35 +396,52 @@ def pin_changes(config: Config, now: str) -> list[str]:
     the first time it goes to a host from this folder. Empty when nothing."""
     from .config import GLOBAL_SCOPE
 
-    before = _parse_pins(_read_pins(config) or "")
-    after = _parse_pins(now)
+    before, where_before = _parse_pins(_read_pins(config) or "")
+    after, where = _parse_pins(now)
+    where = {**where_before, **where}
+
+    def shown_url(url: str) -> str:
+        # Where it goes first: `https://github.com@evil.example/…` reads as
+        # GitHub, and goes to evil.example.
+        place = where.get(url) or _where(url)
+        return place if place == url else f"{place} ({url})"
+
     lines: list[str] = []
     for name in sorted({n for n, _, _ in before | after}):
         gone = sorted((u, a) for n, u, a in before - after if n == name)
         for url, auth in sorted((u, a) for n, u, a in after - before if n == name):
             if gone:
                 old, _ = gone.pop(0)
-                lines.append(f"remote {name}: {old} → {url}, gets {auth}")
+                lines.append(
+                    f"remote {name}: {shown_url(old)} → {shown_url(url)}, gets {auth}"
+                )
             else:
-                lines.append(f"remote {name}: {url} gets {auth} (new)")
+                lines.append(f"remote {name}: {shown_url(url)} gets {auth} (new)")
             entry = config.auth.get(auth)
-            host = _host(url)
-            known = {_host(u) for _, u, a in before if a == auth}
+            host = _host(where.get(url) or _where(url))
+            known = {
+                _host(where.get(u) or _where(u)) for _, u, a in before if a == auth
+            }
             if entry is not None and entry.scope == GLOBAL_SCOPE and host not in known:
                 lines.append(
                     f"  `{auth}` is from your global settings: its credential goes "
                     f"to {host} for the first time from this folder"
                 )
         for url, auth in gone:
-            lines.append(f"remote {name}: {url} no longer gets {auth}")
+            lines.append(f"remote {name}: {shown_url(url)} no longer gets {auth}")
     return lines
 
 
-def _host(url: str) -> str:
+def _where(url: str) -> str:
+    """host/path of a URL, read as written (no alias resolved)."""
     from . import gitrepos
 
     repo = gitrepos.parse(url)
-    return repo.host if repo else url
+    return f"{repo.host}/{repo.path}" if repo else url
+
+
+def _host(where: str) -> str:
+    return where.partition("/")[0]
 
 
 def _show_changes(changes: list[str]) -> None:

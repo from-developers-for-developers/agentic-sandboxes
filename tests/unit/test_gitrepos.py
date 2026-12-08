@@ -260,3 +260,55 @@ def test_remotes_with_control_characters_are_left_out(tmp_path: Path) -> None:
         + '[remote "evil"]\n\turl = https://example.com/\x1b[2Ja/b.git\n'
     )
     assert gitrepos.remotes(tmp_path) == [("origin", "https://example.com/a/b.git")]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://me:secret@example.com/team/app.git",
+        f"https://{'t' * 40}@example.com/team/app.git",
+        "ssh://me:secret@example.com/team/app.git",
+        "https://a%40b@example.com/team/app.git",
+    ],
+)
+def test_a_secret_in_the_url_is_masked_and_the_remote_gets_nothing(url: str) -> None:
+    remote = gitrepos.remote("origin", url, lambda host, user, port: None)
+    assert remote.secret
+    assert remote.repo is None
+    assert "secret" not in remote.url and "t" * 40 not in remote.url
+    assert remote.url.startswith(url.split("://")[0] + "://***@example.com/")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://someone@example.com/team/app.git",
+        "https://x-token-auth@example.com/team/app.git",
+        "git@example.com:team/app.git",
+    ],
+)
+def test_a_plain_user_name_is_not_a_secret(url: str) -> None:
+    assert not gitrepos.secret_user(url)
+
+
+def test_a_user_part_does_not_hide_the_host() -> None:
+    remote = gitrepos.remote("origin", "https://github.com@evil.example/a/b.git")
+    assert remote.repo == Repo("evil.example", "a/b")
+
+
+def test_files_the_agent_wrote_in_a_folder_named_worktrees_are_no_worktree(
+    tmp_path: Path,
+) -> None:
+    # gitdir: w, w/commondir ../.., w/gitdir ../.git: all inside the folder,
+    # and the folder's parent's config is another repository's.
+    code = tmp_path / "code"
+    root = code / "worktrees"
+    (root / "w").mkdir(parents=True)
+    (code / "config").write_text(
+        '[remote "x"]\n\turl = https://example.com/other/secret-repo.git\n',
+        encoding="utf-8",
+    )
+    (root / ".git").write_text("gitdir: w\n", encoding="utf-8")
+    (root / "w" / "commondir").write_text("../..\n", encoding="utf-8")
+    (root / "w" / "gitdir").write_text("../.git\n", encoding="utf-8")
+    assert gitrepos.remotes(root) == []

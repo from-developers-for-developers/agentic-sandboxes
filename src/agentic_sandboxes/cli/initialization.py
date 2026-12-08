@@ -38,7 +38,9 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     else:
         cfg.create(root, agent.name)
         print(f"agbox: created {cfg.CONFIG_NAME}")
-    state = _write_generated(root)
+    # Only what init wrote whole is approved: a kept file (the agent may have
+    # changed it) is asked about at the next start, as any change is.
+    state = _write_generated(root, approve=not exists)
     print(
         f"agbox: generated the sandbox files in {state}\n\n"
         f"Next: check `hidden` and the other settings in {cfg.CONFIG_NAME}, then\n"
@@ -59,7 +61,7 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
         print(f"agbox: kept {folder / cfg.CONFIG_NAME}")
         return 0
     cfg.create(folder, name or "claude")
-    approval.approve(cfg.load(folder))
+    approval.approve(cfg.load(folder), pins=False)
     print(
         f"agbox: created {folder / cfg.CONFIG_NAME}\n\n"
         f"Now `agbox` in any folder without its own {cfg.CONFIG_NAME} starts the "
@@ -115,7 +117,7 @@ def _init_interactive(
     except (tui.AbortedError, KeyboardInterrupt):
         ui.write()
     if global_:
-        approval.approve(cfg.load(root))  # written by you just now
+        approval.approve(cfg.load(root), pins=False)  # written by you just now
         ui.done(f"wrote {root / cfg.CONFIG_NAME}")
         ui.write()
         ui.write(
@@ -285,11 +287,13 @@ def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
     ui.done(f"stored the token of `{entry.name}` on this machine")
 
 
-def _write_generated(root: Path) -> Path:
-    """Approve the settings just written and generate the files; returns
-    where they went."""
+def _write_generated(root: Path, approve: bool = True) -> Path:
+    """Approve the settings just written (`approve`) and generate the files;
+    returns where they went. The remotes are never pinned here: the next
+    start shows the ones that get a credential and asks."""
     config = cfg.load(root)
-    approval.approve(config)  # written by you just now
+    if approve:
+        approval.approve(config, pins=False)  # written by you just now
     # No docker calls here: base image and network are resolved at the first start.
     base = _placeholder_base(config)
     for name in config.agents:

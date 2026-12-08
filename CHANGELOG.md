@@ -15,7 +15,7 @@ what agbox does not do yet, is in
 - Added: a token can cover the repositories under a path (`host/path/*` in `git.access`); the proxy's git port passes those repositories' git requests only.
 - Added: a missing token is asked for at the start in a terminal (without one: `agbox auth set NAME`); `agbox auth` lists the entries and whether each is ready.
 - Security: the URLs of the remotes `git.access` names are pinned when you approve the settings; a remote pointed elsewhere asks first.
-- Changed: `agbox init` has one "Git remotes" step: it proposes a token for HTTPS remotes and, for SSH ones, the key your ssh uses there when an agent holds it; take them, change one, or give none. Tokens are asked for once `agbox.yaml` is written.
+- Changed: `agbox init` has one "Git remotes" step: it proposes a token for HTTPS remotes and, for each SSH one, a new key for this project (in 1Password if you use it, else in ~/.ssh), with its public key to add as a deploy key, never one of your existing keys; take them, change one, or give none. Tokens are asked for once `agbox.yaml` is written.
 
 ## 2026-12-07
 

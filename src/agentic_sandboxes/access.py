@@ -73,6 +73,9 @@ class Setup:
     """What the sandbox gets for the folder's remotes."""
 
     tokens: list[TokenRoute] = field(default_factory=list)
+    # Repositories whose own remote has another credential than a token
+    # pattern that covers them: the git port gives them no token.
+    excluded: list[Repo] = field(default_factory=list)
     rewrites: list[tuple[str, str]] = field(default_factory=list)  # (to, prefix)
     known_hosts: list[str] = field(default_factory=list)
     # SSH hosts whose key isn't in your known_hosts: ssh in the sandbox
@@ -208,15 +211,22 @@ def plan(
         chosen = credential(remote, config.git_access)
         given = config.auth.get(chosen) if chosen else None
         ssh = remote.ssh
-        if remote.has_password:
-            # Its password would land in the sandbox's git config: left as it
-            # is (it is in the folder's git config already).
+        if remote.secret:
+            # A password or token in its URL: never copied into the sandbox's
+            # git config, nor shown (remote.url has it masked).
             setup.warnings.append(
-                f"remote {remote.name}: its URL holds a password; agbox leaves it "
-                "alone. Better: remove it (git remote set-url) and give the remote "
-                "a credential in git.access"
+                f"remote {remote.name}: its URL holds a password or token; agbox "
+                "leaves it alone. Better: remove it (git remote set-url) and give "
+                "the remote a credential in git.access"
             )
             continue
+        if (
+            given is not None
+            and not given.token
+            and remote.repo is not None
+            and remote.repo not in setup.excluded
+        ):
+            setup.excluded.append(remote.repo)
         if given is not None and (remote.ssh is not None or given.token):
             _warn_siblings(setup, remote)
         if given is not None and given.token:

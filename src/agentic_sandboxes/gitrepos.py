@@ -95,12 +95,9 @@ class Remote:
     ssh: Ssh | None = None  # an SSH URL's host, resolved
     path: str = ""  # an SSH URL's path, as written
     scp: bool = False  # written as [user@]host:path, its path relative
-
-    @property
-    def has_password(self) -> bool:
-        """Whether the URL carries a password (https://user:secret@host/…)."""
-        authority = self.url.partition("://")[2].partition("/")[0]
-        return "@" in authority and ":" in authority.rpartition("@")[0]
+    # The URL held a password or token (see secret_user): `url` has it
+    # masked, and the remote gets nothing.
+    secret: bool = False
 
     @property
     def catches_siblings(self) -> bool:
@@ -112,6 +109,36 @@ class Remote:
     @property
     def shown(self) -> str:
         return f"{self.repo.host}/{self.repo.path}" if self.repo else self.url
+
+
+# A user part longer than this, or with anything but a user name's
+# characters (a ":" for one), is taken for a password or token.
+MAX_USER = 32
+
+
+def secret_user(url: str) -> bool:
+    """Whether a URL's user part looks like a secret (`user:password@`, a
+    token as user name) rather than a plain user name."""
+    url = url.strip()
+    if "://" in url:
+        authority = url.partition("://")[2].partition("/")[0]
+        user = authority.rpartition("@")[0] if "@" in authority else ""
+    else:
+        match = _SCP.fullmatch(url)
+        user = (match.group(1) or "") if match else ""
+    return bool(user) and (len(user) > MAX_USER or not _USER.fullmatch(user))
+
+
+def masked(url: str) -> str:
+    """The URL with its user part replaced by `***`."""
+    if "://" in url:
+        scheme, _, rest = url.partition("://")
+        authority, slash, path = rest.partition("/")
+        if "@" in authority:
+            authority = "***@" + authority.rpartition("@")[2]
+        return f"{scheme}://{authority}{slash}{path}"
+    user, at, rest = url.partition("@")
+    return f"***@{rest}" if at else url
 
 
 def _split(url: str) -> tuple[str, str, str, int, str] | None:
@@ -266,7 +293,10 @@ def resolve_ssh(host: str, user: str, port: int) -> Ssh | None:
 
 
 def remote(name: str, url: str, resolve: Resolver | None = None) -> Remote:
-    """A remote with its repository and, for SSH, where it really goes."""
+    """A remote with its repository and, for SSH, where it really goes; one
+    whose URL holds a secret gets it masked and nothing else."""
+    if secret_user(url):
+        return Remote(name, masked(url), None, secret=True)
     split = _split(url)
     if split is None:
         return Remote(name, url, None)
@@ -321,6 +351,10 @@ def _git_config(root: Path) -> tuple[Path | None, str]:
         if common_text is not None:  # a worktree
             common = (gitdir / common_text).resolve()
             if not _inside(common, real):
+                # A real worktree's git directory is the repository's, outside
+                # this folder: files the agent wrote here can't stand for it.
+                if _inside(gitdir, real):
+                    return None, refused
                 back = _line(gitdir / "gitdir")
                 points_back = back is not None and (
                     (gitdir / back).resolve() == (real / ".git")

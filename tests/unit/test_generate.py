@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 import yaml
 
-from agentic_sandboxes import access, auth, generate, outbound
+from agentic_sandboxes import access, auth, generate, gitrepos, outbound
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from tests.helpers import project, public_key, touch
@@ -552,6 +552,7 @@ GIT = access.Setup(
         ("ssh://git@git.example.com/team/x.git", "git@work-git:team/x.git"),
     ],
     known_hosts=["git.example.com ssh-ed25519 AAAA"],
+    excluded=[gitrepos.Repo("example.com", "group/keyed")],
 )
 
 
@@ -570,6 +571,7 @@ def test_remotes_with_a_token_go_through_the_proxys_git_port(root: Path) -> None
     assert (
         environment["AGBOX_GIT_REPOS"] == "bitbucket.org/team/app example.com/group/*"
     )
+    assert environment["AGBOX_GIT_EXCLUDED"] == "example.com/group/keyed"
     assert environment["AGBOX_GIT_REWRITES"].splitlines() == [
         f"{ENDPOINT} git@bitbucket.org:team/app.git",
         "ssh://git@git.example.com/team/x.git git@work-git:team/x.git",

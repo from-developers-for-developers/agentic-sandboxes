@@ -491,6 +491,10 @@ def compose_yaml(
     if git is not None and git.tokens:
         # The proxy's git port passes these repositories' requests only.
         environment["AGBOX_GIT_REPOS"] = " ".join(r.text for r in git.tokens)
+        if git.excluded:
+            environment["AGBOX_GIT_EXCLUDED"] = " ".join(
+                f"{r.host}/{r.path}" for r in git.excluded
+            )
         volumes.append(
             {
                 "type": "bind",

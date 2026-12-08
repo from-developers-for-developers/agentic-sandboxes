@@ -35,7 +35,9 @@ changelog and in [limitations.md](limitations.md):
   only. An SSH key from the user's agent is reached only through the
   filtering agent, which offers and signs with the keys `git.access` uses.
   A credential goes only to the remotes and patterns `git.access` names, and
-  a remote name's URL is pinned at approval: a changed one asks first.
+  every remote that gets a credential (by name, pattern or "*") is pinned
+  with its URL at approval: a new or changed one asks first, also at the
+  first start; `agbox init` never pins, and approves only what it wrote.
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`; root, while setting up, has only the capabilities that

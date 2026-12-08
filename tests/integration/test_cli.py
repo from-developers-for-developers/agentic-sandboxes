@@ -357,6 +357,7 @@ def test_agbox_approve_shows_what_changed_in_the_remotes(
     assert agbox(root, "approve") == 0
     out = capsys.readouterr().out
     assert (
-        "approving: remote origin: https://example.com/team/app.git → "
+        "approving: remote origin: example.com/team/app "
+        "(https://example.com/team/app.git) → "
         "https://x.test/y.git, gets bb"
     ) in out

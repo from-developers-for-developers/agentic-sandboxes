@@ -202,7 +202,9 @@ git:
   identity:{identity}
   # Which credential each of the folder's git remotes uses, by the remote's
   # name (origin), a repository pattern (git.example.com/team/*), or "*" for
-  # every remote. A credential reaches only the remotes it is listed for.
+  # every remote (SSH keys only). A token goes only to the repositories listed
+  # (a pattern: every one under it, with a remote or not); an SSH key can sign
+  # for any host the sandbox reaches, so give it a key of its own.
   # Remotes work as on this machine: an alias of your ~/.ssh/config is
   # resolved, and SSH hosts' keys come from your known_hosts. E.g.:
   #   access:

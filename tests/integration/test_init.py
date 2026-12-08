@@ -258,4 +258,11 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
     config = cfg.load(root)
     assert config.git_access == {"origin": "example"}
     assert credentials.load(config.auth["example"].token_name) == "me:test-token"
-    approval.check(config, interactive=False)
+    # The settings init wrote are approved; the remote that gets a credential
+    # is shown and asked about at the first start (init never pins).
+    assert approval.pin_changes(config, approval.remotes_text(config)) == [
+        "remote origin: example.com/team/app (https://example.com/team/app.git) "
+        "gets example (new)"
+    ]
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)

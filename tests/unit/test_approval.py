@@ -239,15 +239,15 @@ def test_a_remote_pointed_elsewhere_is_asked_about(
     config = _with_access(root)
     approval.approve(config)
     assert approval.remotes_text(config) == (
-        "origin\thttps://example.com/team/app.git\tbb\n"
+        "origin\thttps://example.com/team/app.git\tbb\texample.com/team/app\n"
     )
     approval.check(config, interactive=False)  # unchanged
     _set_url(root, "origin", "https://evil.test/x.git")
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
     assert (
-        "remote origin: https://example.com/team/app.git → https://evil.test/x.git, "
-        "gets bb"
+        "remote origin: example.com/team/app (https://example.com/team/app.git) → "
+        "https://evil.test/x.git, gets bb"
     ) in capsys.readouterr().err
     with (
         mock.patch("builtins.input", return_value="n"),
@@ -307,7 +307,7 @@ def test_an_unrelated_settings_change_shows_the_remote_change(
     edit_config(root, "outbound: strict\n", "outbound: open\n")
     with mock.patch("builtins.input", return_value="y"):
         approval.check(cfg.load(root), interactive=True)
-    assert "https://example.com/team/app.git → https://evil.test/x.git" in (
+    assert "(https://example.com/team/app.git) → https://evil.test/x.git" in (
         capsys.readouterr().err
     )
 
@@ -328,7 +328,10 @@ def test_a_global_credential_going_to_a_new_host_is_said(root: Path) -> None:
     config = _with_access(root)
     config.auth["bb"] = dataclasses.replace(config.auth["bb"], scope=cfg.GLOBAL_SCOPE)
     changes = approval.pin_changes(config, approval.remotes_text(config))
-    assert changes[0] == "remote origin: https://example.com/team/app.git gets bb (new)"
+    assert changes[0] == (
+        "remote origin: example.com/team/app (https://example.com/team/app.git) "
+        "gets bb (new)"
+    )
     assert "from your global settings" in changes[1]
     assert "example.com for the first time" in changes[1]
 
@@ -339,3 +342,40 @@ def test_reset_all_forgets_the_remotes(root: Path) -> None:
     approval.approve(config)
     approval.forget_remotes(config)
     assert approval._pins_store(config).exists() is False
+
+
+def test_init_keeping_the_settings_approves_and_pins_nothing(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentic_sandboxes.cli import initialization
+
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root)
+    approval.approve(config)
+    # The agent points origin elsewhere and changes agbox.yaml; you run
+    # `agbox init claude` (it keeps agbox.yaml): neither is approved by it.
+    _set_url(root, "origin", "https://evil.example/team/x.git")
+    edit_config(root, "  access:\n", "# by the agent\n  access:\n")
+    assert initialization.init(root, "claude") == 0
+    config = cfg.load(root)
+    assert approval.pin_changes(config, approval.remotes_text(config))
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)
+    err = capsys.readouterr().err
+    assert "# by the agent" in err
+    assert "evil.example/team/x (https://evil.example/team/x.git)" in err
+
+
+def test_a_pin_shows_where_the_url_goes(root: Path) -> None:
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root)
+    approval.approve(config)
+    _set_url(root, "origin", "https://example.com@evil.example/team/app.git")
+    [change] = approval.pin_changes(config, approval.remotes_text(config))
+    assert "→ evil.example/team/app (https://example.com@evil.example/" in change
+
+
+def test_a_remote_with_a_secret_in_its_url_is_never_pinned(root: Path) -> None:
+    _remote(root, "origin", "https://me:hunter2@example.com/team/app.git")
+    config = _with_access(root, "    example.com/team/*: bb\n")
+    assert approval.remotes_text(config) == ""

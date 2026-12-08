@@ -709,6 +709,8 @@ def git_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
 
     class Handler(sandbox_proxy.GitHandler):
         repos = (app, group)
+        # Its own remote has an SSH key: no token from the group's pattern.
+        excluded = frozenset({("example.com", "group/keyed")})
         tokens = {
             app: "Basic eC10b2tlbi1hdXRoOnNlY3JldA==",
             group: "Basic Z3JvdXA6dG9rZW4=",
@@ -856,3 +858,32 @@ def test_a_head_another_parser_could_split_is_refused_at_the_git_port(
     response = exchange(address, request.encode("latin-1"))
     assert response.startswith(b"HTTP/1.1 400")
     assert upstream.requests == []
+
+
+def test_a_repository_whose_remote_has_a_key_gets_no_token_from_a_pattern(
+    git_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = git_port
+    response = exchange(
+        address,
+        b"GET /example.com/group/keyed.git/info/refs?service=git-upload-pack "
+        b"HTTP/1.1\r\n\r\n",
+    )
+    assert response.startswith(b"HTTP/1.1 403")
+    assert upstream.requests == []
+    exchange(
+        address,
+        b"GET /example.com/group/other.git/info/refs?service=git-upload-pack "
+        b"HTTP/1.1\r\n\r\n",
+    )
+    assert len(upstream.requests) == 1
+
+
+def test_excluded_repositories_come_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGBOX_GIT_EXCLUDED", "github.com/me/app example.com/a/b/c")
+    assert sandbox_proxy.git_excluded() == [
+        ("github.com", "me/app"),
+        ("example.com", "a/b/c"),
+    ]

@@ -134,8 +134,16 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   repository alone. The pins below cover the folder's remotes, not that.
 - **Remotes are pinned from when you approve them.** Every remote that gets
   a credential is recorded with its URL when you approve the settings, and
-  a new or changed one is asked about; what the folder's git config said
-  before you first approved it is taken as yours.
+  a new or changed one is asked about, the first start included, showing
+  where each URL goes (host/path) before the URL. `agbox init` never pins:
+  the next start asks.
+- **SSH remotes are resolved on your machine at each start.** Every SSH
+  remote of the folder, with a credential or not, is resolved with your
+  `ssh -G` (an alias's host name, user and port), and the host's lines of
+  your `known_hosts` are copied into the sandbox (with strict outbound, for
+  hosts it may reach). An agent that moves `.git` aside and writes remotes
+  can so learn what an alias it guesses resolves to, and which hosts you
+  have connected to.
 - **The agent's login can be used while it runs.** By default the login is
   stored in the sandbox, where the agent can read it. With
   `agent_login: host` the token stays out of its reach, but the agent
@@ -153,9 +161,10 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   from the folder's git config at each start; the agent can't change that
   file in the sandbox, but could move the whole `.git` folder aside and
   write its own: a remote that would get a credential that way is shown and
-  asked about before the next start. A URL that carries a password
-  (`https://user:secret@…`) is left alone: the password is in the folder's
-  git config already, readable by the agent.
+  asked about before the next start. A URL that carries a password or a
+  token in its user part (`https://user:secret@…`, a long token as user
+  name) is left alone and never shown: no rewrite, no credential, no pin;
+  the secret is in the folder's git config already, readable by the agent.
 - **A remote without `.git` catches its siblings.** git sends URLs by prefix,
   so a remote written `…/team/app` also takes `…/team/app-docs` where it
   goes: to the git port (which refuses it) or to its SSH key. agbox warns at

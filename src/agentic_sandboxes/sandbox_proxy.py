@@ -857,6 +857,9 @@ class GitHandler(TokenHandler):
     port_name = "agbox's git port"
     repos = ()  # type: tuple[tuple[str, str, bool], ...]
     tokens = {}  # type: dict[tuple[str, str, bool], str]  # entry -> "Basic …"
+    # Repositories a pattern would cover whose own remote has another
+    # credential (an SSH key): no token for them (AGBOX_GIT_EXCLUDED).
+    excluded = frozenset()  # type: frozenset[tuple[str, str]]
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
         host, _, rest = path.lstrip("/").partition("/")
@@ -869,8 +872,10 @@ class GitHandler(TokenHandler):
         if repo.endswith(".git"):
             repo = repo[: -len(".git")]
         segments = repo.split("/") if repo else []
-        if len(segments) >= 2 and all(  # noqa: PLR2004
-            GIT_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments
+        if (
+            len(segments) >= 2  # noqa: PLR2004
+            and all(GIT_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments)
+            and (host, repo) not in self.excluded
         ):
             # The most specific entry wins, as in agbox (access.TokenRoute):
             # one repository over a path, a longer path over a shorter one.
@@ -1044,6 +1049,7 @@ def serve() -> None:
     if repos:
         GitHandler.repos = tuple(repos)
         GitHandler.tokens = git_tokens(repos)
+        GitHandler.excluded = frozenset(git_excluded())
         GitHandler.rules = Handler.rules
         GitHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(GIT_LISTEN, GitHandler))
@@ -1063,6 +1069,16 @@ def git_repos() -> list[tuple[str, str, bool]]:
         path = "" if path == "*" else path[: -len("/*")] if under else path
         if host and (path or under):
             found.append((host, path, under))
+    return found
+
+
+def git_excluded() -> list[tuple[str, str]]:
+    """(host, path) of each repository in AGBOX_GIT_EXCLUDED ("host/path …")."""
+    found = []
+    for entry in os.environ.get("AGBOX_GIT_EXCLUDED", "").split():
+        host, _, path = entry.partition("/")
+        if host and path:
+            found.append((host, path))
     return found
 
 

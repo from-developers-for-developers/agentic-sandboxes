@@ -297,3 +297,28 @@ def test_a_remote_without_git_suffix_is_warned_about(tmp_path: Path) -> None:
     )
     plain = remote("plain", "git@github.com:team/app.git")
     assert plan(config, [plain]).warnings == []
+
+
+def test_a_remote_with_an_ssh_key_gets_no_token_from_a_pattern(tmp_path: Path) -> None:
+    # origin's own credential is a key: the proxy must not add the pattern's
+    # token to its repository, as git.access says (access.credential).
+    config = config_with(
+        tmp_path,
+        {**KEYS, "tok": {"token": "stored"}},
+        {"github.com/me/*": "tok", "origin": "deploy"},
+    )
+    origin = remote("origin", "git@github.com:me/app.git")
+    setup = plan(config, [origin])
+    assert access.credential(origin, config.git_access) == "deploy"
+    assert [route.text for route in setup.tokens] == ["github.com/me/*"]
+    assert setup.excluded == [Repo("github.com", "me/app")]
+
+
+def test_a_remote_whose_url_holds_a_secret_gets_nothing(tmp_path: Path) -> None:
+    token = "t" * 40
+    config = config_with(tmp_path, {"tok": {"token": "stored"}}, {"origin": "tok"})
+    origin = remote("origin", f"https://{token}@example.com/team/app.git")
+    setup = plan(config, [origin])
+    assert origin.secret
+    assert setup.tokens == [] and setup.rewrites == []
+    assert not any(token in w for w in setup.warnings)

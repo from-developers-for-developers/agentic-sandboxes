@@ -532,7 +532,8 @@ def _git_remotes(
         "Git remotes",
         "How the agent fetches from and pushes to each remote. An SSH key stays\n"
         "in your SSH agent, a token on this machine: the agent never holds\n"
-        "either, and each reaches only the remote it is given for.",
+        "either. A token goes to its remote's repository alone; an SSH key can\n"
+        "sign for any host the sandbox reaches, so give each project its own.",
     )
     choices = [_proposed(remote, context) for remote in context.remotes]
     while True:
