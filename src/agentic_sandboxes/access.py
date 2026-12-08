@@ -26,6 +26,7 @@ from pathlib import Path
 from . import gitrepos
 from .auth import SshKey
 from .config import EVERY_REMOTE, Auth, Config, access_pattern
+from .errors import ConfigError
 from .gitrepos import GIT_PORT, Pattern, Remote, Repo, Ssh
 
 
@@ -166,9 +167,10 @@ def plan(
     # One route per repository or path, compared as git hosts do
     # (gitrepos.repo_key: App and app.git.git are app). A remote's own
     # credential (its name, or the most specific pattern it matches) replaces
-    # a pattern's or a URL entry's; of two remotes of one repository, the
-    # first one's stays.
+    # a pattern's or a URL entry's. Two remotes of one repository with
+    # different tokens stop the start: one route can carry one token.
     routes: dict[tuple[str, str, bool], TokenRoute] = {}
+    own_tokens: dict[tuple[str, str], tuple[str, str]] = {}
 
     def token_route(
         entry: Auth, host: str, path: str, under: bool, own: bool = False
@@ -244,6 +246,16 @@ def plan(
                     "send a token with"
                 )
                 continue
+            repo_key = (remote.repo.host.lower(), gitrepos.repo_key(remote.repo.path))
+            other = own_tokens.setdefault(repo_key, (remote.name, chosen or ""))
+            if other[1] != chosen:
+                raise ConfigError(
+                    f"git.access: remotes {other[0]} and {remote.name} are the same "
+                    f"repository ({remote.repo.host}/{remote.repo.path}) but get "
+                    f"different tokens ({other[1]}, {chosen}); one route carries "
+                    "one token: give both the same credential, or one of them an "
+                    "SSH key"
+                )
             route = token_route(
                 given, remote.repo.host, remote.repo.path, False, own=True
             )

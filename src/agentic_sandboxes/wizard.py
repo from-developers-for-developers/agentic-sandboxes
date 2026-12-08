@@ -768,15 +768,18 @@ def write(root: Path, answers: Answers) -> str:
 
 
 def add_to_gitignore(root: Path) -> None:
+    from . import config
+
     path = root / ".gitignore"
+    config.refuse_link(path)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
-    if text and not text.endswith("\n"):
-        text += "\n"
-    path.write_text(
-        text
+    lead = "\n" if text and not text.endswith("\n") else ""
+    config.write_in_folder(
+        path,
+        lead
         + ("\n" if text else "")
         + f"# agbox: personal sandbox additions\n{OVERRIDE_NAME}\n",
-        encoding="utf-8",
+        append=True,
     )
 
 

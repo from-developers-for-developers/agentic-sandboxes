@@ -6,6 +6,7 @@ Anything else is plain Docker Compose and belongs in agbox.local.yaml.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -544,8 +545,36 @@ def create(root: Path, agents: str | Sequence[str], **values: Any) -> str:
     """Write agbox.yaml; agents is a name or a list (the first is the default).
     Returns the text written."""
     text = render([agents] if isinstance(agents, str) else list(agents), **values)
-    (root / CONFIG_NAME).write_text(text, encoding="utf-8")
+    write_in_folder(root / CONFIG_NAME, text)
     return text
+
+
+def refuse_link(path: Path) -> None:
+    """Stop before agbox reads or writes a file of the folder that is a
+    symbolic link (one the agent could have made, pointing anywhere)."""
+    if path.is_symlink():
+        raise ConfigError(
+            f"{path} is a symbolic link; agbox doesn't write through links in "
+            "the folder: remove it (or replace it with the file) and try again"
+        )
+
+
+def write_in_folder(path: Path, text: str, append: bool = False) -> None:
+    """Write (or append to) a file of the project folder from this machine,
+    never through a link: refused when the file is one, dangling or not, and
+    opened with O_NOFOLLOW, so one made in between fails too."""
+    refuse_link(path)
+    flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+    flags |= os.O_APPEND if append else os.O_TRUNC
+    try:
+        descriptor = os.open(path, flags, 0o644)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            refuse_link(path)  # made in between
+            raise ConfigError(f"{path} is a symbolic link; remove it") from None
+        raise
+    with os.fdopen(descriptor, "a" if append else "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
 def add_agent(root: Path, agent: str) -> bool:
@@ -553,6 +582,7 @@ def add_agent(root: Path, agent: str) -> bool:
 
     False if it is there already."""
     path = root / CONFIG_NAME
+    refuse_link(path)
     config = load(root)
     if agent in config.agents:
         return False
@@ -570,7 +600,7 @@ def add_agent(root: Path, agent: str) -> bool:
         raise ConfigError(f"{path}: add `{agent}` to `agents` by hand")
     else:
         text = f"agents: [{agent}]\n" + text
-    path.write_text(text, encoding="utf-8")
+    write_in_folder(path, text)
     return True
 
 

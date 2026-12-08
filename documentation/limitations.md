@@ -132,6 +132,14 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   under that path with the token, whether or not the folder has a remote for
   it (one it clones itself, too); a remote's own name covers that
   repository alone. The pins below cover the folder's remotes, not that.
+- **A repository is recognised by its host name and path.** An SSH remote
+  whose host name differs from the HTTPS one by more than a leading `ssh.`
+  or `altssh.` label (`git@ssh-git.example.com:team/app.git` against
+  `git.example.com`), or a repository the host serves under an old name
+  after a rename, isn't matched to its HTTPS address: a pattern's token for
+  that host can then still reach a repository whose remote uses an SSH key.
+  Name the credential such a remote gets explicitly, and don't let a token
+  pattern overlap repositories you give SSH keys.
 - **Remotes are pinned from when you approve them.** Every remote that gets
   a credential is recorded with its URL when you approve the settings, and
   a new or changed one is asked about, the first start included, showing

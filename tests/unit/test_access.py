@@ -403,3 +403,35 @@ def test_a_remote_gets_its_own_token_in_any_spelling(tmp_path: Path, url: str) -
             "github.com",
             "x-token-auth:token-of-a",
         )
+
+
+def test_two_remotes_of_one_repository_with_different_tokens_stop(
+    tmp_path: Path,
+) -> None:
+    config = config_with(
+        tmp_path,
+        {"ta": {"token": "stored"}, "tb": {"token": "stored"}},
+        {"origin": "ta", "fork": "tb"},
+    )
+    origin = remote("origin", "https://github.com/me/app.git")
+    fork = remote("fork", "https://github.com/Me/App")
+    with pytest.raises(cfg.ConfigError) as error:
+        plan(config, [origin, fork])
+    message = str(error.value)
+    assert "origin and fork" in message
+    assert "(ta, tb)" in message
+    assert "same credential" in message
+
+
+def test_two_remotes_of_one_repository_with_one_token_go(tmp_path: Path) -> None:
+    config = config_with(
+        tmp_path, {"ta": {"token": "stored"}}, {"origin": "ta", "fork": "ta"}
+    )
+    setup = plan(
+        config,
+        [
+            remote("origin", "https://github.com/me/app.git"),
+            remote("fork", "https://github.com/Me/App"),
+        ],
+    )
+    assert [r.secret for r in setup.tokens] == ["x-token-auth:token-of-ta"]

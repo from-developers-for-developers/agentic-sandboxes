@@ -25,6 +25,8 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     root = start.resolve()
     # Every folder below would be sandboxed with all of it in reach.
     cfg.refuse_broad(root)
+    # A link (dangling too) is never written through: refused up front.
+    cfg.refuse_link(root / cfg.CONFIG_NAME)
     exists = (root / cfg.CONFIG_NAME).exists()
     if interactive:
         return _init_interactive(root, name, exists)

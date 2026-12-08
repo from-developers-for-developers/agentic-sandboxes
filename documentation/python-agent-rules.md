@@ -44,8 +44,15 @@ changelog and in [limitations.md](limitations.md):
   has). Repository paths compare as git hosts compare them,
   case-insensitively and without trailing `.git`, in agbox and the proxy
   alike. A repository whose own remote has an SSH key gets a token at the
-  git port only from a route made for one of its own remotes, never from a
-  pattern or a URL entry.
+  git port only from a route made for another of its own remotes, whose own
+  credential (by name, or the most specific pattern it matches) is that
+  token; that remote is pinned like any other. A pattern or URL entry alone
+  never reaches it. Two remotes of one repository given different tokens
+  stop the start.
+- Files agbox writes into the folder from this machine (`agbox.yaml`,
+  `.gitignore`, `AGBOX-RULES.md`, the agents' instruction files) are never
+  written through a link: one there, dangling or not, is refused, and files
+  are opened with O_NOFOLLOW (new ones with O_EXCL).
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`; root, while setting up, has only the capabilities that

@@ -136,7 +136,8 @@ def secret_user(url: str) -> bool:
         return True
     # A name the path repeats (https://org@host/org/app) is the account's,
     # however it is spelled.
-    if user.lower() in (s.lower() for s in path.split("/")):
+    segments = re.split(r"[?#]", path, maxsplit=1)[0].split("/")
+    if user.lower() in (s.lower() for s in segments):
         return False
     return (
         len(user) >= TOKEN_LIKE

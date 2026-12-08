@@ -353,6 +353,10 @@ def test_a_user_part_the_path_repeats_is_a_name(url: str) -> None:
     [
         "https://abcdefghij0123456789@example.com/team/app.git",
         "https://zz_aaaaaaaaaaaaaaaa1@example.com/zz/app.git",
+        # After ? or #, not part of the path.
+        "https://abcdefghij0123456789@example.com/x/app#/abcdefghij0123456789",
+        "https://abcdefghij0123456789@example.com/x/app?/abcdefghij0123456789",
+        "abcdefghij0123456789@example.com:x/app#/abcdefghij0123456789",
     ],
 )
 def test_a_token_shaped_user_part_not_in_the_path_is_a_secret(url: str) -> None:

@@ -12,8 +12,12 @@ without them.
 
 from __future__ import annotations
 
+import os
 from importlib.resources import files
 from pathlib import Path
+
+from .config import write_in_folder
+from .errors import ConfigError
 
 RULES_NAME = "AGBOX-RULES.md"
 # Instruction files agents read, and the line that points each to the rules.
@@ -47,7 +51,7 @@ def add(root: Path, agents: list[str]) -> list[str]:
     written = []
     rules = root / RULES_NAME
     if not rules.exists() and not rules.is_symlink():
-        rules.write_text(text(), encoding="utf-8")
+        _create(rules, text())
         written.append(RULES_NAME)
     real_root = root.resolve()
     lines: dict[Path, list[str]] = {}
@@ -60,14 +64,28 @@ def add(root: Path, agents: list[str]) -> list[str]:
         current = path.read_text(encoding="utf-8") if path.exists() else ""
         if RULES_NAME in current:
             continue
-        if current and not current.endswith("\n"):
-            current += "\n"
-        path.write_text(
-            current + ("\n" if current else "") + "\n".join(wanted) + "\n",
-            encoding="utf-8",
+        lead = "\n" if current and not current.endswith("\n") else ""
+        # `path` is resolved: a link swapped in since is refused, not followed.
+        write_in_folder(
+            path,
+            lead + ("\n" if current else "") + "\n".join(wanted) + "\n",
+            append=True,
         )
         written.append(path.relative_to(real_root).as_posix())
     return written
+
+
+def _create(path: Path, content: str) -> None:
+    """A new file of the folder: never an existing one, never through a link."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags, 0o644)
+    except FileExistsError:
+        raise ConfigError(
+            f"{path} appeared while agbox was writing it; check it and try again"
+        ) from None
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(content)
 
 
 def _usable(root: Path, name: str) -> bool:
