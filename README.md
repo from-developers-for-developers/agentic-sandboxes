@@ -91,14 +91,13 @@ what it proposes from what it found, to take with one key or go through:
 - **internet**: strict (only listed domains, recommended) or open;
 - **git remotes**: each of the folder's remotes with the credential it
   proposes: a token kept on this machine for an HTTPS remote, and for an SSH
-  remote the key your ssh uses for that host, when one of your SSH agents
-  holds it. Take them, change one, or give none. A changed remote can get a
-  key your agents hold (your usual one, and 1Password, Bitwarden or
-  Secretive, found by their sockets), a key file in `~/.ssh` (added to your
-  agent), or a new key for this project only, made in 1Password (with its
-  `op` command) or in `~/.ssh`: its public key is shown, to add where the
-  agent should push (e.g. as a deploy key). The tokens are asked for once
-  `agbox.yaml` is written;
+  remote a new key for that remote alone, made in 1Password (with its `op`
+  command) or in `~/.ssh`; its public key is shown, to add on the host as a
+  deploy key. Never one of your own keys by default: it may open every
+  repository of yours. Take them, change one, or give none. A changed remote
+  can get a key your agents hold (your usual one, and 1Password, Bitwarden or
+  Secretive, found by their sockets) or a key file in `~/.ssh` (added to your
+  agent). The tokens are asked for once `agbox.yaml` is written;
 - **hidden files**: `.env` and the defaults, plus secret-looking files it
   found (keys, `credentials.json`, JSON with a `private_key`), and your own
   patterns;
@@ -270,7 +269,7 @@ git:
   access:
     origin: deploy                  # a remote, by its name
     git.example.com/team/*: work    # or the repositories under a path
-    # "*": deploy                   # or every remote
+    # "*": deploy                   # or every remote (SSH keys only)
 ```
 
 - **`ssh:`** a key from your SSH agent, named by its public key. agbox finds
@@ -290,10 +289,11 @@ git:
   `agbox auth set NAME` (a user name, `x-token-auth` if you leave it empty,
   then the token). In the sandbox, git sends the remote to agbox's proxy,
   which adds the token to its git requests only (fetch and push) and passes
-  them on over HTTPS; the agent never sees the token and reaches no other
-  repository with it, nor the host's API. The remote keeps its URL, SSH or
-  HTTPS. A token is kept per folder (`auth:` in your global settings: one
-  for all folders). A host off the outbound list (a server of your own)
+  them on over HTTPS; the agent never sees the token, and the proxy adds it
+  for the repositories `git.access` gives it alone, never for the host's API.
+  The remote keeps its URL, SSH or HTTPS. A token goes to remotes you name or
+  a pattern matches, never to `"*"`. A token is kept per folder (`auth:` in
+  your global settings: one for all folders). A host off the outbound list (a server of your own)
   needs `agbox allow HOST`; agbox says so at start.
 
 Best is a credential for these repositories only: a deploy key, a repository
@@ -302,16 +302,20 @@ over a pattern, a longer pattern over a shorter one, and `"*"` comes last.
 `agbox auth` lists the entries and whether each is ready; `agbox auth clear
 NAME` removes a stored token.
 
-The URLs behind the remote names in `git.access` are part of what you
-approve: an agent that pointed `origin` elsewhere (it can't write the
+Every remote that gets a credential, with its URL, is part of what you
+approve, whether `git.access` names it, a pattern matches it or `"*"` does:
+an agent that pointed a remote elsewhere or added one (it can't write the
 folder's git config, but could set up a repository of its own) gets the
-next start to ask you first.
+next start to show the change ("remote origin: OLD → NEW, gets work") and
+ask you first. A credential from your global settings going to a host for
+the first time from this folder is said so. agbox follows a `.git` file only
+into the worktree or submodule it really is, never into another repository
+of yours.
 
 `agbox init` does this for you in one step, "Git remotes": it proposes a
-token for each HTTPS remote and, for an SSH remote, the key your ssh uses
-for that host when one of your agents holds it; take it with one key, change
-one remote, or give none. It asks for the tokens once `agbox.yaml` is
-written.
+token for each HTTPS remote and a new key for each SSH remote; take them
+with one key, change one remote, or give none. It asks for the tokens once
+`agbox.yaml` is written.
 
 ### Keeping the agent's login out of the sandbox
 

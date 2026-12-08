@@ -6,7 +6,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .. import approval, buildguard, docker, generate, gitguard, hiddenguard
+from .. import approval, buildguard, docker, generate, gitguard, gitrepos, hiddenguard
 from .. import config as cfg
 from ..errors import AgboxError
 from . import auth, domains, initialization, sandbox, token
@@ -58,7 +58,12 @@ def main(argv: list[str] | None = None) -> int:
                     f"agbox: warning: {cfg.OVERRIDE_NAME} takes a protection away: "
                     + approval.shown(risk)
                 )
-            approval.approve(config)
+            remotes = gitrepos.read(config.root)
+            for line in approval.pin_changes(
+                config, approval.remotes_text(config, remotes)
+            ):
+                print(f"agbox: approving: {approval.shown(line)}")
+            approval.approve(config, remotes=remotes)
             files, dirs, replaced = generate.covered(config)
             hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
             if config.image or config.services:

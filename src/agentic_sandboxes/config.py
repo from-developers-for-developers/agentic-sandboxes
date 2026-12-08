@@ -803,6 +803,12 @@ def _access(git: dict[str, Any], path: Path, auth: dict[str, Auth]) -> dict[str,
                 f"{path}: git.access: `{key}` uses `{name}`, which `auth` doesn't "
                 f"have ({', '.join(auth) or 'none'})"
             )
+        if key == EVERY_REMOTE and auth[name].token:
+            raise ConfigError(
+                f'{path}: git.access: `"*": {name}`: a token goes to the remotes '
+                "you name, not to every remote; name the remote (`origin: "
+                f"{name}`) or a pattern (`host/team/*: {name}`)"
+            )
         if (
             access_pattern(key)
             and key != EVERY_REMOTE

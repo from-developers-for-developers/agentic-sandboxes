@@ -196,7 +196,10 @@ def _set_up_ssh(
             ):
                 raise AgboxError(f"ssh-add could not add {choice.key_file}")
         elif choice.new_file is None:
-            key = sshkeys.create_in_onepassword(f"agbox: {name}")
+            title = f"agbox: {name}" + (
+                f" ({choice.for_remote})" if choice.for_remote else ""
+            )
+            key = sshkeys.create_in_onepassword(title)
             ui.done("made a new SSH key in 1Password (your default vault)")
             ui.note(
                 "1Password's SSH agent serves keys from your Personal/Private vault; "
@@ -218,7 +221,11 @@ def _set_up_ssh(
         ui.note(f"⚠ {error}; agbox.yaml gets no SSH key for it (add one to auth later)")
         return None
     if choice.key is None:
-        ui.write("   Its public key; add it where the agent should push:")
+        ui.write(
+            "   Its public key; add it on the host as a deploy key"
+            + (f" of {choice.for_remote}" if choice.for_remote else "")
+            + ", with write access:"
+        )
         ui.write(f"   {ui.accent(key.line)} {key.comment}".rstrip())
     return key
 

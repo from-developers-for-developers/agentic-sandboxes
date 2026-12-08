@@ -244,7 +244,7 @@ def test_the_rules_are_proposed_and_pointed_to(root: Path) -> None:
     assert (root / "CLAUDE.md").read_text() == "@AGBOX-RULES.md\n"
 
 
-def test_remotes_get_a_token_or_the_key_ssh_uses(root: Path) -> None:
+def test_remotes_get_a_token_or_a_new_key_never_yours(root: Path) -> None:
     for name, url in (
         ("origin", "git@github.com:me/app.git"),
         ("work", "https://git.example.com/team/app.git"),
@@ -273,11 +273,14 @@ def test_remotes_get_a_token_or_the_key_ssh_uses(root: Path) -> None:
         shown = [f"{r.name}  {r.shown}" for r in wizard._remote_repos(root)]
     assert "alias  git.example.com/team/other" in shown
     assert answers is not None
-    # HTTPS: a token; SSH: the key ssh uses there, when an agent holds it.
-    assert {c.remote.name: c.shown for c in answers.git} == {
-        "origin": "SSH key work@laptop (ssh-ed25519) in your SSH agent",
-        "work": "token, kept on this machine (auth `git`)",
-    }
+    # HTTPS: a token; SSH: a new key for that remote alone, never the key
+    # your ssh uses there (it may open every repository of yours).
+    new_key = "SSH key: a new one, ~/.ssh/agbox-app-{}; add its public key on the host"
+    shown = {c.remote.name: c.shown for c in answers.git}
+    assert shown["work"] == "token, kept on this machine (auth `git`)"
+    for name in ("origin", "alias"):
+        assert shown[name].startswith(new_key.format(name))
+    assert all(c.ssh is None or c.ssh.key is None for c in answers.git)
     assert "git        work → token, kept on this machine (auth `git`)" in ui.summary
 
 

@@ -190,3 +190,73 @@ def test_known_host_lines_come_from_your_known_hosts(tmp_path: Path) -> None:
     )
     ssh = Ssh("git", "git.example.com", 22, (str(known),))
     assert gitrepos.known_host_lines(ssh) == [f"git.example.com {public_key(b'k')}"]
+
+
+def _git(*args: str) -> None:
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "protocol.file.allow=always",
+            *args,
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_a_git_file_naming_another_repository_gives_no_remotes(tmp_path: Path) -> None:
+    other = tmp_path / "other"
+    _git("init", "-q", str(other))
+    _git(
+        "-C", str(other), "remote", "add", "origin", "https://example.com/private/x.git"
+    )
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / ".git").write_text(f"gitdir: {other / '.git'}\n")
+    assert gitrepos.remotes(folder) == []
+    assert "doesn't belong to this folder" in gitrepos.unreadable(folder)
+
+
+def test_a_fake_worktree_pointing_at_another_repository_gives_no_remotes(
+    tmp_path: Path,
+) -> None:
+    # A gitdir the agent wrote in the folder, its commondir another repo's.
+    other = tmp_path / "other"
+    _git("init", "-q", str(other))
+    _git(
+        "-C", str(other), "remote", "add", "origin", "https://example.com/private/x.git"
+    )
+    folder = tmp_path / "folder"
+    fake = folder / "fake"
+    fake.mkdir(parents=True)
+    (fake / "commondir").write_text(f"{other / '.git'}\n")
+    (fake / "gitdir").write_text(f"{folder / '.git'}\n")
+    (folder / ".git").write_text("gitdir: fake\n")
+    assert gitrepos.remotes(folder) == []
+
+
+def test_a_submodule_reads_its_own_git_directory(tmp_path: Path) -> None:
+    inner = tmp_path / "inner"
+    _git("init", "-q", str(inner))
+    _git("-C", str(inner), "commit", "-q", "--allow-empty", "-m", "x")
+    outer = tmp_path / "outer"
+    _git("init", "-q", str(outer))
+    _git("-C", str(outer), "submodule", "add", "-q", str(inner), "sub")
+    assert gitrepos.remotes(outer / "sub") == [("origin", str(inner))]
+    assert gitrepos.unreadable(outer / "sub") == ""
+
+
+def test_remotes_with_control_characters_are_left_out(tmp_path: Path) -> None:
+    _git("init", "-q", str(tmp_path))
+    config = tmp_path / ".git" / "config"
+    config.write_text(
+        config.read_text()
+        + '[remote "origin"]\n\turl = https://example.com/a/b.git\n'
+        + '[remote "evil"]\n\turl = https://example.com/\x1b[2Ja/b.git\n'
+    )
+    assert gitrepos.remotes(tmp_path) == [("origin", "https://example.com/a/b.git")]

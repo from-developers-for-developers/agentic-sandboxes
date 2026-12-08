@@ -20,11 +20,14 @@ import hashlib
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import yaml
 
 from .config import CONFIG_NAME, OVERRIDE_NAME, Config, ConfigError, config_home
+
+if TYPE_CHECKING:
+    from .gitrepos import Remote
 
 FILES = (CONFIG_NAME, OVERRIDE_NAME)
 # Container settings in agbox.local.yaml that take a protection away.
@@ -50,14 +53,42 @@ def approved_override(config: Config) -> Path | None:
     return path if path.is_file() else None
 
 
-def check(config: Config, interactive: bool | None = None) -> None:
-    """Return if the settings are approved; ask about changes; raise if refused.
-    Then the same for the URLs of the remotes `git.access` names."""
-    _check_settings(config, interactive)
-    _check_remotes(config, interactive)
+def check(
+    config: Config,
+    interactive: bool | None = None,
+    remotes: list[Remote] | None = None,
+) -> None:
+    """Return if the settings, and the remotes `git.access` gives a
+    credential, are approved; ask about changes; raise if refused. `remotes`:
+    the folder's, as read once for this start (read here without)."""
+    pins = remotes_text(config, remotes)
+    changes = pin_changes(config, pins)
+    if _settings_approved(config):
+        if not changes:
+            if _read_pins(config) is None:
+                _save_pins(config, pins)  # nothing to approve: no credential given
+            return
+        print(
+            "agbox: the remotes git.access gives a credential changed since you "
+            "approved them:",
+            file=sys.stderr,
+        )
+        _show_changes(changes)
+        confirm(interactive, "give the credentials to these remotes?")
+        _save_pins(config, pins)
+        return
+    _check_settings(config, interactive, changes)
+    _save_pins(config, pins)
 
 
-def _check_settings(config: Config, interactive: bool | None) -> None:
+def _settings_approved(config: Config) -> bool:
+    folder = store(config)
+    return folder.exists() and _current(config) == _read(folder)
+
+
+def _check_settings(
+    config: Config, interactive: bool | None, changes: list[str]
+) -> None:
     folder = store(config)
     current = _current(config)
     if not folder.exists():
@@ -76,13 +107,11 @@ def _check_settings(config: Config, interactive: bool | None) -> None:
                     f"--- {name}\n"
                     + "".join(f"  {shown(line)}\n" for line in text.splitlines())
                 )
-        _show_remotes(config)
+        _show_changes(changes)
         _confirm_risks(current[OVERRIDE_NAME], interactive)
-        approve(config, git=False)
+        approve(config, git=False, pins=False)
         return
     approved = _read(folder)
-    if current == approved:
-        return
     print(
         "agbox: the sandbox settings changed since you last approved them:",
         file=sys.stderr,
@@ -98,9 +127,9 @@ def _check_settings(config: Config, interactive: bool | None) -> None:
             )
             sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
             sys.stderr.write("\n")
-    _show_remotes(config)
+    _show_changes(changes)
     _confirm_risks(current[OVERRIDE_NAME], interactive)
-    approve(config, git=False)
+    approve(config, git=False, pins=False)
 
 
 def _confirm_risks(override: str | None, interactive: bool | None) -> None:
@@ -258,17 +287,24 @@ def confirm(interactive: bool | None, question: str | None = None) -> None:
         raise ConfigError("not started; the settings were not approved")
 
 
-def approve(config: Config, git: bool = True) -> None:
+def approve(
+    config: Config,
+    git: bool = True,
+    pins: bool = True,
+    remotes: list[Remote] | None = None,
+) -> None:
     """Store the settings as they were loaded into `config` as approved and,
-    with `git`, what git in the folder would run as it is now (see gitguard).
-    Approving a settings change at a start leaves git out: gitguard shows and
-    asks about its own changes."""
+    with `git`, what git in the folder would run as it is now (see gitguard);
+    with `pins`, the remotes git.access gives a credential, as they are now
+    (`remotes`, read here without). Approving a settings change at a start
+    leaves git out: gitguard shows and asks about its own changes."""
     from . import gitguard
 
     folder = store(config)
     if git:
         gitguard.save(folder, gitguard.findings(config.root))
-    _save_remotes(config)
+    if pins:
+        _save_pins(config, remotes_text(config, remotes))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "path").write_text(str(config.config_dir) + "\n", encoding="utf-8")
     for name, text in _current(config).items():
@@ -295,74 +331,104 @@ def _read(folder: Path) -> dict[str, str | None]:
     }
 
 
-# ---- the remotes git.access names
+# ---- the remotes git.access gives a credential
 #
-# `git.access` gives a credential to a remote by its name, and the URL behind
-# the name is in the folder's git config: an agent that moved .git aside and
-# wrote its own could point the name elsewhere. Each such remote's URLs are
-# kept when you approve the settings; a change is asked about like any other.
+# `git.access` gives a credential to a remote by its name, to the remotes a
+# pattern matches, or ("*", SSH keys only) to every remote; the URLs are in
+# the folder's git config, and an agent that moved .git aside and wrote its
+# own could point them elsewhere. So every remote that gets a credential is
+# kept, with its URL, when you approve the settings ("pinned"), and any new
+# or changed one is shown and asked about before a start.
 
 
-def _remotes_store(config: Config) -> Path:
+def _pins_store(config: Config) -> Path:
     key = hashlib.sha256(str(config.root).encode()).hexdigest()[:16]
     return config_home() / "approved-remotes" / key
 
 
-def remotes_text(config: Config) -> str:
-    """The URLs of the remotes `git.access` names, one line each."""
-    from . import gitrepos
-    from .config import access_pattern
+def remotes_text(config: Config, remotes: list[Remote] | None = None) -> str:
+    """Each remote that gets a credential: "name<TAB>url<TAB>auth" lines."""
+    from . import access, gitrepos
 
-    named = {k: v for k, v in config.git_access.items() if not access_pattern(k)}
-    if not named:
+    if not config.git_access:
         return ""
-    urls: dict[str, list[str]] = {}
-    for name, url in gitrepos.remotes(config.root):
-        urls.setdefault(name, []).append(url)
+    if remotes is None:
+        remotes = gitrepos.read(config.root)
     lines = []
-    for name, auth in sorted(named.items()):
-        for url in urls.get(name) or ["(no such remote)"]:
-            lines.append(f"{name} {url} -> {auth}")
-    return "".join(line + "\n" for line in lines)
+    for remote in remotes:
+        name = access.credential(remote, config.git_access)
+        if name is not None:
+            line = f"{remote.name}\t{remote.url}\t{name}"
+            if line not in lines:
+                lines.append(line)
+    return "".join(line + "\n" for line in sorted(lines))
 
 
-def _show_remotes(config: Config) -> None:
-    text = remotes_text(config)
-    if text:
-        sys.stderr.write(
-            "--- the remotes git.access names, as they are now\n"
-            + "".join(f"  {shown(line)}\n" for line in text.splitlines())
-        )
+def _parse_pins(text: str) -> set[tuple[str, str, str]]:
+    found = set()
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if len(parts) == 3:  # noqa: PLR2004
+            found.add((parts[0], parts[1], parts[2]))
+    return found
 
 
-def _save_remotes(config: Config) -> None:
-    path = _remotes_store(config)
+def _read_pins(config: Config) -> str | None:
+    path = _pins_store(config)
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def _save_pins(config: Config, text: str) -> None:
+    path = _pins_store(config)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(remotes_text(config), encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
+
+
+def pin_changes(config: Config, now: str) -> list[str]:
+    """What changed since the remotes were last approved, in words: "remote
+    origin: OLD → NEW, gets work"; for a credential of your global settings,
+    the first time it goes to a host from this folder. Empty when nothing."""
+    from .config import GLOBAL_SCOPE
+
+    before = _parse_pins(_read_pins(config) or "")
+    after = _parse_pins(now)
+    lines: list[str] = []
+    for name in sorted({n for n, _, _ in before | after}):
+        gone = sorted((u, a) for n, u, a in before - after if n == name)
+        for url, auth in sorted((u, a) for n, u, a in after - before if n == name):
+            if gone:
+                old, _ = gone.pop(0)
+                lines.append(f"remote {name}: {old} → {url}, gets {auth}")
+            else:
+                lines.append(f"remote {name}: {url} gets {auth} (new)")
+            entry = config.auth.get(auth)
+            host = _host(url)
+            known = {_host(u) for _, u, a in before if a == auth}
+            if entry is not None and entry.scope == GLOBAL_SCOPE and host not in known:
+                lines.append(
+                    f"  `{auth}` is from your global settings: its credential goes "
+                    f"to {host} for the first time from this folder"
+                )
+        for url, auth in gone:
+            lines.append(f"remote {name}: {url} no longer gets {auth}")
+    return lines
+
+
+def _host(url: str) -> str:
+    from . import gitrepos
+
+    repo = gitrepos.parse(url)
+    return repo.host if repo else url
+
+
+def _show_changes(changes: list[str]) -> None:
+    if changes:
+        sys.stderr.write(
+            "--- remotes that get a credential\n"
+            + "".join(f"  {shown(line)}\n" for line in changes)
+        )
 
 
 def forget_remotes(config: Config) -> None:
     """Drop the folder's approved remote URLs (`agbox reset --all`)."""
-    _remotes_store(config).unlink(missing_ok=True)
-
-
-def _check_remotes(config: Config, interactive: bool | None) -> None:
-    path = _remotes_store(config)
-    current = remotes_text(config)
-    approved = path.read_text(encoding="utf-8") if path.is_file() else None
-    if approved is None:
-        _save_remotes(config)  # nothing approved before: today's are yours
-        return
-    if current == approved:
-        return
-    print(
-        "agbox: a remote that git.access gives a credential points elsewhere "
-        "since you approved it:",
-        file=sys.stderr,
-    )
-    diff = difflib.unified_diff(
-        approved.splitlines(), current.splitlines(), "approved", "now", lineterm=""
-    )
-    sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
-    confirm(interactive, "give the credentials to these remotes?")
-    _save_remotes(config)
+    _pins_store(config).unlink(missing_ok=True)

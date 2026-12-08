@@ -44,12 +44,12 @@ def test_the_template_round_trips(tmp_path: Path) -> None:
         "claude",
         git_identity={"name": "A", "email": "a@example.com"},
         auth={"deploy": {"ssh": public_key(b"k")}, "bb": {"token": "stored"}},
-        access={"origin": "deploy", "*": "bb"},
+        access={"origin": "deploy", "bitbucket.org/team/*": "bb"},
     )
     config = cfg.load(root)
     assert config.git_identity == {"name": "A", "email": "a@example.com"}
     assert config.auth["deploy"].ssh == public_key(b"k")
-    assert config.git_access == {"origin": "deploy", "*": "bb"}
+    assert config.git_access == {"origin": "deploy", "bitbucket.org/team/*": "bb"}
 
 
 @pytest.mark.parametrize(
@@ -65,6 +65,8 @@ def test_the_template_round_trips(tmp_path: Path) -> None:
             "    example.com/a/../b: a\n",
             "not a repository",
         ),
+        # A token goes to the remotes you name, never to every remote.
+        ("  a:\n    token: stored\n", '    "*": a\n', "name the remote"),
     ],
 )
 def test_bad_auth_or_access_is_refused(

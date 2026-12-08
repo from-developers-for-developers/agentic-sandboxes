@@ -48,6 +48,13 @@ class TokenRoute:
         base = f"http://127.0.0.1:{GIT_PORT}/{self.host}"
         return f"{base}/{path if path is not None else self.path}"
 
+    @property
+    def specificity(self) -> tuple[int, int]:
+        """Which route wins for a repository two match, here and in the
+        proxy: one repository over the ones under a path, a longer path over
+        a shorter one."""
+        return (0 if self.under else 1, len(self.path))
+
 
 @dataclass(frozen=True)
 class SshHost:
@@ -149,11 +156,17 @@ def plan(
         if (to, prefix) not in setup.rewrites:
             setup.rewrites.append((to, prefix))
 
-    def token_route(entry: Auth, host: str, path: str, under: bool) -> TokenRoute:
-        route = TokenRoute(host, path, under, token_for(entry))
-        if route not in setup.tokens:
-            setup.tokens.append(route)
-        return route
+    # One route per repository or path; a remote's own credential (its
+    # name, or the most specific pattern it matches) replaces a pattern's.
+    routes: dict[tuple[str, str, bool], TokenRoute] = {}
+
+    def token_route(
+        entry: Auth, host: str, path: str, under: bool, own: bool = False
+    ) -> TokenRoute:
+        key = (host, path, under)
+        if own or key not in routes:
+            routes[key] = TokenRoute(host, path, under, token_for(entry))
+        return routes[key]
 
     # Patterns first: a remote's own rule, written after, is longer and wins.
     for key, name in config.git_access.items():
@@ -178,8 +191,13 @@ def plan(
                 )
                 continue
             alias = ssh_host(ssh, key_number(name))
-            to = f"ssh://{alias}/{base}"
+            # An SCP-style path stays relative to the user's home there.
+            rewrite(f"{ssh.user}@{alias}:{base}", f"git@{found.host}:{base}")
+            rewrite(
+                f"ssh://{ssh.user}@{alias}/{base}", f"ssh://git@{found.host}/{base}"
+            )
             host_key(ssh)
+            continue
         rewrite(to, f"git@{found.host}:{base}")
         rewrite(to, f"ssh://git@{found.host}/{base}")
     every = config.git_access.get(EVERY_REMOTE)
@@ -190,6 +208,17 @@ def plan(
         chosen = credential(remote, config.git_access)
         given = config.auth.get(chosen) if chosen else None
         ssh = remote.ssh
+        if remote.has_password:
+            # Its password would land in the sandbox's git config: left as it
+            # is (it is in the folder's git config already).
+            setup.warnings.append(
+                f"remote {remote.name}: its URL holds a password; agbox leaves it "
+                "alone. Better: remove it (git remote set-url) and give the remote "
+                "a credential in git.access"
+            )
+            continue
+        if given is not None and (remote.ssh is not None or given.token):
+            _warn_siblings(setup, remote)
         if given is not None and given.token:
             if remote.repo is None:
                 setup.warnings.append(
@@ -197,7 +226,9 @@ def plan(
                     "send a token with"
                 )
                 continue
-            route = token_route(given, remote.repo.host, remote.repo.path, False)
+            route = token_route(
+                given, remote.repo.host, remote.repo.path, False, own=True
+            )
             to = route.endpoint(remote.repo.path + ".git")
             for prefix in [*_usual_spellings(remote.repo), remote.url]:
                 rewrite(to, prefix)
@@ -213,11 +244,29 @@ def plan(
             continue
         if given is not None:
             alias = ssh_host(ssh, key_number(given.name))
-            rewrite(f"ssh://{alias}/{remote.path}", remote.url)
+            to = (
+                f"{ssh.user}@{alias}:{remote.path}"
+                if remote.scp
+                else f"ssh://{ssh.user}@{alias}/{remote.path}"
+            )
+            rewrite(to, remote.url)
         elif gitrepos.differs(remote.url, ssh):
-            rewrite(ssh.url(remote.path), remote.url)
+            _warn_siblings(setup, remote)
+            rewrite(ssh.url(remote.path, remote.scp), remote.url)
         host_key(ssh)
+    setup.tokens = sorted(
+        routes.values(), key=lambda route: route.specificity, reverse=True
+    )
     return setup
+
+
+def _warn_siblings(setup: Setup, remote: Remote) -> None:
+    if remote.catches_siblings:
+        setup.warnings.append(
+            f"remote {remote.name}: its URL has no .git, so git would also send "
+            "repositories whose name starts the same there; on this machine: "
+            f"git remote set-url {remote.name} {remote.url.rstrip('/')}.git"
+        )
 
 
 def _usual_spellings(repo: Repo) -> list[str]:

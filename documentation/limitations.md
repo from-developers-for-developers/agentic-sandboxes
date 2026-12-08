@@ -130,11 +130,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **A token covers what its pattern names.** A `git.access` pattern such as
   `git.example.com/team/*` lets the agent fetch and push every repository
   under that path with the token, whether or not the folder has a remote for
-  it; a remote's own name covers that repository alone.
-- **The first start pins the remotes as they are.** The URLs behind the
-  remote names in `git.access` are recorded when you approve the settings,
-  or at the first start after this was added; a remote changed before that
-  is taken as yours.
+  it (one it clones itself, too); a remote's own name covers that
+  repository alone. The pins below cover the folder's remotes, not that.
+- **Remotes are pinned from when you approve them.** Every remote that gets
+  a credential is recorded with its URL when you approve the settings, and
+  a new or changed one is asked about; what the folder's git config said
+  before you first approved it is taken as yours.
 - **The agent's login can be used while it runs.** By default the login is
   stored in the sandbox, where the agent can read it. With
   `agent_login: host` the token stays out of its reach, but the agent
@@ -151,13 +152,22 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   submodules on other URLs don't go through the git port. Remotes are read
   from the folder's git config at each start; the agent can't change that
   file in the sandbox, but could move the whole `.git` folder aside and
-  write its own: its remotes then get only the tokens stored for this
-  folder.
+  write its own: a remote that would get a credential that way is shown and
+  asked about before the next start. A URL that carries a password
+  (`https://user:secret@…`) is left alone: the password is in the folder's
+  git config already, readable by the agent.
+- **A remote without `.git` catches its siblings.** git sends URLs by prefix,
+  so a remote written `…/team/app` also takes `…/team/app-docs` where it
+  goes: to the git port (which refuses it) or to its SSH key. agbox warns at
+  start with the `git remote set-url` command that adds `.git`.
 - **SSH remotes follow your ssh config for their host, not all of it.** An
   alias's host name, user and port are used, and the host's key comes from
   your `known_hosts`; other settings (`ProxyJump`, `IdentityFile`) are not
   carried over. A port other than 22 or 443 needs `agbox allow HOST:PORT`
-  with strict outbound.
+  with strict outbound. To resolve a remote's host, agbox runs `ssh -G` on
+  your machine with the host name from the folder's git config (letters,
+  digits, `.`, `_` and `-` only): a `Match exec` in your ssh config runs
+  then, with that name.
 - **The container shares the host's kernel.** A kernel or container runtime
   vulnerability is outside what agbox can contain; a microVM-based sandbox
   isolates more.

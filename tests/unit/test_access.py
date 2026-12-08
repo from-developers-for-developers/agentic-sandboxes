@@ -78,8 +78,8 @@ def test_each_ssh_remote_gets_its_own_host_and_key(tmp_path: Path) -> None:
         ("agbox-1", "github.com", 1),
         ("agbox-2", "github.com", 2),
     ]
-    assert ("ssh://agbox-1/me/app.git", origin.url) in setup.rewrites
-    assert ("ssh://agbox-2/me/docs.git", docs.url) in setup.rewrites
+    assert ("git@agbox-1:me/app.git", origin.url) in setup.rewrites
+    assert ("git@agbox-2:me/docs.git", docs.url) in setup.rewrites
     assert setup.known_hosts == [f"github.com {public_key(b'h')}"]  # once
 
 
@@ -88,14 +88,14 @@ def test_an_alias_reaches_its_host_with_the_key(tmp_path: Path) -> None:
     work = remote("work", "git@work-git:team/app.git")
     setup = plan(config, [work])
     assert setup.hosts[0].hostname == "git.example.com"
-    assert setup.rewrites == [("ssh://agbox-1/team/app.git", work.url)]
+    assert setup.rewrites == [("git@agbox-1:team/app.git", work.url)]
 
 
 def test_an_alias_without_access_is_still_written_out(tmp_path: Path) -> None:
     config = config_with(tmp_path, {}, {})
     work = remote("work", "git@work-git:team/app.git")
     setup = plan(config, [work], host_keys=lambda ssh: [])
-    assert setup.rewrites == [("ssh://git@git.example.com/team/app.git", work.url)]
+    assert setup.rewrites == [("git@git.example.com:team/app.git", work.url)]
     assert setup.unknown_hosts == ["git.example.com"]
 
 
@@ -122,7 +122,7 @@ def test_every_remote_and_patterns(tmp_path: Path) -> None:
     bb = remote("bb", "git@bitbucket.org:team/app.git")
     setup = plan(config, [origin, bb])
     assert setup.every_host == [1]  # "*": an SSH key for every host
-    assert ("ssh://agbox-1/me/app.git", origin.url) in setup.rewrites
+    assert ("git@agbox-1:me/app.git", origin.url) in setup.rewrites
     texts = [r.text for r in setup.tokens]
     assert "bitbucket.org/team/*" in texts
     under = "http://127.0.0.1:3130/bitbucket.org/team/"
@@ -219,3 +219,81 @@ def test_the_used_entries_in_order(tmp_path: Path) -> None:
 def test_an_unused_project_has_no_setup(tmp_path: Path) -> None:
     config = cfg.load(project(tmp_path))
     assert plan(config, []) == access.Setup()
+
+
+def test_the_most_specific_token_wins_in_plan_and_proxy(tmp_path: Path) -> None:
+    from agentic_sandboxes import sandbox_proxy
+
+    config = config_with(
+        tmp_path,
+        {"wide": {"token": "stored"}, "narrow": {"token": "stored"}},
+        {"github.com/*": "wide", "github.com/team/*": "wide", "origin": "narrow"},
+    )
+    origin = remote("origin", "https://github.com/team/app.git")
+    assert access.credential(origin, config.git_access) == "narrow"
+    setup = plan(config, [origin])
+    # One repository first, then the longer path: the order the proxy reads.
+    assert [r.text for r in setup.tokens] == [
+        "github.com/team/app",
+        "github.com/team/*",
+        "github.com/*",
+    ]
+
+    class Handler(sandbox_proxy.GitHandler):
+        repos = tuple(reversed([(r.host, r.path, r.under) for r in setup.tokens]))
+        tokens = {(r.host, r.path, r.under): r.secret for r in setup.tokens}
+
+    handler = Handler.__new__(Handler)
+    assert handler.route("GET", "/github.com/team/app.git/info/refs") == (
+        "github.com",
+        "x-token-auth:token-of-narrow",
+    )
+    assert handler.route("GET", "/github.com/team/x.git/info/refs") == (
+        "github.com",
+        "x-token-auth:token-of-wide",
+    )
+
+
+def test_ssh_paths_keep_their_form(tmp_path: Path) -> None:
+    config = config_with(tmp_path, KEYS, {"scp": "deploy", "abs": "other"})
+    scp = remote("scp", "git@git.example.com:projects/app.git")
+    absolute = remote("abs", "ssh://git@git.example.com/srv/git/app.git")
+    setup = plan(config, [scp, absolute])
+    # SCP-style: relative to the user's home there; ssh://: absolute.
+    assert ("git@agbox-1:projects/app.git", scp.url) in setup.rewrites
+    assert ("ssh://git@agbox-2/srv/git/app.git", absolute.url) in setup.rewrites
+
+
+def test_an_aliased_scp_remote_on_another_port_keeps_its_home_path() -> None:
+    ssh = Ssh("git", "git.example.com", 2222)
+    assert ssh.url("projects/app.git", scp=True) == (
+        "ssh://git@git.example.com:2222/~/projects/app.git"
+    )
+    assert (
+        ssh.url("projects/app.git") == "ssh://git@git.example.com:2222/projects/app.git"
+    )
+    assert (
+        Ssh("git", "h.example", 22).url("a/b.git", scp=True) == "git@h.example:a/b.git"
+    )
+
+
+def test_a_url_with_a_password_is_left_alone(tmp_path: Path) -> None:
+    config = config_with(tmp_path, {"bb": {"token": "stored"}}, {"bb": "bb"})
+    bb = remote("bb", "https://me:hunter2-fake@bitbucket.org/team/app.git")
+    setup = plan(config, [bb])
+    assert setup.rewrites == []
+    assert setup.tokens == []
+    assert any("holds a password" in w for w in setup.warnings)
+    assert not any("hunter2" in w for w in setup.warnings)
+
+
+def test_a_remote_without_git_suffix_is_warned_about(tmp_path: Path) -> None:
+    config = config_with(tmp_path, KEYS, {"origin": "deploy"})
+    origin = remote("origin", "git@github.com:team/app")
+    setup = plan(config, [origin])
+    assert any(
+        "git remote set-url origin git@github.com:team/app.git" in w
+        for w in setup.warnings
+    )
+    plain = remote("plain", "git@github.com:team/app.git")
+    assert plan(config, [plain]).warnings == []

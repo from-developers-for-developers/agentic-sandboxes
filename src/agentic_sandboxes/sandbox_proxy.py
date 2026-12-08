@@ -872,6 +872,9 @@ class GitHandler(TokenHandler):
         if len(segments) >= 2 and all(  # noqa: PLR2004
             GIT_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments
         ):
+            # The most specific entry wins, as in agbox (access.TokenRoute):
+            # one repository over a path, a longer path over a shorter one.
+            best = None
             for entry in self.repos:
                 entry_host, entry_path, under = entry
                 if host != entry_host:
@@ -879,7 +882,11 @@ class GitHandler(TokenHandler):
                 if (not under and repo == entry_path) or (
                     under and (not entry_path or repo.startswith(entry_path + "/"))
                 ):
-                    return host, self.tokens[entry]
+                    rank = (0 if under else 1, len(entry_path))
+                    if best is None or rank > best[0]:
+                        best = (rank, entry)
+            if best is not None:
+                return host, self.tokens[best[1]]
         self.log_blocked(f"{host}/{rest} (git port)")
         self.reply(
             403,

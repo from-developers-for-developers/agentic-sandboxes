@@ -76,6 +76,7 @@ class SshChoice:
     key: sshkeys.PublicKey | None = None  # None: a new key, made when writing
     key_file: Path | None = None  # its private key, to `ssh-add` first
     new_file: Path | None = None  # where a new key file goes (else 1Password)
+    for_remote: str = ""  # a new key made for this remote alone
 
 
 @dataclass(frozen=True)
@@ -89,6 +90,11 @@ class GitChoice:
 
     @property
     def shown(self) -> str:
+        if self.ssh is not None and self.ssh.key is None:
+            return (
+                f"SSH key: a new one, {self.ssh.label}; add its public key on the "
+                "host (as a deploy key)"
+            )
         if self.ssh is not None:
             return f"SSH key {self.ssh.label}"
         if self.token:
@@ -553,20 +559,32 @@ def _git_remotes(
 
 
 def _proposed(remote: gitrepos.Remote, context: Context) -> GitChoice:
-    """HTTPS: a token. SSH: the key your ssh uses for the host there, if an
-    agent here holds it; else nothing yet."""
+    """HTTPS: a token. SSH: a new key for this remote alone (in 1Password if
+    you use it, else in ~/.ssh), never one of yours you use elsewhere: those
+    are under "Change one"."""
     if remote.ssh is None:
         if remote.url.startswith("https://") and remote.repo is not None:
             return GitChoice(remote, token=True)
         return GitChoice(remote)
-    for name in remote.ssh.identity_files:
-        public = Path(name).expanduser().with_name(Path(name).name + ".pub")
-        for key in sshkeys.key_files_at(public):
-            for agent, keys in context.ssh_agents:
-                if any(k.fingerprint == key.fingerprint for k in keys):
-                    label = f"{_key_label(key)} in {agent.name}"
-                    return GitChoice(remote, SshChoice(label, agent, key))
-    return GitChoice(remote)
+    return GitChoice(remote, _new_key(remote, context))
+
+
+def _new_key(remote: gitrepos.Remote, context: Context) -> SshChoice | None:
+    """A new key for one remote: hosts take a deploy key for one repository."""
+    agents = [agent for agent, _ in context.ssh_agents]
+    onepassword = next((a for a in agents if a.name == sshkeys.ONEPASSWORD), None)
+    usual = next((a for a in agents if a.name == sshkeys.YOUR_AGENT), None)
+    project = f"{context.root.name}-{remote.name}"
+    if onepassword and sshkeys.onepassword_cli():
+        return SshChoice(
+            f"in 1Password (agbox: {project})", onepassword, for_remote=remote.name
+        )
+    if usual:
+        path = sshkeys.new_key_path(project)
+        return SshChoice(
+            f"~/.ssh/{path.name}", usual, new_file=path, for_remote=remote.name
+        )
+    return None
 
 
 def _change(ui: UI, choice: GitChoice, context: Context) -> GitChoice:

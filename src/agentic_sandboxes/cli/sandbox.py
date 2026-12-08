@@ -97,14 +97,19 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     """Everything before a sandbox starts: approved settings, an up-to-date
     image, services connected, files generated. Returns the compose file."""
     docker.require_docker()
-    approval.check(config)
+    # Read once: what is approved is what the sandbox gets.
+    remotes = gitrepos.read(config.root)
+    problem = gitrepos.unreadable(config.root)
+    if problem:
+        print(f"agbox: warning: {approval.shown(problem)}", file=sys.stderr)
+    approval.check(config, remotes=remotes)
     gitguard.check(config, approval.store(config))
     buildguard.check(config, approval.store(config))
     files, dirs, replaced = generate.covered(config)
     hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
     # Before a build: a missing token stops the start at once.
     token = _token(config, agent)
-    git = _git(config)
+    git = _git(config, remotes)
     reason = _outdated(config, agent)
     if reason:
         print(
@@ -143,7 +148,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
             networks, project, config.root, [*files, *dirs, *replaced]
         ),
     ]:
-        print(f"agbox: warning: {warning}", file=sys.stderr)
+        print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
     return compose
 
 
@@ -160,7 +165,7 @@ def _token(config: cfg.Config, agent: Agent) -> str | None:
     return token
 
 
-def _git(config: cfg.Config) -> access.Setup:
+def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
     """What the folder's remotes get in the sandbox, worked out on this
     machine at each start (see access.py). A token not stored yet is asked
     for in a terminal; an SSH key in no agent can be added to yours. Stops
@@ -172,7 +177,7 @@ def _git(config: cfg.Config) -> access.Setup:
             tokens[entry.name] = auth.token(entry) or _ask_token(entry)
     git = access.plan(
         config,
-        gitrepos.read(config.root),
+        remotes,
         lambda entry: tokens[entry.name],
         reachable=lambda host: not strict or outbound.reaches(config, host),
     )
@@ -193,7 +198,8 @@ def _git(config: cfg.Config) -> access.Setup:
         git.agent_socket = found.socket
     for name in git.unknown_hosts:
         print(
-            f"agbox: warning: your known_hosts has no key for {name}, so ssh in "
+            f"agbox: warning: your known_hosts has no key for {approval.shown(name)}, "
+            "so ssh in "
             "the sandbox will refuse it; connect to it once on this machine "
             "(`git fetch`), then start again",
             file=sys.stderr,

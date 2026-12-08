@@ -338,3 +338,25 @@ def test_a_start_without_a_stored_token_and_no_terminal_says_what_to_run(
         assert agbox(root) == 1
     outdated.assert_not_called()
     assert "run `agbox auth set gh` on this machine" in capsys.readouterr().err
+
+
+def test_agbox_approve_shows_what_changed_in_the_remotes(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+
+    from agentic_sandboxes import approval
+
+    _remote(root, "origin", "https://example.com/team/app.git")
+    _auth(root, "  bb:\n    token: stored\n", "    origin: bb\n")
+    approval.approve(cfg.load(root))
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "set-url", "origin", "https://x.test/y.git"],
+        check=True,
+    )
+    assert agbox(root, "approve") == 0
+    out = capsys.readouterr().out
+    assert (
+        "approving: remote origin: https://example.com/team/app.git → "
+        "https://x.test/y.git, gets bb"
+    ) in out

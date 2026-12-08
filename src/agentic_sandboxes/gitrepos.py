@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,9 +71,14 @@ class Ssh:
     known_hosts_files: tuple[str, ...] = ()
     identity_files: tuple[str, ...] = ()  # the keys your ssh offers there
 
-    def url(self, path: str) -> str:
+    def url(self, path: str, scp: bool = False) -> str:
+        """The URL for `path` on this host. An SCP-style path (`scp`) is
+        relative to the user's home there: kept so, as `user@host:path`, or
+        `ssh://user@host:port/~/path` when a port must be named."""
+        if scp and self.port == SSH_PORT:
+            return f"{self.user}@{self.hostname}:{path}"
         port = f":{self.port}" if self.port != SSH_PORT else ""
-        return f"ssh://{self.user}@{self.hostname}{port}/{path}"
+        return f"ssh://{self.user}@{self.hostname}{port}/{'~/' if scp else ''}{path}"
 
     @property
     def known_hosts_name(self) -> str:
@@ -88,6 +94,20 @@ class Remote:
     repo: Repo | None  # the repository, by its HTTPS address
     ssh: Ssh | None = None  # an SSH URL's host, resolved
     path: str = ""  # an SSH URL's path, as written
+    scp: bool = False  # written as [user@]host:path, its path relative
+
+    @property
+    def has_password(self) -> bool:
+        """Whether the URL carries a password (https://user:secret@host/…)."""
+        authority = self.url.partition("://")[2].partition("/")[0]
+        return "@" in authority and ":" in authority.rpartition("@")[0]
+
+    @property
+    def catches_siblings(self) -> bool:
+        """Whether git, which rewrites by prefix, would also send repositories
+        whose name starts like this one's (`app` takes `app-docs`) where this
+        remote's URL goes: a URL without `.git`."""
+        return self.repo is not None and not self.url.rstrip("/").endswith(".git")
 
     @property
     def shown(self) -> str:
@@ -258,43 +278,95 @@ def remote(name: str, url: str, resolve: Resolver | None = None) -> Remote:
         return Remote(name, url, parse(url))
     repo_path = _path(path)
     repo = Repo(https_host(ssh.hostname), repo_path) if repo_path else None
-    return Remote(name, url, repo, ssh, path.lstrip("/"))
+    scp = not url.strip().startswith("ssh://")
+    return Remote(name, url, repo, ssh, path if scp else path.lstrip("/"), scp)
 
 
-def _config_file(root: Path) -> Path | None:
-    """The folder's git config file: .git/config, or, where .git is a file
-    (a worktree, a submodule), the config of the git directory it names,
-    the main one's for a worktree."""
-    dot_git = root / ".git"
-    if dot_git.is_symlink():
+def _line(path: Path) -> str | None:
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError):
         return None
+    return lines[0].strip() if lines else None
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    return path == folder or folder in path.parents
+
+
+def _git_config(root: Path) -> tuple[Path | None, str]:
+    """The folder's git config file, and why there is none ("" when the
+    folder simply has no git). Where .git is a file (a worktree, a
+    submodule), the git directory it names is followed only when it belongs
+    to this folder: inside it (the agent's own, like a .git folder), a
+    worktree of a repository whose `worktrees/NAME/gitdir` names this
+    folder's .git, or a submodule's git directory whose `core.worktree` is
+    this folder. Never another repository of yours an agent named."""
+    dot_git = root / ".git"
+    real = root.resolve()
+    if dot_git.is_symlink():
+        return None, ".git is a link; its remotes are not read"
     if dot_git.is_dir():
         gitdir = dot_git
     elif dot_git.is_file():
-        try:
-            first = dot_git.read_text(encoding="utf-8").splitlines()[:1]
-        except (OSError, UnicodeDecodeError):
-            return None
-        if not first or not first[0].startswith("gitdir: "):
-            return None
-        gitdir = (root / first[0][len("gitdir: ") :].strip()).resolve()
-        common = gitdir / "commondir"
-        if common.is_file():
-            try:
-                text = common.read_text(encoding="utf-8").strip()
-            except (OSError, UnicodeDecodeError):
-                return None
-            gitdir = (gitdir / text).resolve()
+        first = _line(dot_git)
+        if not first or not first.startswith("gitdir: "):
+            return None, ".git is a file that names no git directory"
+        gitdir = (root / first[len("gitdir: ") :]).resolve()
+        refused = (
+            f".git names {gitdir}, a git directory that doesn't belong to this "
+            "folder; its remotes are not read"
+        )
+        common_text = _line(gitdir / "commondir")
+        if common_text is not None:  # a worktree
+            common = (gitdir / common_text).resolve()
+            if not _inside(common, real):
+                back = _line(gitdir / "gitdir")
+                points_back = back is not None and (
+                    (gitdir / back).resolve() == (real / ".git")
+                )
+                if gitdir.parent != common / "worktrees" or not points_back:
+                    return None, refused
+            gitdir = common
+        elif not _inside(gitdir, real):  # a submodule
+            worktree = _config_value(gitdir / "config", "core.worktree")
+            if worktree is None or (gitdir / worktree).resolve() != real:
+                return None, refused
     else:
-        return None
+        return None, ""
     config = gitdir / "config"
-    return config if config.is_file() and not config.is_symlink() else None
+    if not config.is_file() or config.is_symlink():
+        return None, ""
+    return config, ""
+
+
+def _config_value(path: Path, key: str) -> str | None:
+    if not path.is_file() or path.is_symlink():
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "config", "--file", str(path), "--no-includes", "--get", key],
+            capture_output=True,
+            text=True,
+            env={**os.environ, "GIT_CONFIG_NOSYSTEM": "1"},
+            check=False,
+        )
+    except OSError:
+        return None
+    value = result.stdout.strip()
+    return value if result.returncode == 0 and value else None
+
+
+def unreadable(root: Path) -> str:
+    """Why the folder's remotes can't be read, to warn at start; "" when they
+    can, or the folder has no git."""
+    return _git_config(root)[1]
 
 
 def remotes(root: Path) -> list[tuple[str, str]]:
     """(name, url) of the folder's git remotes, push URLs too, read from its
     git config as a file: no includes, nothing git would run."""
-    config = _config_file(root)
+    config, _ = _git_config(root)
     if config is None:
         return []
     try:
@@ -319,9 +391,17 @@ def remotes(root: Path) -> list[tuple[str, str]]:
     for line in result.stdout.splitlines():
         key, _, url = line.partition(" ")
         name = key[len("remote.") :].rsplit(".", 1)[0]
+        # Control characters (an escape sequence, a tab) make no git URL or
+        # remote name, and could redraw what agbox prints: left out.
+        if _control(name + url):
+            continue
         if name and url and (name, url) not in found:
             found.append((name, url))
     return found
+
+
+def _control(text: str) -> bool:
+    return any(unicodedata.category(c)[0] == "C" for c in text)
 
 
 def read(root: Path, resolve: Resolver | None = None) -> list[Remote]:

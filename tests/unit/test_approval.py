@@ -209,7 +209,7 @@ def test_a_risky_override_is_named_before_the_question(
     assert "without those protections" in asked.call_args[0][0]
 
 
-# ---- the remotes git.access names
+# ---- the remotes git.access gives a credential
 
 
 def _remote(root: Path, name: str, url: str) -> None:
@@ -220,28 +220,35 @@ def _remote(root: Path, name: str, url: str) -> None:
     subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
 
 
-def _with_access(root: Path) -> cfg.Config:
+def _set_url(root: Path, name: str, url: str) -> None:
+    import subprocess
+
+    subprocess.run(["git", "-C", str(root), "remote", "set-url", name, url], check=True)
+
+
+def _with_access(root: Path, access: str = "    origin: bb\n") -> cfg.Config:
     edit_config(root, "auth: {}\n", "auth:\n  bb:\n    token: stored\n")
-    edit_config(root, "  access: {}\n", "  access:\n    origin: bb\n")
+    edit_config(root, "  access: {}\n", "  access:\n" + access)
     return cfg.load(root)
 
 
-def test_a_remote_pointed_elsewhere_is_asked_about(root: Path) -> None:
-    import subprocess
-
+def test_a_remote_pointed_elsewhere_is_asked_about(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     _remote(root, "origin", "https://example.com/team/app.git")
     config = _with_access(root)
     approval.approve(config)
-    assert "origin https://example.com/team/app.git -> bb" in (
-        approval.remotes_text(config)
+    assert approval.remotes_text(config) == (
+        "origin\thttps://example.com/team/app.git\tbb\n"
     )
     approval.check(config, interactive=False)  # unchanged
-    subprocess.run(
-        ["git", "-C", str(root), "remote", "set-url", "origin", "https://evil.test/x"],
-        check=True,
-    )
+    _set_url(root, "origin", "https://evil.test/x.git")
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
+    assert (
+        "remote origin: https://example.com/team/app.git → https://evil.test/x.git, "
+        "gets bb"
+    ) in capsys.readouterr().err
     with (
         mock.patch("builtins.input", return_value="n"),
         pytest.raises(cfg.ConfigError),
@@ -252,18 +259,78 @@ def test_a_remote_pointed_elsewhere_is_asked_about(root: Path) -> None:
     approval.check(config, interactive=False)  # approved now
 
 
-def test_remotes_git_access_doesnt_name_are_not_pinned(root: Path) -> None:
+@pytest.mark.parametrize(
+    "access", ["    example.com/team/*: bb\n", "    example.com/team/app: bb\n"]
+)
+def test_a_remote_a_pattern_gives_a_token_is_pinned_too(
+    root: Path, access: str
+) -> None:
+    # The agent moves .git aside and writes its own: a remote the pattern
+    # matches, or the same name elsewhere, is asked about.
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root, access)
+    approval.approve(config)
+    approval.check(config, interactive=False)
+    _remote(root, "evil", "https://example.com/team/app.git")  # a new name
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)
+
+
+def test_every_remote_with_an_ssh_key_is_pinned(root: Path) -> None:
+    from tests.helpers import public_key
+
+    _remote(root, "origin", "git@example.com:team/app.git")
+    edit_config(root, "auth: {}\n", f"auth:\n  k:\n    ssh: {public_key(b'k')}\n")
+    edit_config(root, "  access: {}\n", '  access:\n    "*": k\n')
+    config = cfg.load(root)
+    approval.approve(config)
+    _remote(root, "other", "git@elsewhere.example:x/y.git")
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)
+
+
+def test_without_pins_remotes_with_a_credential_are_asked_about(root: Path) -> None:
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root)
+    approval.approve(config, pins=False)  # settings approved, no pins yet
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)
+
+
+def test_an_unrelated_settings_change_shows_the_remote_change(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root)
+    approval.approve(config)
+    _set_url(root, "origin", "https://evil.test/x.git")
+    edit_config(root, "outbound: strict\n", "outbound: open\n")
+    with mock.patch("builtins.input", return_value="y"):
+        approval.check(cfg.load(root), interactive=True)
+    assert "https://example.com/team/app.git → https://evil.test/x.git" in (
+        capsys.readouterr().err
+    )
+
+
+def test_remotes_without_a_credential_are_not_pinned(root: Path) -> None:
     _remote(root, "origin", "https://example.com/team/app.git")
     _remote(root, "other", "https://example.com/team/other.git")
     config = _with_access(root)
     approval.approve(config)
-    import subprocess
-
-    subprocess.run(
-        ["git", "-C", str(root), "remote", "set-url", "other", "https://x.test/y"],
-        check=True,
-    )
+    _set_url(root, "other", "https://x.test/y")
     approval.check(config, interactive=False)
+
+
+def test_a_global_credential_going_to_a_new_host_is_said(root: Path) -> None:
+    import dataclasses
+
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root)
+    config.auth["bb"] = dataclasses.replace(config.auth["bb"], scope=cfg.GLOBAL_SCOPE)
+    changes = approval.pin_changes(config, approval.remotes_text(config))
+    assert changes[0] == "remote origin: https://example.com/team/app.git gets bb (new)"
+    assert "from your global settings" in changes[1]
+    assert "example.com for the first time" in changes[1]
 
 
 def test_reset_all_forgets_the_remotes(root: Path) -> None:
@@ -271,4 +338,4 @@ def test_reset_all_forgets_the_remotes(root: Path) -> None:
     config = _with_access(root)
     approval.approve(config)
     approval.forget_remotes(config)
-    assert approval._remotes_store(config).exists() is False
+    assert approval._pins_store(config).exists() is False
