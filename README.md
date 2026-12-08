@@ -20,7 +20,8 @@ agbox approve          # accept changed sandbox settings (and new git hooks/sett
 agbox allow laravel.com            # let the sandbox reach a domain (applies at once)
 agbox blocked          # what the running sandbox tried to reach and was refused
 agbox token set        # keep the agent's token on this machine (with agent_login: host)
-agbox token set git bitbucket.org  # a git host's token, for the repositories in git_repos
+agbox auth             # the credentials git may use (auth: in agbox.yaml) and whether each is ready
+agbox auth set NAME    # store a git token kept on this machine (also asked for at the first start)
 agbox reset            # stop this folder's sandboxes, remove its image and generated files (and an old .agbox/); --all: also the login and approvals
 ```
 
@@ -88,16 +89,15 @@ what it proposes from what it found, to take with one key or go through:
 - **services** it may reach: data services (mysql, postgres, redis, …)
   checked; or the whole network;
 - **internet**: strict (only listed domains, recommended) or open;
-- **git token** for the folder's remotes (`git_repos`): a token kept on
-  this machine that agbox adds for those repositories only; checked for
-  Bitbucket and for HTTPS remotes (GitHub and GitLab SSH remotes have deploy
-  keys, the next question). It asks for the token, saying where to make one;
-- **SSH key** the agent may push with, through your SSH agent (none by
-  default): a key your agents hold (your usual one, and 1Password, Bitwarden
-  or Secretive, found by their sockets), a key file in `~/.ssh` (added to
-  your agent), or a new key for this project only, made in 1Password (with
-  its `op` command) or in `~/.ssh`. Its public key goes in `agbox.yaml`;
-  add it where the agent should push, e.g. as a deploy key;
+- **git remotes**: each of the folder's remotes with the credential it
+  proposes: a token kept on this machine for an HTTPS remote, and for an SSH
+  remote a new key for that remote alone, made in 1Password (with its `op`
+  command) or in `~/.ssh`; its public key is shown, to add on the host as a
+  deploy key. Never one of your own keys by default: it may open every
+  repository of yours. Take them, change one, or give none. A changed remote
+  can get a key your agents hold (your usual one, and 1Password, Bitwarden or
+  Secretive, found by their sockets) or a key file in `~/.ssh` (added to your
+  agent). The tokens are asked for once `agbox.yaml` is written;
 - **hidden files**: `.env` and the defaults, plus secret-looking files it
   found (keys, `credentials.json`, JSON with a `private_key`), and your own
   patterns;
@@ -165,9 +165,10 @@ the next start.
   a case-sensitive APFS volume.
 - **Its own login**, kept in a Docker volume, so you sign in once per folder.
   Nothing from your own agent setup (`~/.claude`) goes in.
-- **Your git name and email**, so its commits are yours; optionally SSH for
-  pushing: a key file (`ssh_key`), or keys from your SSH agent
-  (`ssh_agent`), without the private key entering the sandbox.
+- **Your git name and email**, so its commits are yours; optionally a
+  credential for each git remote: an SSH key from your SSH agent, or a token
+  kept on your machine, neither of which enters the sandbox (see "Git and
+  credentials").
 - **An unprivileged user** with your user and group ids, so the files it
   creates belong to you.
 - **Your terminal's name**: `TERM`, `TERM_PROGRAM`, `COLORTERM` and
@@ -208,7 +209,7 @@ the next start.
 ### agbox.yaml
 
 An excerpt: the settings most folders use. `agbox init` writes all of them,
-with comments, including `outbound`, `git_identity` and `agent_settings`.
+with comments, including `outbound`, `git.identity` and `agent_settings`.
 
 ```yaml
 agents: [claude]
@@ -219,9 +220,13 @@ image:                 # empty: Debian slim + the agent's CLI
 services: [mysql]      # reach only these services of the folder's compose stack
 network:               # or a whole network, e.g. myapp_default
 host_access: false     # true: also reach this machine and the local network
-ssh_key:               # a key limited to the repos the agent may push to
-ssh_agent: []          # or: public keys of your SSH agent it may use, e.g.
-                       # [~/.ssh/github-deploy.pub]; see "SSH through your agent"
+
+auth:                  # credentials, by a name of your choice; see "Git and credentials"
+  deploy:
+    ssh: ~/.ssh/app_deploy.pub   # a key your SSH agent holds
+git:
+  access:              # which credential each remote uses
+    origin: deploy
 
 hidden:                # .gitignore-like: no "/" = any depth, trailing "/" = folders
   - .env
@@ -241,53 +246,81 @@ install:               # shell commands, run as root while building the image
   - PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install some-tool==$TOOL_VERSION
 ```
 
-### SSH through your agent
+### Git and credentials
 
-`ssh_agent:` lets the agent push with keys from your SSH agent instead of a
-key file. List the public keys it may use, as
-`.pub` files outside the folder, `ssh-ed25519 AAAA…` lines or `SHA256:`
-fingerprints:
+The folder's remotes work in the sandbox as they do on your machine, for any
+host: an SSH remote written with an alias of your `~/.ssh/config` (such as
+`git@work-git:team/app.git`) reaches the host, user and port the alias
+names, and each SSH host's key comes from your own `known_hosts` (a host you
+never connected to gets a warning at start: connect once, `git fetch`, on
+your machine).
 
-```yaml
-ssh_agent:
-  - ~/.ssh/github-deploy.pub
-```
-
-agbox finds your agent through the `IdentityAgent` of your ssh configuration,
-else `SSH_AUTH_SOCK` (or `ssh_agent_socket:`: a path, or `SSH_AUTH_SOCK` for
-that variable's agent), and refuses to start when it
-isn't running. Inside the sandbox, the agent's socket is reachable only by a
-small filter that lists the keys you named and signs with them, and refuses
-anything else (other keys, adding or removing keys, locking). ssh offers the
-public keys you listed, in order, so your agent asks about the right key at
-once; your agent's own approval prompt still decides each use. Use
-`ssh_key` or `ssh_agent`, not both.
-
-### Git over HTTPS, one repository, token on your machine
-
-`git_repos:` lists repositories the agent may fetch from and push to with a
-token that never enters the sandbox:
+To fetch and push, a remote needs a credential. `auth:` names each one;
+`git.access` says which remote uses which:
 
 ```yaml
-git_repos:
-  - https://bitbucket.org/team/app.git    # or the remote as it is: git@bitbucket.org:team/app.git
+auth:
+  deploy:
+    ssh: ~/.ssh/app_deploy.pub   # or an `ssh-ed25519 AAAA…` line
+  work:
+    token: stored                # kept on this machine, never in agbox.yaml
+
+git:
+  access:
+    origin: deploy                  # a remote, by its name
+    git.example.com/team/*: work    # or the repositories under a path
+    # "*": deploy                   # or every remote (SSH keys only)
 ```
 
-```console
-agbox token set git bitbucket.org    # the user name has a default where the host fixes one; then the token
-```
+- **`ssh:`** a key from your SSH agent, named by its public key. agbox finds
+  the agent that holds it at each start (your usual agent, 1Password,
+  Bitwarden, Secretive: whichever holds it), so there is no socket to
+  configure. When no agent holds it and its private key sits next to the
+  `.pub` file, agbox offers to add it to your agent. Inside the sandbox, the
+  agent's socket is reachable only through a small filter that signs with
+  the keys in use and refuses anything else (other keys, adding or removing
+  keys, locking); your agent's own approval prompt still decides each use.
+  Each remote gets a host of its own in the sandbox's ssh configuration,
+  with its key alone, so two repositories on one host can use two deploy
+  keys. A private key file works too, but is copied into the sandbox, where
+  the agent can read it; agbox warns at each start.
+- **`token: stored`** a token kept in the macOS Keychain (elsewhere
+  `~/.config/agbox`), asked for at the first start in a terminal, or set with
+  `agbox auth set NAME` (a user name, `x-token-auth` if you leave it empty,
+  then the token). In the sandbox, git sends the remote to agbox's proxy,
+  which adds the token to its git requests only (fetch and push) and passes
+  them on over HTTPS; the agent never sees the token, and the proxy adds it
+  for the repositories `git.access` gives it alone, never for the host's API.
+  The remote keeps its URL, SSH or HTTPS. A token goes to remotes you name or
+  a pattern matches, never to `"*"`. A token is kept per folder (`auth:` in
+  your global settings: one for all folders). A host off the outbound list (a server of your own)
+  needs `agbox allow HOST`; agbox says so at start.
 
-Inside the sandbox, git sends these repositories' URLs (HTTPS or SSH, as
-your remotes have them) to agbox's proxy, which adds the token to their git
-requests only and passes them on over HTTPS. Any other repository gets no
-token, so even a token that could reach more is limited to the repositories
-listed. Best is still a token for these repositories only: a Bitbucket
-repository access token (Repository settings › Access tokens), a GitHub
-fine-grained token, a GitLab project access token. `agbox init` offers this
-for the folder's remotes: checked for Bitbucket and for HTTPS remotes, then
-it asks for the token. It works beside `ssh_agent`: say, GitHub over SSH
-with a deploy key, Bitbucket over this. A host of your own (`git.example.com`)
-needs `agbox allow git.example.com` too; agbox says so at start.
+Best is a credential for these repositories only: a deploy key, a repository
+or project access token, or a fine-grained token. A remote's own name wins
+over a pattern, a longer pattern over a shorter one, and `"*"` comes last. A
+repository whose own remote has an SSH key gets a token only through
+another remote of its own whose credential that token is (by its name, or
+the most specific pattern it matches); that remote is pinned and shown like
+any other. Two remotes of one repository can't have different tokens: the
+start stops and says so.
+`agbox auth` lists the entries and whether each is ready; `agbox auth clear
+NAME` removes a stored token.
+
+Every remote that gets a credential, with its URL, is part of what you
+approve, whether `git.access` names it, a pattern matches it or `"*"` does:
+an agent that pointed a remote elsewhere or added one (it can't write the
+folder's git config, but could set up a repository of its own) gets the
+next start to show the change ("remote origin: OLD → NEW, gets work") and
+ask you first. A credential from your global settings going to a host for
+the first time from this folder is said so. agbox follows a `.git` file only
+into the worktree or submodule it really is, never into another repository
+of yours.
+
+`agbox init` does this for you in one step, "Git remotes": it proposes a
+token for each HTTPS remote and a new key for each SSH remote; take them
+with one key, change one remote, or give none. It asks for the tokens once
+`agbox.yaml` is written.
 
 ### Keeping the agent's login out of the sandbox
 
@@ -347,9 +380,9 @@ files the agent left there.
 Nor can a link in the folder point agbox elsewhere: the files it generates
 live in `~/.cache/agbox/`, and a `.git`, git directory, `hooks` or
 `config` (the folder's own, a submodule's or a nested repository's),
-`replace` source or `ssh_key` in the folder that is a symbolic link is
-refused, since mounting it would expose whatever it points to. The public
-keys and the socket `ssh_agent` uses are refused anywhere in the folder.
+or `replace` source in the folder that is a symbolic link is refused, since
+mounting it would expose whatever it points to. A key file or `.pub` file
+`auth:` names is refused anywhere in the folder.
 
 The same goes for the agent's own settings. `agent_settings:` in
 `agbox.yaml` become the agent's managed settings (for Claude:

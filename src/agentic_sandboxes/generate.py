@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from importlib.resources import files
@@ -21,20 +22,20 @@ from typing import Any
 
 import yaml
 
-from . import credentials, gitguard, gitrepos, hidden, outbound, spellings, sshagent
+from . import access, credentials, gitguard, hidden, outbound, spellings, sshagent
 from .agents import Agent
 from .config import (
     CONFIG_NAME,
     OVERRIDE_NAME,
     Config,
     ConfigError,
-    checked_source,
     replacements,
 )
 from .rules import RULES_NAME
 
 HOME = "/home/agent"
-SSH_KEY_TARGET = "/run/agbox/ssh_key"
+# Private key files of `auth` entries, one per key number.
+SSH_KEYS_TARGET = "/run/agbox/ssh_keys"
 # Bumped when the image and the generated compose file must change together.
 IMAGE_FORMAT = "7"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
@@ -90,7 +91,7 @@ def _asset(name: str) -> str:
     text = (files("agentic_sandboxes") / "assets" / name).read_text(encoding="utf-8")
     return (
         text.replace("@HEADER@", HEADER)
-        .replace("@SSH_KEY_TARGET@", SSH_KEY_TARGET)
+        .replace("@SSH_KEYS_TARGET@", SSH_KEYS_TARGET)
         .replace("@SSH_AGENT_SOCKET@", sshagent.SOCKET_TARGET)
         .replace("@SSH_AGENT_UPSTREAM@", sshagent.UPSTREAM_TARGET)
         .replace("@HOME@", HOME)
@@ -151,13 +152,13 @@ def write_all(
     gateways: list[str] | None = None,
     memory: int | None = None,
     token: str | None = None,
-    git_tokens: dict[str, str] | None = None,
+    git: access.Setup | None = None,
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
     share of (None: no limit); `token`: the agent's, with `agent_login:
-    host`, to mount for the proxy; `git_tokens`: "user:token" by host, for
-    `git_repos`."""
+    host`, to mount for the proxy; `git`: what the folder's remotes get (their
+    tokens, rewrites, host keys)."""
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
     if state.is_symlink():
@@ -177,8 +178,12 @@ def write_all(
         _write(folder / PurePosixPath(str(agent.managed_settings)).name, text)
     if token is not None:
         credentials.write_private(credential_file(config, agent), token + "\n")
-    for host, secret in (git_tokens or {}).items():
-        credentials.write_private(git_token_folder(config) / host, secret + "\n")
+    if git is not None and git.tokens:
+        shutil.rmtree(git_token_folder(config), ignore_errors=True)
+        for number, route in enumerate(git.tokens, 1):
+            credentials.write_private(
+                git_token_folder(config) / str(number), route.secret + "\n"
+            )
     if dockerfile_text is not None:
         _write(state / f"{agent.name}.Dockerfile", dockerfile_text)
     if git_identity is None:
@@ -186,7 +191,9 @@ def write_all(
     path = compose_file(config, agent)
     _write(
         path,
-        compose_yaml(config, agent, networks, git_identity, gateways or [], memory),
+        compose_yaml(
+            config, agent, networks, git_identity, gateways or [], memory, git
+        ),
     )
     return path
 
@@ -261,8 +268,8 @@ def dockerfile(
 
 
 def git_token_folder(config: Config) -> Path:
-    """Where the git_repos hosts' tokens are copied at each start, mounted for
-    the proxy and removed once no sandbox of the folder runs."""
+    """Where the remotes' tokens are copied at each start, mounted for the
+    proxy and removed once no sandbox of the folder runs."""
     return config.state_dir / "credentials" / "git"
 
 
@@ -322,6 +329,7 @@ def compose_yaml(
     git_identity: dict[str, str],
     gateways: list[str] | None = None,
     memory: int | None = None,
+    git: access.Setup | None = None,
 ) -> str:
     root = str(config.root)
     files, dirs, replaced = covered(config)
@@ -399,24 +407,25 @@ def compose_yaml(
                 "read_only": True,
             }
         )
-    if config.ssh_key:
-        key = ssh_key_path(config)
-        volumes.append(
-            {
-                "type": "bind",
-                "source": str(key),
-                "target": SSH_KEY_TARGET,
-                "read_only": True,
-            }
-        )
-    if config.ssh_agent:
-        allowed = sshagent.keys(config)
+    ssh_keys = git.ssh_keys if git is not None else []
+    for number, key in enumerate(ssh_keys, 1):
+        if key.private_file is not None:
+            volumes.append(
+                {
+                    "type": "bind",
+                    "source": str(key.private_file),
+                    "target": f"{SSH_KEYS_TARGET}/{number}",
+                    "read_only": True,
+                }
+            )
+    agent_socket = git.agent_socket if git is not None else None
+    if agent_socket is not None:
         # Not read-only: connecting to a socket writes to it. Only root can
         # enter its folder in the sandbox (see entrypoint.sh).
         volumes.append(
             {
                 "type": "bind",
-                "source": str(sshagent.socket_path(config)),
+                "source": str(agent_socket),
                 "target": sshagent.UPSTREAM_TARGET,
             }
         )
@@ -472,16 +481,24 @@ def compose_yaml(
                 "read_only": True,
             }
         )
-    if config.git_repos:
-        repos = [r for r in map(gitrepos.parse, config.git_repos) if r is not None]
-        # The proxy's git port passes these repositories' requests only;
-        # git sends their URLs there (set up as root at the start).
-        environment["AGBOX_GIT_REPOS"] = " ".join(f"{r.host}/{r.path}" for r in repos)
-        remote_urls = [url for _, url in gitrepos.remotes(config.root)]
+    if git is not None and git.rewrites:
+        # Set up as root at the start, in the system's git config.
         environment["AGBOX_GIT_REWRITES"] = "\n".join(
-            f"{endpoint} {prefix}"
-            for endpoint, prefix in gitrepos.rewrites(repos, remote_urls)
+            f"{target} {prefix}" for target, prefix in git.rewrites
         )
+    if git is not None and git.known_hosts:
+        environment["AGBOX_SSH_KNOWN_HOSTS"] = "\n".join(git.known_hosts)
+    if git is not None and git.tokens:
+        # The proxy's git port passes these repositories' requests only.
+        environment["AGBOX_GIT_REPOS"] = " ".join(r.text for r in git.tokens)
+        if git.excluded:
+            environment["AGBOX_GIT_EXCLUDED"] = " ".join(
+                f"{r.host}/{r.path}" for r in git.excluded
+            )
+            # The routes an excluded repository still gets: its own remotes'.
+            own = [r.text for r in git.tokens if r.own]
+            if own:
+                environment["AGBOX_GIT_OWN"] = " ".join(own)
         volumes.append(
             {
                 "type": "bind",
@@ -490,11 +507,23 @@ def compose_yaml(
                 "read_only": True,
             }
         )
-    if config.ssh_agent:
+    if ssh_keys:
+        # Each key by number: a public key (signed with through your agent)
+        # or a private key file (mounted above).
+        environment["AGBOX_SSH_KEYS"] = "\n".join(
+            f"{n} public {k.public}" if k.public else f"{n} file"
+            for n, k in enumerate(ssh_keys, 1)
+        )
+    if git is not None and git.hosts:
+        environment["AGBOX_SSH_HOSTS"] = "\n".join(
+            f"{h.alias} {h.hostname} {h.user} {h.port} {h.key}" for h in git.hosts
+        )
+    if git is not None and git.every_host:
+        environment["AGBOX_SSH_EVERY_HOST"] = " ".join(map(str, git.every_host))
+    if agent_socket is not None:
         environment["SSH_AUTH_SOCK"] = sshagent.SOCKET_TARGET
-        environment["AGBOX_SSH_AGENT_KEYS"] = " ".join(k.fingerprint for k in allowed)
-        environment["AGBOX_SSH_PUBLIC_KEYS"] = "\n".join(
-            k.public for k in allowed if k.public
+        environment["AGBOX_SSH_AGENT_KEYS"] = " ".join(
+            k.fingerprint for k in ssh_keys if k.fingerprint
         )
     service = {
         "build": {
@@ -516,7 +545,7 @@ def compose_yaml(
         "entrypoint": ["/usr/local/bin/agbox-entrypoint"],
         "security_opt": ["no-new-privileges:true"],
         "cap_drop": ["ALL"],
-        "cap_add": capabilities(config),
+        "cap_add": capabilities(config, git),
         # Enough for any build or test run; stops a fork bomb from freezing
         # Docker's VM (or a Linux host). Raise it in agbox.local.yaml.
         "pids_limit": PIDS_LIMIT,
@@ -558,16 +587,16 @@ def compose_yaml(
     return f"# {HEADER}\n{body}"
 
 
-def capabilities(config: Config) -> list[str]:
+def capabilities(config: Config, git: access.Setup | None = None) -> list[str]:
     """What root needs while the entrypoint sets this sandbox up."""
     needed = list(START_CAPABILITIES)
     if not config.host_access or config.outbound == "strict":
         needed += FIREWALL_CAPABILITIES
     if (
         config.outbound == "strict"
-        or config.ssh_agent
+        or (git is not None and git.agent_socket is not None)
         or config.login_on_host
-        or config.git_repos
+        or (git is not None and git.tokens)
     ):
         needed += FILE_CAPABILITIES
     return needed
@@ -580,23 +609,18 @@ def terminal_environment() -> dict[str, str]:
     }
 
 
-def ssh_key_path(config: Config) -> Path:
-    key = Path(config.ssh_key or "").expanduser()
-    if not key.is_absolute():
-        key = config.config_dir / key
-    return checked_source(key, config.root, f"ssh_key `{config.ssh_key}`")
-
-
-def warnings(config: Config) -> list[str]:
+def warnings(config: Config, git: access.Setup | None = None) -> list[str]:
     """Settings that work but expose more than they should."""
     found = []
-    if config.ssh_key:
-        key = ssh_key_path(config)
-        if key == config.root or config.root.resolve() in key.parents:
+    for key in git.ssh_keys if git is not None else []:
+        if key.private_file is not None:
             found.append(
-                f"ssh_key `{config.ssh_key}` is inside this folder, so the agent can "
-                "read it unless `hidden` covers it; keep it outside the folder"
+                f"auth: `{key.auth}` is a private key file ({key.private_file}), "
+                "copied into the sandbox, where the agent can read it; a key kept "
+                "in your SSH agent (its .pub file in auth) stays out"
             )
+    if git is not None:
+        found += git.warnings
     return found
 
 
@@ -607,7 +631,7 @@ def git_protected(root: Path) -> list[Path]:
 
 
 def commit_identity(config: Config) -> dict[str, str]:
-    """agbox.yaml's git_identity, else the host user's, field by field."""
+    """agbox.yaml's git.identity, else the host user's, field by field."""
     identity = host_git_identity(config.root)
     for key, names in (
         ("name", ("GIT_AUTHOR_NAME", "GIT_COMMITTER_NAME")),

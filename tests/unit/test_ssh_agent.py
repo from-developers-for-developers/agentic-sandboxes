@@ -23,7 +23,7 @@ from agentic_sandboxes import config as cfg
 from agentic_sandboxes import generate, sshagent
 from agentic_sandboxes import sandbox_ssh_agent as filt
 from agentic_sandboxes.agents import CLAUDE
-from tests.helpers import edit_config, project, touch
+from tests.helpers import project
 
 needs_ssh_keygen = pytest.mark.skipif(
     shutil.which("ssh-keygen") is None, reason="needs ssh-keygen"
@@ -224,94 +224,6 @@ def keypair(short_dir: Path) -> tuple[Path, str]:
     return Path(f"{key}.pub"), out.split()[1]
 
 
-@needs_ssh_keygen
-def test_fingerprints_match_ssh_keygen(
-    tmp_path: Path, keypair: tuple[Path, str]
-) -> None:
-    pub, expected = keypair
-    root = project(tmp_path)
-    config = cfg.load(root)
-    line = pub.read_text().strip()
-    config.ssh_agent = [str(pub), line, expected]
-    keys = sshagent.keys(config)
-    assert [k.fingerprint for k in keys] == [expected] * 3
-    public = " ".join(line.split()[:2])
-    assert [k.public for k in keys] == [public, public, None]
-
-
-@needs_ssh_keygen
-def test_a_private_key_or_a_key_in_the_folder_is_refused(
-    tmp_path: Path, keypair: tuple[Path, str]
-) -> None:
-    pub, _ = keypair
-    root = project(tmp_path)
-    config = cfg.load(root)
-    config.ssh_agent = [str(pub.with_suffix(""))]
-    with pytest.raises(cfg.ConfigError, match="never the private key"):
-        sshagent.keys(config)
-    inside = touch(root, "keys/deploy.pub", pub.read_text())
-    config.ssh_agent = [str(inside)]
-    with pytest.raises(cfg.ConfigError, match="inside this folder"):
-        sshagent.keys(config)
-
-
-@pytest.mark.parametrize(
-    "entry", ["ssh-ed25519 not-base64!", "ssh-rsa " + "QUFBQQ==", "ssh-ed25519"]
-)
-def test_something_that_is_not_a_public_key_is_refused(
-    tmp_path: Path, entry: str
-) -> None:
-    config = cfg.load(project(tmp_path))
-    config.ssh_agent = [entry]
-    with pytest.raises(cfg.ConfigError, match="not a public key"):
-        sshagent.keys(config)
-
-
-def test_the_socket_must_be_a_running_agent_outside_the_folder(
-    tmp_path: Path, short_dir: Path
-) -> None:
-    root = project(tmp_path)
-    config = cfg.load(root)
-    config.ssh_agent = ["SHA256:" + "A" * 43]
-    config.ssh_agent_socket = str(short_dir / "missing.sock")
-    with pytest.raises(cfg.ConfigError, match="not a running SSH agent"):
-        sshagent.socket_path(config)
-    listening = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    listening.bind(str(short_dir / "a.sock"))
-    config.ssh_agent_socket = str(short_dir / "a.sock")
-    assert sshagent.socket_path(config) == (short_dir / "a.sock").resolve()
-    listening.close()
-    config.ssh_agent_socket = str(touch(root, "fake.sock"))
-    with pytest.raises(cfg.ConfigError, match="inside this folder"):
-        sshagent.socket_path(config)
-
-
-def test_the_socket_comes_from_identity_agent_then_ssh_auth_sock(
-    tmp_path: Path, short_dir: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    config = cfg.load(project(tmp_path))
-    config.ssh_agent = ["SHA256:" + "A" * 43]
-    sockets = {}
-    for name in ("op", "env"):
-        sockets[name] = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sockets[name].bind(str(short_dir / name))
-    monkeypatch.setenv("SSH_AUTH_SOCK", str(short_dir / "env"))
-    with mock.patch.object(
-        sshagent, "identity_agent", return_value=str(short_dir / "op")
-    ):
-        assert sshagent.socket_path(config).name == "op"
-        config.ssh_agent_socket = "SSH_AUTH_SOCK"  # that variable's, by name
-        assert sshagent.socket_path(config).name == "env"
-        config.ssh_agent_socket = None
-    with mock.patch.object(sshagent, "identity_agent", return_value=None):
-        assert sshagent.socket_path(config).name == "env"
-        monkeypatch.delenv("SSH_AUTH_SOCK")
-        with pytest.raises(cfg.ConfigError, match="no SSH agent found"):
-            sshagent.socket_path(config)
-    for s in sockets.values():
-        s.close()
-
-
 def test_identity_agent_is_read_from_ssh_g(monkeypatch: pytest.MonkeyPatch) -> None:
     def ssh_g(out: str) -> Any:
         return mock.patch.object(
@@ -329,58 +241,10 @@ def test_identity_agent_is_read_from_ssh_g(monkeypatch: pytest.MonkeyPatch) -> N
         assert sshagent.identity_agent() == "/from/env"
 
 
-# ---- settings and the generated files
+# ---- the generated files
 
 
-def test_ssh_key_and_ssh_agent_together_are_refused(tmp_path: Path) -> None:
-    root = project(tmp_path)
-    edit_config(root, "ssh_agent: []", "ssh_agent: [SHA256:" + "A" * 43 + "]")
-    assert cfg.load(root).ssh_agent == ["SHA256:" + "A" * 43]
-    edit_config(root, "ssh_key:\n", "ssh_key: ~/.ssh/deploy\n")
-    with pytest.raises(cfg.ConfigError, match="not both"):
-        cfg.load(root)
-
-
-def test_a_socket_without_keys_is_refused(tmp_path: Path) -> None:
-    root = project(tmp_path)
-    edit_config(root, "ssh_agent_socket:\n", "ssh_agent_socket: /x.sock\n")
-    with pytest.raises(cfg.ConfigError, match="lists no key"):
-        cfg.load(root)
-
-
-def test_compose_mounts_the_agent_and_passes_the_allowed_keys(
-    tmp_path: Path, short_dir: Path
-) -> None:
-    root = project(tmp_path)
-    config = cfg.load(root)
-    public = "ssh-ed25519 " + __import__("base64").b64encode(_blob(b"a")).decode()
-    config.ssh_agent = [public, "SHA256:" + "B" * 43]
-    agent = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    agent.bind(str(short_dir / "a.sock"))
-    config.ssh_agent_socket = str(short_dir / "a.sock")
-    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
-    assert "COPY ssh_agent.py /usr/local/bin/agbox-ssh-agent" in text
-    path = generate.write_all(config, CLAUDE, dockerfile_text=text, networks=[])
-    agent.close()
-    service = yaml.safe_load(path.read_text())["services"]["claude"]
-    env = service["environment"]
-    assert env["SSH_AUTH_SOCK"] == sshagent.SOCKET_TARGET
-    assert env["AGBOX_SSH_AGENT_KEYS"].split() == [
-        filt.fingerprint(_blob(b"a")),
-        "SHA256:" + "B" * 43,
-    ]
-    assert env["AGBOX_SSH_PUBLIC_KEYS"] == public
-    mounts = [v for v in service["volumes"] if v["target"] == sshagent.UPSTREAM_TARGET]
-    assert mounts == [
-        {
-            "type": "bind",
-            "source": str((short_dir / "a.sock").resolve()),
-            "target": sshagent.UPSTREAM_TARGET,
-        }
-    ]
-
-
-def test_without_ssh_agent_nothing_is_mounted_or_passed(tmp_path: Path) -> None:
+def test_without_ssh_keys_nothing_is_mounted_or_passed(tmp_path: Path) -> None:
     config = cfg.load(project(tmp_path))
     text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
     path = generate.write_all(config, CLAUDE, dockerfile_text=text, networks=[])

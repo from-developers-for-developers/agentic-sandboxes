@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import socket
 import ssl
 import threading
@@ -701,16 +702,23 @@ def test_the_credential_port_is_served_only_with_a_token(
 
 @pytest.fixture
 def git_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
-    """The proxy's git port for bitbucket.org/team/app, sending on to a local
-    web server in place of the host."""
+    """The proxy's git port for bitbucket.org/team/app and the repositories
+    under example.com/group, sending on to a local web server in place of
+    the hosts."""
     upstream = Upstream()
+    app, group = ("bitbucket.org", "team/app", False), ("example.com", "group", True)
 
     class Handler(sandbox_proxy.GitHandler):
-        repos = (("bitbucket.org", "team/app"),)
-        tokens = {"bitbucket.org": "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="}
+        repos = (app, group)
+        # Its own remote has an SSH key: no token from the group's pattern.
+        excluded = frozenset({("example.com", "group/keyed")})
+        tokens = {
+            app: "Basic eC10b2tlbi1hdXRoOnNlY3JldA==",
+            group: "Basic Z3JvdXA6dG9rZW4=",
+        }
 
         def open_upstream(self, host: str) -> socket.socket:
-            assert host == "bitbucket.org"
+            assert host in ("bitbucket.org", "example.com")
             return socket.create_connection(("127.0.0.1", upstream.port))
 
     with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
@@ -735,6 +743,10 @@ def git_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
         (
             "POST /bitbucket.org/team/app.git/git-upload-pack",
             "POST /team/app.git/git-upload-pack",
+        ),
+        (
+            "GET /bitbucket.org/team/app/info/refs?service=git-upload-pack",
+            "GET /team/app/info/refs?service=git-upload-pack",
         ),
     ],
 )
@@ -770,6 +782,10 @@ def test_a_listed_repositorys_git_requests_get_the_token(
         "POST /bitbucket.org/team/app.git/../other.git/git-receive-pack",
         "POST /bitbucket.org/team/app.git/%2e%2e/other.git/git-receive-pack",
         "GET /bitbucket.org/api/2.0/repositories",
+        "POST /example.com/groupx/app.git/git-upload-pack",
+        "POST /example.com/group/git-upload-pack",  # the group itself: no repo
+        "GET /example.com/api/v4/projects",
+        "POST /example.com/group/a%2Fb.git/git-upload-pack",
     ],
 )
 def test_nothing_else_goes_through_the_git_port(
@@ -788,28 +804,49 @@ def test_a_refused_repository_says_how_to_allow_it(
     response = exchange(
         address, b"POST /bitbucket.org/team/other.git/git-receive-pack HTTP/1.1\r\n\r\n"
     )
-    assert b"bitbucket.org/team/other is not one of the repositories" in response
-    assert b"git_repos" in response
+    assert b"bitbucket.org/team/other is not a repository git.access" in response
+    assert b"example.com/group/*" in response
 
 
 def test_git_tokens_become_basic_authorization(tmp_path: Path) -> None:
-    (tmp_path / "bitbucket.org").write_text("x-token-auth:secret\n")
-    (tmp_path / "empty.example").write_text("x-token-auth:\n")
+    # One file per repository, numbered in AGBOX_GIT_REPOS's order.
+    (tmp_path / "1").write_text("x-token-auth:secret\n")
+    (tmp_path / "2").write_text("x-token-auth:\n")
+    app, other = ("bitbucket.org", "team/app", False), ("example.com", "a", True)
     with mock.patch.object(sandbox_proxy, "GIT_TOKENS", str(tmp_path)):
-        assert sandbox_proxy.git_tokens(["bitbucket.org"]) == {
-            "bitbucket.org": "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="
+        assert sandbox_proxy.git_tokens([app]) == {
+            app: "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="
         }
-        for host in ("empty.example", "missing.example"):
-            with pytest.raises(SystemExit):
-                sandbox_proxy.git_tokens([host])
+        with pytest.raises(SystemExit):
+            sandbox_proxy.git_tokens([app, other])  # 2: empty
+        with pytest.raises(SystemExit):
+            sandbox_proxy.git_tokens([app, other, other])  # 3: missing
 
 
 def test_git_repos_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AGBOX_GIT_REPOS", "bitbucket.org/team/app gitlab.com/a/b/c")
+    monkeypatch.setenv(
+        "AGBOX_GIT_REPOS", "bitbucket.org/team/app example.com/a/b/* example.org/*"
+    )
     assert sandbox_proxy.git_repos() == [
-        ("bitbucket.org", "team/app"),
-        ("gitlab.com", "a/b/c"),
+        ("bitbucket.org", "team/app", False),
+        ("example.com", "a/b", True),
+        ("example.org", "", True),
     ]
+
+
+def test_a_repository_under_a_pattern_gets_its_token(
+    git_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = git_port
+    response = exchange(
+        address,
+        b"POST /example.com/group/sub/app.git/git-receive-pack HTTP/1.1\r\n"
+        b"Content-Length: 0\r\n\r\n",
+    )
+    assert response.startswith(b"HTTP/1.1 200")
+    [sent] = upstream.requests
+    assert sent.startswith(b"POST /group/sub/app.git/git-receive-pack HTTP/1.1\r\n")
+    assert b"Authorization: Basic Z3JvdXA6dG9rZW4=" in sent
 
 
 @pytest.mark.parametrize("head", SMUGGLED_HEADS)
@@ -822,3 +859,134 @@ def test_a_head_another_parser_could_split_is_refused_at_the_git_port(
     response = exchange(address, request.encode("latin-1"))
     assert response.startswith(b"HTTP/1.1 400")
     assert upstream.requests == []
+
+
+def test_a_repository_whose_remote_has_a_key_gets_no_token_from_a_pattern(
+    git_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = git_port
+    response = exchange(
+        address,
+        b"GET /example.com/group/keyed.git/info/refs?service=git-upload-pack "
+        b"HTTP/1.1\r\n\r\n",
+    )
+    assert response.startswith(b"HTTP/1.1 403")
+    assert upstream.requests == []
+    exchange(
+        address,
+        b"GET /example.com/group/other.git/info/refs?service=git-upload-pack "
+        b"HTTP/1.1\r\n\r\n",
+    )
+    assert len(upstream.requests) == 1
+
+
+def test_excluded_repositories_come_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGBOX_GIT_EXCLUDED", "github.com/me/app example.com/a/b/c")
+    assert sandbox_proxy.git_excluded() == [
+        ("github.com", "me/app"),
+        ("example.com", "a/b/c"),
+    ]
+
+
+@contextlib.contextmanager
+def _git_server(
+    tmp_path: Path,
+    repos: tuple[tuple[str, str, bool], ...],
+    excluded: frozenset[tuple[str, str]],
+    own: frozenset[tuple[str, str, bool]] = frozenset(),
+) -> Iterator[tuple[tuple[str, int], Upstream]]:
+    """A git port with these entries (each token names its entry); `own`:
+    those made for a remote of the folder (AGBOX_GIT_OWN)."""
+    upstream = Upstream()
+
+    class Handler(sandbox_proxy.GitHandler):
+        def open_upstream(self, host: str) -> socket.socket:
+            return socket.create_connection(("127.0.0.1", upstream.port))
+
+    Handler.repos = repos
+    Handler.excluded = excluded
+    Handler.own = own
+    Handler.tokens = {entry: "Basic " + "/".join(map(str, entry)) for entry in repos}
+    with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
+        server = sandbox_proxy.Server(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server.server_address[:2], upstream
+        server.shutdown()
+        server.server_close()
+
+
+def _refs(address: tuple[str, int], repo: str) -> bytes:
+    return exchange(
+        address,
+        f"GET /github.com/{repo}/info/refs?service=git-upload-pack "
+        "HTTP/1.1\r\n\r\n".encode(),
+    )
+
+
+@pytest.mark.parametrize(
+    "repo", ["team/secret.git", "team/Secret.git", "team/secret.git.git", "Team/SECRET"]
+)
+def test_an_excluded_repository_gets_no_pattern_token_in_any_spelling(
+    tmp_path: Path, repo: str
+) -> None:
+    pattern = ("github.com", "team", True)
+    excluded = frozenset({("github.com", "team/secret")})
+    with _git_server(tmp_path, (pattern,), excluded) as (address, upstream):
+        assert _refs(address, repo).startswith(b"HTTP/1.1 403")
+        assert upstream.requests == []
+        _refs(address, "team/other.git")
+        assert len(upstream.requests) == 1
+
+
+def test_an_exclusion_read_from_the_environment_is_compared_alike(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A remote written git@github.com:Team/Secret.git is excluded as written.
+    monkeypatch.setenv("AGBOX_GIT_EXCLUDED", "GitHub.com/Team/Secret.git")
+    assert sandbox_proxy.git_excluded() == [("github.com", "team/secret")]
+
+
+def test_a_token_given_to_an_excluded_repository_by_name_still_goes(
+    tmp_path: Path,
+) -> None:
+    # origin (SSH key) excludes team/app from the pattern; upstream, the same
+    # repository over HTTPS, has a token of its own.
+    own, pattern = ("github.com", "team/app", False), ("github.com", "team", True)
+    excluded = frozenset({("github.com", "team/app")})
+    with _git_server(tmp_path, (own, pattern), excluded, frozenset({own})) as (
+        address,
+        upstream,
+    ):
+        assert _refs(address, "team/App.git").startswith(b"HTTP/1.1 200")
+        [sent] = upstream.requests
+        assert b"Authorization: Basic github.com/team/app/False\r\n" in sent
+
+
+def test_a_url_entry_gives_an_excluded_repository_no_token(tmp_path: Path) -> None:
+    # git.access: {origin: deploy (SSH key), "github.com/team/app": tok}: the
+    # URL entry is no route of origin's own, so the git port refuses it.
+    entry = ("github.com", "team/app", False)
+    excluded = frozenset({("github.com", "team/app")})
+    with _git_server(tmp_path, (entry,), excluded) as (address, upstream):
+        assert _refs(address, "team/app.git").startswith(b"HTTP/1.1 403")
+        assert upstream.requests == []
+
+
+def test_own_entries_come_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGBOX_GIT_OWN", "github.com/team/app github.com/team/*")
+    assert sandbox_proxy.git_repos("AGBOX_GIT_OWN") == [
+        ("github.com", "team/app", False),
+        ("github.com", "team", True),
+    ]
+
+
+def test_the_most_specific_entry_wins_in_any_spelling(tmp_path: Path) -> None:
+    wide, narrow = ("github.com", "", True), ("github.com", "team", True)
+    with _git_server(tmp_path, (wide, narrow), frozenset()) as (address, upstream):
+        _refs(address, "Team/app.git")
+        [sent] = upstream.requests
+        assert b"Authorization: Basic github.com/team/True\r\n" in sent

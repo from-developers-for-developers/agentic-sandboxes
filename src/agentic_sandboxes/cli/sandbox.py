@@ -9,7 +9,9 @@ import sys
 from pathlib import Path
 
 from .. import (
+    access,
     approval,
+    auth,
     buildguard,
     credentials,
     docker,
@@ -19,6 +21,7 @@ from .. import (
     hiddenguard,
     outbound,
     selfanalysis,
+    sshkeys,
 )
 from .. import config as cfg
 from ..agents import AGENTS, Agent
@@ -94,14 +97,19 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     """Everything before a sandbox starts: approved settings, an up-to-date
     image, services connected, files generated. Returns the compose file."""
     docker.require_docker()
-    approval.check(config)
+    # Read once: what is approved is what the sandbox gets.
+    remotes = gitrepos.read(config.root)
+    problem = gitrepos.unreadable(config.root)
+    if problem:
+        print(f"agbox: warning: {approval.shown(problem)}", file=sys.stderr)
+    approval.check(config, remotes=remotes)
     gitguard.check(config, approval.store(config))
     buildguard.check(config, approval.store(config))
     files, dirs, replaced = generate.covered(config)
     hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
     # Before a build: a missing token stops the start at once.
     token = _token(config, agent)
-    git_tokens = _git_tokens(config)
+    git = _git(config, remotes)
     reason = _outdated(config, agent)
     if reason:
         print(
@@ -130,17 +138,17 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         gateways=docker.network_gateways(networks),
         memory=docker.memory_total(),
         token=token,
-        git_tokens=git_tokens,
+        git=git,
     )
     files, dirs, replaced = generate.covered(config)
     hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
     for warning in [
-        *generate.warnings(config),
+        *generate.warnings(config, git),
         *docker.exposure_warnings(
             networks, project, config.root, [*files, *dirs, *replaced]
         ),
     ]:
-        print(f"agbox: warning: {warning}", file=sys.stderr)
+        print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
     return compose
 
 
@@ -157,33 +165,86 @@ def _token(config: cfg.Config, agent: Agent) -> str | None:
     return token
 
 
-def _git_tokens(config: cfg.Config) -> dict[str, str]:
-    """Each git_repos host's stored "user:token"; stops when one is missing,
-    or when a strict sandbox may not reach the host."""
-    tokens = {}
-    for host in sorted({r.host for r in _repos(config)}):
-        if config.outbound == "strict" and not outbound.reaches(config, host):
+def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
+    """What the folder's remotes get in the sandbox, worked out on this
+    machine at each start (see access.py). A token not stored yet is asked
+    for in a terminal; an SSH key in no agent can be added to yours. Stops
+    when what `git.access` needs can't be had."""
+    strict = config.outbound == "strict"
+    tokens: dict[str, str] = {}
+    for entry in access.used(config):
+        if entry.token:
+            tokens[entry.name] = auth.token(entry) or _ask_token(entry)
+    git = access.plan(
+        config,
+        remotes,
+        lambda entry: tokens[entry.name],
+        reachable=lambda host: not strict or outbound.reaches(config, host),
+    )
+    for route in git.tokens:
+        if strict and not outbound.reaches(config, route.host):
             raise AgboxError(
-                f"git_repos lists a repository on {host}, which is not on this "
-                f"sandbox's outbound list: run `agbox allow {host}` on this machine"
+                f"git.access gives a token for {route.text}, but {route.host} is "
+                f"not on this sandbox's outbound list: run `agbox allow "
+                f"{route.host}` on this machine"
             )
-        secret = credentials.load(gitrepos.token_name(host))
-        if secret is None:
-            raise AgboxError(
-                f"git_repos needs a token for {host}, and none is stored: run "
-                f"`agbox token set git {host}` on this machine"
-                + (
-                    f" ({gitrepos.HOW_TO_GET[host]})"
-                    if host in gitrepos.HOW_TO_GET
-                    else ""
-                )
-            )
-        tokens[host] = secret
-    return tokens
+    git.ssh_keys = [auth.ssh_key(config.auth[name], config) for name in git.keys]
+    if any(key.public for key in git.ssh_keys):
+        found = auth.find_agent(git.ssh_keys)
+        if found.missing and _add_to_agent(found.missing):
+            found = auth.find_agent(git.ssh_keys)
+        if found.socket is None:
+            raise AgboxError(auth.explain(found))
+        git.agent_socket = found.socket
+    for name in git.unknown_hosts:
+        print(
+            f"agbox: warning: your known_hosts has no key for {approval.shown(name)}, "
+            "so ssh in "
+            "the sandbox will refuse it; connect to it once on this machine "
+            "(`git fetch`), then start again",
+            file=sys.stderr,
+        )
+    return git
 
 
-def _repos(config: cfg.Config) -> list[gitrepos.Repo]:
-    return [r for r in map(gitrepos.parse, config.git_repos) if r is not None]
+def _ask_token(entry: cfg.Auth) -> str:
+    """A token entry's secret, asked for now in a terminal and stored."""
+    from .auth import ask_secret
+
+    if not sys.stdin.isatty():
+        raise AgboxError(
+            f"auth: `{entry.name}` needs its token, and none is stored: run "
+            f"`agbox auth set {entry.name}` on this machine"
+        )
+    print(f"agbox: auth `{entry.name}` has no token stored yet: {gitrepos.HOW_TO_GET}")
+    secret = ask_secret(entry.name)
+    if secret is None:
+        raise AgboxError(f"not started: no token for auth `{entry.name}`")
+    credentials.store(entry.token_name, credentials.checked(secret))
+    print(f"agbox: stored the token of `{entry.name}` on this machine")
+    return secret
+
+
+def _add_to_agent(missing: tuple[auth.SshKey, ...]) -> bool:
+    """Offer to add keys no agent holds to yours, where their private key
+    file sits next to the .pub; whether any was added."""
+    target = auth.adding_agent()
+    if target is None or not sys.stdin.isatty():
+        return False
+    added = False
+    for key in missing:
+        if key.beside is None:
+            continue
+        try:
+            answer = input(
+                f"agbox: the key of auth `{key.auth}` is in no SSH agent; add "
+                f"{key.beside} to yours now? [Y/n] "
+            )
+        except EOFError:
+            answer = "n"
+        if answer.strip().lower() in ("", "y", "yes"):
+            added = sshkeys.add_to_agent(key.beside, target) or added
+    return added
 
 
 def _drop_token(config: cfg.Config, agent: Agent) -> None:
@@ -289,6 +350,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             shutil.rmtree(legacy, ignore_errors=True)
     if everything:
         shutil.rmtree(approval.store(config), ignore_errors=True)
+        approval.forget_remotes(config)
     for line in failed:
         print(f"agbox: could not remove {line}", file=sys.stderr)
     print("agbox: reset" + (" (some parts are left, see above)" if failed else ""))

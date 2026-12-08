@@ -207,54 +207,95 @@ def test_reset_removes_the_old_agbox_folder_but_not_through_a_link(
     assert (outside / "keep").exists()
 
 
-def test_a_git_hosts_token_is_set_read_and_cleared(
+def _remote(root: Path, name: str, url: str) -> None:
+    import subprocess
+
+    if not (root / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
+
+
+def _auth(root: Path, auth_yaml: str, access_yaml: str = "") -> None:
+    from tests.helpers import edit_config
+
+    edit_config(root, "auth: {}\n", "auth:\n" + auth_yaml)
+    if access_yaml:
+        edit_config(root, "  access: {}\n", "  access:\n" + access_yaml)
+
+
+def test_an_auth_token_is_set_shown_and_cleared(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import io
 
     from agentic_sandboxes import credentials
 
+    _auth(root, "  bb:\n    token: stored\n", "    origin: bb\n")
+    name = cfg.load(root).auth["bb"].token_name
     with mock.patch.object(credentials, "_keychain", return_value=False):
-        # No terminal: one line, the user name filled in where it's fixed.
+        assert agbox(root, "auth") == 1  # not stored yet
+        assert "bb: token, not stored (`agbox auth set bb`)" in capsys.readouterr().out
+        # No terminal: one line; a token alone goes with the default user.
         with mock.patch("sys.stdin", io.StringIO("test-token\n")):
-            assert agbox(root, "token", "set", "git", "bitbucket.org") == 0
-        assert credentials.load("git-bitbucket.org") == "x-token-auth:test-token"
+            assert agbox(root, "auth", "set", "bb") == 0
+        assert credentials.load(name) == "x-token-auth:test-token"
         with mock.patch("sys.stdin", io.StringIO("me:test-token\n")):
-            assert agbox(root, "token", "set", "git", "git.example.com") == 0
-        assert credentials.load("git-git.example.com") == "me:test-token"
-        assert agbox(root, "token", "git", "bitbucket.org") == 0
-        assert "for bitbucket.org is stored" in capsys.readouterr().out
-        assert agbox(root, "token", "clear", "git", "bitbucket.org") == 0
-        assert credentials.load("git-bitbucket.org") is None
-        assert agbox(root, "token", "set", "git") == 1
-        assert "name the git host" in capsys.readouterr().err
-        # No user name where the host doesn't fix one, or no token: nothing kept.
-        for line in ("test-token\n", ":test-token\n", "me:\n", "\n"):
+            assert agbox(root, "auth", "set", "bb") == 0
+        assert credentials.load(name) == "me:test-token"
+        capsys.readouterr()
+        assert agbox(root, "auth") == 0
+        assert "bb: token, stored" in capsys.readouterr().out
+        assert agbox(root, "auth", "clear", "bb") == 0
+        assert credentials.load(name) is None
+        # No user name, or no token: nothing kept.
+        for line in (":test-token\n", "me:\n", "\n"):
             with mock.patch("sys.stdin", io.StringIO(line)):
-                assert agbox(root, "token", "set", "git", "git.example.org") == 1
-        assert credentials.load("git-git.example.org") is None
-        assert "user:token" in capsys.readouterr().err
+                assert agbox(root, "auth", "set", "bb") == 1
+        assert credentials.load(name) is None
+        capsys.readouterr()
+        assert agbox(root, "auth", "set", "nope") == 1
+        assert "`nope` is not in auth (bb)" in capsys.readouterr().err
+
+
+def test_an_ssh_key_has_nothing_to_set(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from tests.helpers import public_key
+
+    _auth(root, f"  deploy:\n    ssh: {public_key(b'k')}\n")
+    assert agbox(root, "auth", "set", "deploy") == 1
+    assert "its secret stays in your SSH agent" in capsys.readouterr().err
+
+
+def test_the_old_token_git_words_say_where_they_went(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert agbox(root, "token", "set", "git") == 1
+    assert "agbox auth" in capsys.readouterr().err
+
+
+def test_a_token_is_for_one_folder(root: Path, tmp_path: Path) -> None:
+    (tmp_path / "other").mkdir()
+    other = project(tmp_path / "other")
+    for folder in (root, other):
+        _auth(folder, "  bb:\n    token: stored\n")
+    assert cfg.load(root).auth["bb"].token_name != cfg.load(other).auth["bb"].token_name
 
 
 def test_a_git_prompt_ended_by_ctrl_d_stores_nothing() -> None:
-    from agentic_sandboxes.cli.token import ask_git_secret
+    from agentic_sandboxes.cli.auth import ask_secret
 
     def ended(prompt: str) -> str:
         raise EOFError
 
-    assert ask_git_secret("git.example.org", ended, ended) is None
-    assert ask_git_secret("bitbucket.org", lambda p: "", ended) is None
+    assert ask_secret("bb", ended, ended) is None
+    assert ask_secret("bb", lambda p: "", ended) is None
 
 
-def test_a_start_with_a_git_host_off_the_outbound_list_says_to_allow_it(
-    root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def _start(root: Path) -> mock.MagicMock:
+    """Start up to the build, a stored token for every remote."""
     from agentic_sandboxes import credentials, docker
-    from tests.helpers import edit_config
 
-    edit_config(
-        root, "git_repos: []\n", "git_repos: [https://git.example.org/t/a.git]\n"
-    )
     with (
         mock.patch.object(credentials, "load", return_value="me:test-token"),
         mock.patch.object(docker, "require_docker"),
@@ -265,43 +306,58 @@ def test_a_start_with_a_git_host_off_the_outbound_list_says_to_allow_it(
         mock.patch.object(sandbox, "_outdated") as outdated,
     ):
         assert agbox(root) == 1
-    outdated.assert_not_called()
+    return outdated
+
+
+def test_a_start_with_a_token_for_a_host_off_the_outbound_list_says_to_allow_it(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _remote(root, "work", "https://git.example.org/t/a.git")
+    _auth(root, "  work:\n    token: stored\n", "    work: work\n")
+    _start(root).assert_not_called()
     assert "agbox allow git.example.org" in capsys.readouterr().err
 
 
-def test_token_status_names_this_folders_git_hosts(
-    root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    from agentic_sandboxes import credentials
-    from tests.helpers import edit_config
-
-    edit_config(root, "git_repos: []\n", "git_repos: [git@bitbucket.org:t/a.git]\n")
-    with mock.patch.object(credentials, "_keychain", return_value=False):
-        assert agbox(root, "token") == 1
-    out = capsys.readouterr().out
-    assert "Claude Code's token is not stored" in out
-    assert "git token for bitbucket.org is not stored; `agbox token set git" in out
-
-
-def test_a_start_without_a_git_token_says_how_to_store_one(
+def test_a_start_without_a_stored_token_and_no_terminal_says_what_to_run(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from agentic_sandboxes import credentials, docker
-    from tests.helpers import edit_config
 
-    edit_config(root, "git_repos: []\n", "git_repos: [git@bitbucket.org:t/a.git]\n")
+    _remote(root, "work", "https://github.com/t/a.git")
+    _auth(root, "  gh:\n    token: stored\n", "    work: gh\n")
     with (
-        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch.object(credentials, "load", return_value=None),
         mock.patch.object(docker, "require_docker"),
         mock.patch("agentic_sandboxes.approval.check"),
         mock.patch("agentic_sandboxes.gitguard.check"),
         mock.patch("agentic_sandboxes.buildguard.check"),
         mock.patch("agentic_sandboxes.hiddenguard.check"),
+        mock.patch("sys.stdin.isatty", return_value=False),
         mock.patch.object(sandbox, "_outdated") as outdated,
     ):
         assert agbox(root) == 1
-    outdated.assert_not_called()  # stopped before any build
-    err = capsys.readouterr().err
-    assert "git_repos needs a token for bitbucket.org" in err
-    assert "agbox token set git bitbucket.org" in err
-    assert "Access tokens" in err
+    outdated.assert_not_called()
+    assert "run `agbox auth set gh` on this machine" in capsys.readouterr().err
+
+
+def test_agbox_approve_shows_what_changed_in_the_remotes(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+
+    from agentic_sandboxes import approval
+
+    _remote(root, "origin", "https://example.com/team/app.git")
+    _auth(root, "  bb:\n    token: stored\n", "    origin: bb\n")
+    approval.approve(cfg.load(root))
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "set-url", "origin", "https://x.test/y.git"],
+        check=True,
+    )
+    assert agbox(root, "approve") == 0
+    out = capsys.readouterr().out
+    assert (
+        "approving: remote origin: example.com/team/app "
+        "(https://example.com/team/app.git) → "
+        "https://x.test/y.git, gets bb"
+    ) in out

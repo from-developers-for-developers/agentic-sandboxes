@@ -83,8 +83,8 @@ DNS_LISTEN = ("127.0.0.1", 3053)
 # put there by the entrypoint for the proxy's user alone.
 CREDENTIAL_LISTEN = ("127.0.0.1", 3129)
 CREDENTIAL_FILE = "/run/agbox-proxy/credential"
-# git_repos (gitrepos.GIT_PORT): their git requests, and each host's token
-# ("user:token"), in GIT_TOKENS/<host>.
+# The folder's remotes with a stored token (gitrepos.GIT_PORT): their git
+# requests, and each repository's token ("user:token") in GIT_TOKENS/<n>.
 GIT_LISTEN = ("127.0.0.1", 3130)
 GIT_TOKENS = "/run/agbox-proxy/git"
 RESOLV_CONF = "/etc/resolv.conf"
@@ -843,34 +843,76 @@ class CredentialHandler(TokenHandler):
 GIT_SERVICES = ("git-upload-pack", "git-receive-pack")
 
 
+# A repository path's segments as git hosts name them.
+GIT_SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")
+
+
 class GitHandler(TokenHandler):
-    """One git request for a listed repository, sent on with its host's
-    token: /HOST/PATH.git/info/refs?service=…, /HOST/PATH.git/git-…-pack."""
+    """One git request for a repository the folder's access gives a token,
+    sent on with that token: /HOST/PATH[.git]/info/refs?service=… (GET),
+    /HOST/PATH[.git]/git-upload-pack or …/git-receive-pack (POST). An entry is
+    one repository (host, path, False) or those under a path (host, path,
+    True; path "" for every one on the host)."""
 
     port_name = "agbox's git port"
-    repos = ()  # type: tuple[tuple[str, str], ...]
-    tokens = {}  # type: dict[str, str]  # host -> "Basic …"
+    repos = ()  # type: tuple[tuple[str, str, bool], ...]
+    tokens = {}  # type: dict[tuple[str, str, bool], str]  # entry -> "Basic …"
+    # Repositories a pattern would cover whose own remote has another
+    # credential (an SSH key): no pattern's token for them
+    # (AGBOX_GIT_EXCLUDED, as (host, repo_key(path))).
+    excluded = frozenset()  # type: frozenset[tuple[str, str]]
+    # Entries made for a remote of the folder whose own credential is that
+    # token (AGBOX_GIT_OWN): the only ones an excluded repository gets.
+    own = frozenset()  # type: frozenset[tuple[str, str, bool]]
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
         host, _, rest = path.lstrip("/").partition("/")
-        for repo_host, repo_path in self.repos:
-            prefix = repo_path + ".git/"
-            if host != repo_host or not rest.startswith(prefix):
-                continue
-            service = rest[len(prefix) :]
-            if (method == "GET" and service == "info/refs") or (
-                method == "POST" and service in GIT_SERVICES
-            ):
-                return host, self.tokens[host]
-            break
+        host = host.lower()
+        service = "info/refs" if method == "GET" else rest.rsplit("/", 1)[-1]
+        repo = ""
+        if (method == "GET" or service in GIT_SERVICES) and rest.endswith(
+            "/" + service
+        ):
+            repo = rest[: -len(service) - 1]
+        if repo.endswith(".git"):
+            repo = repo[: -len(".git")]
+        segments = repo.split("/") if repo else []
+        if len(segments) >= 2 and all(  # noqa: PLR2004
+            GIT_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments
+        ):
+            # Compared as git hosts do: case-insensitively, without trailing
+            # .git. The most specific entry wins, as in agbox
+            # (access.TokenRoute): one repository over a path, a longer path
+            # over a shorter one. An excluded repository gets a token only
+            # from an entry made for one of its own remotes.
+            key = repo_key(repo)
+            excluded = (host, key) in self.excluded
+            best = None
+            for entry in self.repos:
+                entry_host, entry_path, under = entry
+                if host != entry_host.lower() or (excluded and entry not in self.own):
+                    continue
+                entry_key = repo_key(entry_path)
+                if (not under and key == entry_key) or (
+                    under and (not entry_key or key.startswith(entry_key + "/"))
+                ):
+                    rank = (0 if under else 1, len(entry_path))
+                    if best is None or rank > best[0]:
+                        best = (rank, entry)
+            if best is not None:
+                return host, self.tokens[best[1]]
         self.log_blocked(f"{host}/{rest} (git port)")
         self.reply(
             403,
-            "agbox's git port: {}/{} is not one of the repositories in git_repos "
-            "of agbox.yaml ({}); add it there on your machine".format(
+            "agbox's git port: {}/{} is not a repository git.access gives a "
+            "token ({}); on your machine, list it in agbox.yaml's git.access".format(
                 host,
-                rest.split(".git/", 1)[0],
-                ", ".join(h + "/" + p for h, p in self.repos) or "none",
+                repo or rest,
+                ", ".join(
+                    h + "/" + p + ("/*" if u and p else "*" if u else "")
+                    for h, p, u in self.repos
+                )
+                or "none",
             ),
         )
         return None
@@ -1015,7 +1057,9 @@ def serve() -> None:
     repos = git_repos()
     if repos:
         GitHandler.repos = tuple(repos)
-        GitHandler.tokens = git_tokens({host for host, _ in repos})
+        GitHandler.tokens = git_tokens(repos)
+        GitHandler.excluded = frozenset(git_excluded())
+        GitHandler.own = frozenset(git_repos("AGBOX_GIT_OWN"))
         GitHandler.rules = Handler.rules
         GitHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(GIT_LISTEN, GitHandler))
@@ -1025,28 +1069,54 @@ def serve() -> None:
         server.serve_forever()
 
 
-def git_repos() -> list[tuple[str, str]]:
-    """(host, path) of each repository in AGBOX_GIT_REPOS ("host/path …")."""
+def git_repos(variable: str = "AGBOX_GIT_REPOS") -> list[tuple[str, str, bool]]:
+    """Each entry of AGBOX_GIT_REPOS, or AGBOX_GIT_OWN ("host/path
+    host/path/* host/* …"): (host, path, under)."""
     found = []
-    for entry in os.environ.get("AGBOX_GIT_REPOS", "").split():
+    for entry in os.environ.get(variable, "").split():
         host, _, path = entry.partition("/")
-        if host and path:
-            found.append((host, path))
+        under = path == "*" or path.endswith("/*")
+        path = "" if path == "*" else path[: -len("/*")] if under else path
+        if host and (path or under):
+            found.append((host, path, under))
     return found
 
 
-def git_tokens(hosts: Iterable[str]) -> dict[str, str]:
-    """Each host's Authorization value; a missing or empty token stops the
-    proxy, and with it the sandbox."""
+def repo_key(path: str) -> str:
+    """A repository path as compared: lower case, without trailing .git
+    (gitrepos.repo_key)."""
+    path = path.lower()
+    while path.endswith(".git"):
+        path = path[: -len(".git")]
+    return path
+
+
+def git_excluded() -> list[tuple[str, str]]:
+    """(host, repo_key(path)) of each repository in AGBOX_GIT_EXCLUDED
+    ("host/path …")."""
+    found = []
+    for entry in os.environ.get("AGBOX_GIT_EXCLUDED", "").split():
+        host, _, path = entry.partition("/")
+        if host and path:
+            found.append((host.lower(), repo_key(path)))
+    return found
+
+
+def git_tokens(
+    repos: Iterable[tuple[str, str, bool]],
+) -> dict[tuple[str, str, bool], str]:
+    """Each repository's Authorization value, from GIT_TOKENS/<n>, n counting
+    the repositories from 1; a missing or empty token stops the proxy, and
+    with it the sandbox."""
     tokens = {}
-    for host in hosts:
+    for number, repo in enumerate(repos, 1):
         try:
-            secret = Path(GIT_TOKENS, host).read_text().strip()
+            secret = Path(GIT_TOKENS, str(number)).read_text().strip()
         except OSError:
             secret = ""
-        if ":" not in secret or secret.endswith(":"):
-            sys.exit(f"agbox: the git token for {host} is missing")
-        tokens[host] = "Basic " + base64.b64encode(secret.encode()).decode()
+        if ":" not in secret or secret.startswith(":") or secret.endswith(":"):
+            sys.exit(f"agbox: the git token for {repo[0]}/{repo[1]} is missing")
+        tokens[repo] = "Basic " + base64.b64encode(secret.encode()).decode()
     return tokens
 
 

@@ -98,8 +98,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   hook code lives in the working tree (husky, pre-commit, lefthook) run
   whatever the agent changed there.
 - **Paths of yours in the folder are mounted as they are at start.** agbox
-  refuses a `replace` source, `ssh_key` or `.git` part in the folder that is a
-  link, but Docker follows links when it mounts, so an agent still running in
+  refuses a `replace` source or `.git` part in the folder that is a link, but Docker follows links when it mounts, so an agent still running in
   another sandbox of the same folder could swap one for a link in the moment
   between that check and the start. A bind mount you add in
   `agbox.local.yaml` with a source in the folder is not checked at all:
@@ -120,12 +119,42 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   agent now runs as a child of agbox's start-up shell, which ignores it; a
   signal sent to the agent's own process from inside the sandbox still
   reaches it.
-- **Keys from your SSH agent can be used while the sandbox runs.** With
-  `ssh_agent`, the agent can ask for a signature with the keys you listed at
-  any time, for any host it can reach. If your agent asks before each use,
-  that prompt is the check (some agents remember an approval for a while;
-  a plain `ssh-agent` doesn't ask at all). List a key limited
-  to the repositories the agent may push to, not your personal key.
+- **Keys from your SSH agent can be used while the sandbox runs.** With an
+  `ssh:` entry in `auth`, the agent can ask for a signature with the keys
+  `git.access` uses at any time, for any host it can reach: the per-remote
+  hosts of its ssh configuration choose the key, they don't limit it. If
+  your agent asks before each use, that prompt is the check (some agents
+  remember an approval for a while; a plain `ssh-agent` doesn't ask at all).
+  Use a key limited to the repositories the agent may push to, not your
+  personal key.
+- **A token covers what its pattern names.** A `git.access` pattern such as
+  `git.example.com/team/*` lets the agent fetch and push every repository
+  under that path with the token, whether or not the folder has a remote for
+  it (one it clones itself, too); a remote's own name covers that
+  repository alone. The pins below cover the folder's remotes, not that.
+- **A repository is recognised by its host name and path.** An SSH remote
+  whose host name differs from the HTTPS one by more than a leading `ssh.`
+  or `altssh.` label (`git@ssh-git.example.com:team/app.git` against
+  `git.example.com`), or a repository the host serves under an old name
+  after a rename, isn't matched to its HTTPS address: a pattern's token for
+  that host can then still reach a repository whose remote uses an SSH key.
+  Name the credential such a remote gets explicitly, and don't let a token
+  pattern overlap repositories you give SSH keys.
+- **Remotes are pinned from when you approve them.** Every remote that gets
+  a credential is recorded with its URL when you approve the settings, and
+  a new or changed one is asked about, the first start included, showing
+  where each URL goes (host/path) before the URL. `agbox init` never pins:
+  the next start asks. Nor does init approve what git would run: in a
+  folder with no approved baseline yet (its first start), that start takes
+  what git runs then as yours, as it always has, so a hook an agent left
+  under the global settings counts as yours from there.
+- **SSH remotes are resolved on your machine at each start.** Every SSH
+  remote of the folder, with a credential or not, is resolved with your
+  `ssh -G` (an alias's host name, user and port), and the host's lines of
+  your `known_hosts` are copied into the sandbox (with strict outbound, for
+  hosts it may reach). An agent that moves `.git` aside and writes remotes
+  can so learn what an alias it guesses resolves to, and which hosts you
+  have connected to.
 - **The agent's login can be used while it runs.** By default the login is
   stored in the sandbox, where the agent can read it. With
   `agent_login: host` the token stays out of its reach, but the agent
@@ -133,13 +162,33 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   runs (that is how it works). The token is also in agbox's state folder on
   your machine, readable by you alone, from a start until no sandbox of the
   folder runs.
-- **A git token from `git_repos` can be used for its repositories while
-  the sandbox runs.** The agent never reads it, and the proxy adds it to
-  those repositories' git requests only (fetch and push over HTTPS), so it
-  can't reach another repository or the host's API with it. Within a listed
-  repository it can do whatever the token allows: push to any branch, for
-  one. Branch protection on the host's side is the check for that. Git LFS
-  and submodules on other URLs don't go through the git port.
+- **A remote's git token can be used for its repository while the sandbox
+  runs.** The agent never reads it, and the proxy adds it to that
+  repository's git requests only (fetch and push over HTTPS), so it can't
+  reach another repository or the host's API with it. Within the repository
+  it can do whatever the token allows: push to any branch, for one. Branch
+  protection on the host's side is the check for that. Git LFS and
+  submodules on other URLs don't go through the git port. Remotes are read
+  from the folder's git config at each start; the agent can't change that
+  file in the sandbox, but could move the whole `.git` folder aside and
+  write its own: a remote that would get a credential that way is shown and
+  asked about before the next start. A URL that carries a password or a
+  token in its user part (`https://user:secret@…`, or a user name that
+  looks like a token: very long, or 16 characters or more mixing letters
+  and digits) is left alone and never shown: no rewrite, no credential, no pin;
+  the secret is in the folder's git config already, readable by the agent.
+- **A remote without `.git` catches its siblings.** git sends URLs by prefix,
+  so a remote written `…/team/app` also takes `…/team/app-docs` where it
+  goes: to the git port (which refuses it) or to its SSH key. agbox warns at
+  start with the `git remote set-url` command that adds `.git`.
+- **SSH remotes follow your ssh config for their host, not all of it.** An
+  alias's host name, user and port are used, and the host's key comes from
+  your `known_hosts`; other settings (`ProxyJump`, `IdentityFile`) are not
+  carried over. A port other than 22 or 443 needs `agbox allow HOST:PORT`
+  with strict outbound. To resolve a remote's host, agbox runs `ssh -G` on
+  your machine with the host name from the folder's git config (letters,
+  digits, `.`, `_` and `-` only): a `Match exec` in your ssh config runs
+  then, with that name.
 - **The container shares the host's kernel.** A kernel or container runtime
   vulnerability is outside what agbox can contain; a microVM-based sandbox
   isolates more.
@@ -152,7 +201,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   restart; no create, no exec).
 - Other credentials than the agent's and git's (an API key of your app) kept
   out of the sandbox behind an injecting proxy, as `agent_login: host` and
-  `git_repos` do.
+  `token: stored` in `auth` do.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 

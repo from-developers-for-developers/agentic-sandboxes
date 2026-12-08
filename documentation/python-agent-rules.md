@@ -29,9 +29,30 @@ changelog and in [limitations.md](limitations.md):
   `.git/hooks` and `.git/config` are read-only inside; the outbound list and
   the approved settings live on the host; the agent's managed settings are
   generated there too and mounted read-only. With `agent_login: host`
-  the agent's token, and with `git_repos` the git hosts' tokens, are
+  the agent's token, and the git tokens of `auth`, are
   readable by the proxy's user alone, never by the agent; the proxy adds a
-  git token to the listed repositories' git requests only.
+  git token to the git requests of the repositories `git.access` gives it
+  only. An SSH key from the user's agent is reached only through the
+  filtering agent, which offers and signs with the keys `git.access` uses.
+  A credential goes only to the remotes and patterns `git.access` names, and
+  every remote that gets a credential (by name, pattern or "*") is pinned
+  with its URL at approval: a new or changed one asks first, also at the
+  first start; `agbox init` never pins, and approves only the exact
+  agbox.yaml text it wrote, and only while the file still holds it (never
+  agbox.local.yaml, never what git would run: with no approved baseline yet,
+  a folder's first start takes what git runs then as yours, as it always
+  has). Repository paths compare as git hosts compare them,
+  case-insensitively and without trailing `.git`, in agbox and the proxy
+  alike. A repository whose own remote has an SSH key gets a token at the
+  git port only from a route made for another of its own remotes, whose own
+  credential (by name, or the most specific pattern it matches) is that
+  token; that remote is pinned like any other. A pattern or URL entry alone
+  never reaches it. Two remotes of one repository given different tokens
+  stop the start.
+- Files agbox writes into the folder from this machine (`agbox.yaml`,
+  `.gitignore`, `AGBOX-RULES.md`, the agents' instruction files) are never
+  written through a link: one there, dangling or not, is refused, and files
+  are opened with O_NOFOLLOW (new ones with O_EXCL).
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`; root, while setting up, has only the capabilities that

@@ -121,31 +121,39 @@ take_credential() {
   chmod 600 /run/agbox-proxy/credential
 }
 
-# git_repos: each host's token, for the proxy's git port alone.
+# The tokens of the folder's remotes, for the proxy's git port alone.
 take_git_tokens() {
   mkdir -p /run/agbox-proxy/git
   chmod 700 /run/agbox-proxy/git
+  n=0
   for entry in $AGBOX_GIT_REPOS; do
-    host=${entry%%/*}
-    if [ ! -s "@GIT_TOKENS_TARGET@/$host" ]; then
-      echo "agbox: the git token for $host did not reach the sandbox; not starting" >&2
+    n=$((n + 1))
+    if [ ! -s "@GIT_TOKENS_TARGET@/$n" ]; then
+      echo "agbox: the git token for $entry did not reach the sandbox; not starting" >&2
       exit 1
     fi
-    cp "@GIT_TOKENS_TARGET@/$host" "/run/agbox-proxy/git/$host"
-    chmod 600 "/run/agbox-proxy/git/$host"
+    cp "@GIT_TOKENS_TARGET@/$n" "/run/agbox-proxy/git/$n"
+    chmod 600 "/run/agbox-proxy/git/$n"
   done
 }
 
-# git_repos: git sends these repositories' URLs to the proxy's git port. In
-# the system's git config, which the agent can't change (it can only send a
-# URL elsewhere, where no token is added).
-send_git_to_proxy() {
+# The folder's remotes: those with a token go to the proxy's git port, SSH
+# ones through an alias of your ssh config to the host it names. In the
+# system's git config, which the agent can't change (it can only send a URL
+# elsewhere, where no token is added).
+rewrite_git_urls() {
   command -v git >/dev/null 2>&1 || return 0
-  printf '%s\n' "$AGBOX_GIT_REWRITES" | while read -r endpoint prefix; do
-    if [ -n "$endpoint" ] && [ -n "$prefix" ]; then
-      git config --system --add "url.$endpoint.insteadOf" "$prefix"
+  printf '%s\n' "$AGBOX_GIT_REWRITES" | while read -r target prefix; do
+    if [ -n "$target" ] && [ -n "$prefix" ]; then
+      git config --system --add "url.$target.insteadOf" "$prefix"
     fi
   done
+}
+
+# The SSH remotes' host keys, from your known_hosts.
+add_known_hosts() {
+  mkdir -p /etc/ssh
+  printf '%s\n' "$AGBOX_SSH_KNOWN_HOSTS" >> /etc/ssh/ssh_known_hosts
 }
 
 only_through_proxy() {
@@ -192,7 +200,7 @@ only_through_proxy() {
   iptables -t nat -A AGBOX_DNS -p tcp --dport 53 -j REDIRECT --to-ports @DNS_PORT@
 }
 
-# ssh_agent: the host's agent socket is mounted in a folder only root may
+# SSH keys of `auth` held by your agent: its socket is mounted in a folder only root may
 # enter. The filter runs as root with no capability but reading that socket
 # (whoever owns it on the host), and offers the agent user a socket of its own
 # that lists and signs with the allowed keys only.
@@ -223,7 +231,12 @@ if [ "$(id -u)" = 0 ]; then
   fi
   if [ -n "${AGBOX_GIT_REPOS:-}" ]; then
     take_git_tokens
-    send_git_to_proxy
+  fi
+  if [ -n "${AGBOX_GIT_REWRITES:-}" ]; then
+    rewrite_git_urls
+  fi
+  if [ -n "${AGBOX_SSH_KNOWN_HOSTS:-}" ]; then
+    add_known_hosts
   fi
   trap 'echo "agbox: could not set up the sandbox network; not starting (if the image is old or its base lacks iptables, rebuild it: agbox install)" >&2' EXIT
   if [ "${AGBOX_HOST_ACCESS:-0}" != 1 ]; then
@@ -257,27 +270,50 @@ if [ -n "${AGBOX_STORED_LOGIN:-}" ] && [ -f "$AGBOX_STORED_LOGIN" ]; then
     "token now, so remove it: \`agbox bash\`, then \`rm $AGBOX_STORED_LOGIN\`" >&2
 fi
 
-if [ -f @SSH_KEY_TARGET@ ] || [ -n "${AGBOX_SSH_AGENT_KEYS:-}" ] ||
-  [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
+# The keys of an earlier start go: a key file copied in then stays out once
+# auth no longer names it, and a number may now name another key.
+rm -f "$HOME"/.ssh/agbox_key_*
+if [ -n "${AGBOX_SSH_KEYS:-}" ] || [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
   mkdir -p "$HOME/.ssh"
   chmod 700 "$HOME/.ssh"
   : > "$HOME/.ssh/config"
 fi
-if [ -f @SSH_KEY_TARGET@ ]; then
-  cp @SSH_KEY_TARGET@ "$HOME/.ssh/id_agbox"
-  chmod 600 "$HOME/.ssh/id_agbox"
-  printf 'Host *\n  IdentityFile ~/.ssh/id_agbox\n  IdentitiesOnly yes\n' >> "$HOME/.ssh/config"
-fi
-if [ -n "${AGBOX_SSH_PUBLIC_KEYS:-}" ]; then
-  # The public keys of ssh_agent: ssh offers exactly these, in order, so
-  # your agent asks about the right key at once.
-  n=0
-  printf '%s\n' "$AGBOX_SSH_PUBLIC_KEYS" | while IFS= read -r key; do
-    [ -n "$key" ] || continue
-    n=$((n + 1))
-    printf '%s\n' "$key" > "$HOME/.ssh/agbox_agent_$n.pub"
-    printf 'Host *\n  IdentityFile ~/.ssh/agbox_agent_%s.pub\n' "$n" >> "$HOME/.ssh/config"
+if [ -n "${AGBOX_SSH_KEYS:-}" ]; then
+  # The keys of `auth` in use, by number: a public key (ssh signs through
+  # your agent, offering exactly that key) or a private key file.
+  printf '%s\n' "$AGBOX_SSH_KEYS" | while read -r n kind key; do
+    case "$kind" in
+      public) printf '%s\n' "$key" > "$HOME/.ssh/agbox_key_$n.pub" ;;
+      file)
+        cp "@SSH_KEYS_TARGET@/$n" "$HOME/.ssh/agbox_key_$n"
+        chmod 600 "$HOME/.ssh/agbox_key_$n"
+        ;;
+    esac
   done
+fi
+ssh_key_file() {
+  if [ -f "$HOME/.ssh/agbox_key_$1.pub" ]; then
+    echo "$HOME/.ssh/agbox_key_$1.pub"
+  else
+    echo "$HOME/.ssh/agbox_key_$1"
+  fi
+}
+if [ -n "${AGBOX_SSH_HOSTS:-}" ]; then
+  # A host per remote (or pattern) with a key: that key alone, so two
+  # repositories on one host can use two deploy keys. Before `Host *`.
+  printf '%s\n' "$AGBOX_SSH_HOSTS" | while read -r alias hostname user port n; do
+    [ -n "$n" ] || continue
+    printf 'Host %s\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile %s\n  IdentitiesOnly yes\n' \
+      "$alias" "$hostname" "$user" "$port" "$(ssh_key_file "$n")" >> "$HOME/.ssh/config"
+  done
+fi
+if [ -n "${AGBOX_SSH_EVERY_HOST:-}" ]; then
+  for n in $AGBOX_SSH_EVERY_HOST; do
+    # Not for a remote's own host, which has its key alone.
+    printf 'Host * !agbox-*\n  IdentityFile %s\n' "$(ssh_key_file "$n")" >> "$HOME/.ssh/config"
+  done
+fi
+if [ -n "${AGBOX_SSH_KEYS:-}" ]; then
   printf 'Host *\n  IdentitiesOnly yes\n' >> "$HOME/.ssh/config"
 fi
 if [ -n "${AGBOX_SKILLS_DIR:-}" ] && [ -d @SKILLS_TARGET@ ]; then

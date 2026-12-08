@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes import generate, sshkeys, wizard
+from agentic_sandboxes import generate, gitrepos, sshkeys, wizard
 from agentic_sandboxes.docker import Check
 from tests.helpers import SAIL_COMPOSE, ScriptedUI, public_key, touch
 
@@ -22,7 +22,6 @@ ALL_STEPS = [
     "Base image",
     "Services",
     "Internet",
-    "SSH key",
     "Hidden files",
     "Agent rules",
     ".gitignore",
@@ -62,11 +61,11 @@ def test_the_proposals_take_one_answer(root: Path) -> None:
     assert ".env" in answers.hidden
     assert answers.gitignore
     assert answers.agent_login == "sandbox"
-    assert answers.ssh is None
+    assert answers.git == []  # no remotes, no git step
 
 
 def test_defaults_all_the_way(root: Path) -> None:
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 13)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 12)
     answers = wizard.run(root, ui)
     assert answers is not None
     assert ui.steps == ALL_STEPS
@@ -93,7 +92,6 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
         "python:3.12-slim",
         wizard.WHOLE_NETWORK,
         1,  # internet: open
-        None,  # ssh: none
         None,  # hidden: as proposed
         "storage/app/private/, *.p8",  # more patterns
         False,  # agent rules: no
@@ -125,7 +123,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
 
 def test_declining_writes_nothing(root: Path) -> None:
     assert wizard.run(root, ScriptedUI(wizard.CANCEL)) is None
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 12, False)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 11, False)
     assert wizard.run(root, ui) is None
     assert not (root / cfg.CONFIG_NAME).exists()
 
@@ -171,6 +169,10 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
     secretive = sshkeys.Agent("Secretive", tmp_path / "s.sock", False)
     held = sshkeys.parse_lines(public_key(b"d", "deploy"))[0]
     (tmp_path / "id_work").write_text("private", encoding="utf-8")
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "add", "origin", "git@github.com:me/app"],
+        check=True,
+    )
     seen: list[str] = []
 
     def pick(options: list[str]) -> int:
@@ -192,15 +194,29 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
             return_value=[(tmp_path / "id_work.pub", KEY), (tmp_path / "x.pub", held)],
         ),
         mock.patch.object(sshkeys, "onepassword_cli", return_value=True),
+        mock.patch.object(
+            gitrepos,
+            "resolve_ssh",
+            lambda host, user, port: gitrepos.Ssh("git", host, 22),
+        ),
     ):
         notes: list[str] = []
-        # identity, agents, login, base, services (how, which), internet
-        ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7, pick, *[None] * 5)
+        # identity, agents, login, base, services (how, which), internet;
+        # git: change one, origin, an SSH key, which, then use these
+        ui = ScriptedUI(
+            wizard.GO_THROUGH,
+            *[None] * 7,
+            wizard.CHANGE_ONE,
+            None,
+            wizard.SSH_KEY,
+            pick,
+            wizard.USE_GIT,
+            *[None] * 5,
+        )
         ui.note = notes.append  # type: ignore[method-assign]
         answers = wizard.run(root, ui)
     assert answers is not None
-    assert seen[:3] == [
-        "None  the agent doesn't push over SSH",
+    assert seen[:2] == [
         "New key for this project, made in 1Password",
         "New key for this project, ~/.ssh/agbox-app, added to your SSH agent",
     ]
@@ -209,9 +225,11 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
     assert [o for o in seen if o.startswith("~/.ssh/")] == [
         "~/.ssh/id_work.pub  key file, added to your SSH agent"
     ]
-    assert answers.ssh == wizard.SshChoice(
+    [origin] = answers.git
+    assert origin.ssh == wizard.SshChoice(
         "~/.ssh/id_work.pub", usual, KEY, key_file=tmp_path / "id_work"
     )
+    assert "git        origin → SSH key ~/.ssh/id_work.pub" in ui.summary
     assert any(n.startswith("Secretive: make a new key in the app") for n in notes)
 
 
@@ -226,17 +244,53 @@ def test_the_rules_are_proposed_and_pointed_to(root: Path) -> None:
     assert (root / "CLAUDE.md").read_text() == "@AGBOX-RULES.md\n"
 
 
-def test_remotes_are_offered_for_a_git_token(root: Path) -> None:
+def test_remotes_get_a_token_or_a_new_key_never_yours(root: Path) -> None:
     for name, url in (
         ("origin", "git@github.com:me/app.git"),
-        ("bb", "git@bitbucket.org:team/app.git"),
+        ("work", "https://git.example.com/team/app.git"),
+        ("alias", "git@work-git:team/other.git"),
     ):
         subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
-    ui = ScriptedUI(None)
+    work_git = gitrepos.Ssh("git", "git.example.com", 22)
+    github = gitrepos.Ssh("git", "github.com", 22, identity_files=("~/.ssh/id_k",))
+    agent = sshkeys.Agent(sshkeys.YOUR_AGENT, root / "agent.sock", True)
+    with (
+        mock.patch.object(
+            gitrepos,
+            "resolve_ssh",
+            lambda host, user, port: work_git if host == "work-git" else github,
+        ),
+        mock.patch.object(sshkeys, "agents", return_value=[agent]),
+        mock.patch.object(sshkeys, "agent_keys", return_value=[KEY]),
+        mock.patch.object(
+            sshkeys,
+            "key_files_at",
+            side_effect=lambda path: [KEY] if path.name == "id_k.pub" else [],
+        ),
+    ):
+        ui = ScriptedUI(None)
+        answers = wizard.run(root, ui)
+        shown = [f"{r.name}  {r.shown}" for r in wizard._remote_repos(root)]
+    assert "alias  git.example.com/team/other" in shown
+    assert answers is not None
+    # HTTPS: a token; SSH: a new key for that remote alone, never the key
+    # your ssh uses there (it may open every repository of yours).
+    new_key = "SSH key: a new one, ~/.ssh/agbox-app-{}; add its public key on the host"
+    shown = {c.remote.name: c.shown for c in answers.git}
+    assert shown["work"] == "token, kept on this machine (auth `git`)"
+    for name in ("origin", "alias"):
+        assert shown[name].startswith(new_key.format(name))
+    assert all(c.ssh is None or c.ssh.key is None for c in answers.git)
+    assert "git        work → token, kept on this machine (auth `git`)" in ui.summary
+
+
+def test_no_git_access_is_one_answer(root: Path) -> None:
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "add", "o", "https://example.com/a/b"],
+        check=True,
+    )
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7, wizard.NO_GIT, *[None] * 5)
     answers = wizard.run(root, ui)
     assert answers is not None
-    # Bitbucket has no deploy keys that push: proposed; GitHub over SSH: not.
-    assert answers.git_repos == ["https://bitbucket.org/team/app.git"]
-    assert "git token  bitbucket.org/team/app" in ui.summary
-    wizard.write(root, answers)
-    assert cfg.load(root).git_repos == ["https://bitbucket.org/team/app.git"]
+    assert "Git remotes" in ui.steps
+    assert answers.git == []

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import getpass
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -24,10 +25,13 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     root = start.resolve()
     # Every folder below would be sandboxed with all of it in reach.
     cfg.refuse_broad(root)
+    # A link (dangling too) is never written through: refused up front.
+    cfg.refuse_link(root / cfg.CONFIG_NAME)
     exists = (root / cfg.CONFIG_NAME).exists()
     if interactive:
         return _init_interactive(root, name, exists)
     agent = known_agent(name or "claude")
+    written = None
     if exists:
         added = cfg.add_agent(root, agent.name)
         print(
@@ -35,9 +39,11 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
             f"{cfg.CONFIG_NAME}"
         )
     else:
-        cfg.create(root, agent.name)
+        written = cfg.create(root, agent.name)
         print(f"agbox: created {cfg.CONFIG_NAME}")
-    state = _write_generated(root)
+    # Only what init wrote whole is approved: a kept file (the agent may have
+    # changed it) is asked about at the next start, as any change is.
+    state = _write_generated(root, written)
     print(
         f"agbox: generated the sandbox files in {state}\n\n"
         f"Next: check `hidden` and the other settings in {cfg.CONFIG_NAME}, then\n"
@@ -57,8 +63,8 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
     if exists:
         print(f"agbox: kept {folder / cfg.CONFIG_NAME}")
         return 0
-    cfg.create(folder, name or "claude")
-    approval.approve(cfg.load(folder))
+    written = cfg.create(folder, name or "claude")
+    approval.approve_written(cfg.load(folder), written)
     print(
         f"agbox: created {folder / cfg.CONFIG_NAME}\n\n"
         f"Now `agbox` in any folder without its own {cfg.CONFIG_NAME} starts the "
@@ -86,33 +92,35 @@ def _init_interactive(
         answers = wizard.run(
             root, ui, preselect=name, global_=global_, checks=docker.checks()
         )
-        if answers is not None and answers.ssh is not None:
-            _set_up_ssh(ui, answers, answers.ssh, root.name)
+        if answers is not None:
+            _set_up_git(ui, answers, root.name)
     except (tui.AbortedError, KeyboardInterrupt):
         print("\nagbox: stopped; nothing was written")
         return 130
     if answers is None:
         print("agbox: nothing was written")
         return 0
-    wizard.write(root, answers)
+    written = wizard.write(root, answers)
     try:
         if answers.agent_login == "host":
             for agent_name in answers.agents:
                 _offer_token(ui, agent_name)
-        for host in sorted(
-            {r.host for r in map(gitrepos.parse, answers.git_repos) if r}
-        ):
-            _offer_git_token(ui, host)
-            written = cfg.load(root)
-            if written.outbound == "strict" and not outbound.reaches(written, host):
-                ui.write(
-                    f"   {host} is not on the outbound list: run "
-                    f"{ui.accent(f'agbox allow {host}')} before the first start."
-                )
+        tokens = [c for c in answers.git if c.token]
+        if tokens and not global_:
+            loaded = cfg.load(root)
+            for name in dict.fromkeys(wizard.token_name(c.remote) for c in tokens):
+                _offer_git_token(ui, loaded.auth[name])
+            hosts = sorted({c.remote.repo.host for c in tokens if c.remote.repo})
+            for host in hosts:
+                if loaded.outbound == "strict" and not outbound.reaches(loaded, host):
+                    ui.write(
+                        f"   {host} is not on the outbound list: run "
+                        f"{ui.accent(f'agbox allow {host}')} before the first start."
+                    )
     except (tui.AbortedError, KeyboardInterrupt):
         ui.write()
     if global_:
-        approval.approve(cfg.load(root))  # written by you just now
+        approval.approve_written(cfg.load(root), written)
         ui.done(f"wrote {root / cfg.CONFIG_NAME}")
         ui.write()
         ui.write(
@@ -124,7 +132,7 @@ def _init_interactive(
             "once for all folders."
         )
         return 0
-    _write_generated(root)
+    _write_generated(root, written)
     ui.done(
         f"wrote {cfg.CONFIG_NAME}" + (" and .gitignore" if answers.gitignore else "")
     )
@@ -141,11 +149,49 @@ def _init_interactive(
     return 0
 
 
+def _set_up_git(ui: tui.Terminal, answers: wizard.Answers, name: str) -> None:
+    """`auth` and `git.access` from the git step's choices, each SSH key made
+    ready in its agent first (a new one made, a key file added)."""
+    from .. import wizard
+
+    made: dict[wizard.SshChoice, str | None] = {}  # each key set up once
+    for choice in answers.git:
+        remote = choice.remote.name
+        if choice.token:
+            auth_name = wizard.token_name(choice.remote)
+            answers.auth[auth_name] = {"token": cfg.TOKEN_STORED}
+            answers.access[remote] = auth_name
+            continue
+        assert choice.ssh is not None
+        if choice.ssh not in made:
+            key = _set_up_ssh(ui, choice.ssh, name)
+            made[choice.ssh] = None
+            if key is not None:
+                same = next(
+                    (n for n, e in answers.auth.items() if e.get("ssh") == key.line),
+                    None,
+                )
+                made[choice.ssh] = same or _auth_name(key, answers.auth)
+                answers.auth[made[choice.ssh] or ""] = {"ssh": key.line}
+        if made[choice.ssh] is not None:
+            answers.access[remote] = made[choice.ssh] or ""
+
+
+def _auth_name(key: sshkeys.PublicKey, taken: dict[str, dict[str, str]]) -> str:
+    """An `auth` name for a key: its comment, made a name, unused."""
+    base = re.sub(r"[^A-Za-z0-9_-]+", "-", key.comment.split("@")[0]).strip("-")
+    base = base or "ssh-key"
+    name, number = base, 2
+    while name in taken:
+        name, number = f"{base}-{number}", number + 1
+    return name
+
+
 def _set_up_ssh(
-    ui: tui.Terminal, answers: wizard.Answers, choice: wizard.SshChoice, name: str
-) -> None:
-    """Make the chosen key ready in its SSH agent and list it in the answers:
-    a new one made, a key file added. A failure leaves SSH out and says so."""
+    ui: tui.Terminal, choice: wizard.SshChoice, name: str
+) -> sshkeys.PublicKey | None:
+    """Make the chosen key ready in its SSH agent: a new one made, a key
+    file added. A failure leaves this key out and says so."""
     agent = choice.agent
     try:
         if choice.key is not None:
@@ -155,7 +201,10 @@ def _set_up_ssh(
             ):
                 raise AgboxError(f"ssh-add could not add {choice.key_file}")
         elif choice.new_file is None:
-            key = sshkeys.create_in_onepassword(f"agbox: {name}")
+            title = f"agbox: {name}" + (
+                f" ({choice.for_remote})" if choice.for_remote else ""
+            )
+            key = sshkeys.create_in_onepassword(title)
             ui.done("made a new SSH key in 1Password (your default vault)")
             ui.note(
                 "1Password's SSH agent serves keys from your Personal/Private vault; "
@@ -174,17 +223,16 @@ def _set_up_ssh(
                 raise AgboxError(f"made {path}, but ssh-add could not add it")
             ui.done(f"made {path} and added it to your SSH agent")
     except AgboxError as error:
-        ui.note(f"⚠ {error}; agbox.yaml gets no SSH key (set ssh_agent later)")
-        answers.ssh = None
-        return
-    answers.ssh_agent = [key.line]
-    if not agent.usual:  # not the agent ssh here uses by itself
-        answers.ssh_agent_socket = (
-            "SSH_AUTH_SOCK" if agent.from_env else _home_relative(agent.socket)
-        )
+        ui.note(f"⚠ {error}; agbox.yaml gets no SSH key for it (add one to auth later)")
+        return None
     if choice.key is None:
-        ui.write("   Its public key; add it where the agent should push:")
+        ui.write(
+            "   Its public key; add it on the host as a deploy key"
+            + (f" of {choice.for_remote}" if choice.for_remote else "")
+            + ", with write access:"
+        )
         ui.write(f"   {ui.accent(key.line)} {key.comment}".rstrip())
+    return key
 
 
 def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
@@ -216,47 +264,39 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
     ui.done(f"stored {agent.title}'s token on this machine")
 
 
-def _offer_git_token(ui: tui.Terminal, host: str) -> None:
-    """Store a git host's token for git_repos now, if none is stored yet."""
-    from .token import ask_git_secret
+def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
+    """Store a token entry's token now, if none is stored yet."""
+    from .auth import ask_secret
 
-    name = gitrepos.token_name(host)
-    if credentials.load(name) is not None:
-        ui.done(f"a git token for {host} is stored already")
+    if credentials.load(entry.token_name) is not None:
+        ui.done(f"the token of `{entry.name}` is stored already")
         return
-    ui.write(f"   A token for {host}, kept on this machine; best one for these")
-    ui.write("   repositories only.")
-    if host in gitrepos.HOW_TO_GET:
-        ui.write(f"   Make it in {gitrepos.HOW_TO_GET[host]}.")
-    secret = ask_git_secret(
-        host,
+    ui.write(f"   The token of `{entry.name}`, kept on this machine;")
+    ui.write(f"   {gitrepos.HOW_TO_GET}.")
+    secret = ask_secret(
+        entry.name,
         lambda prompt: input(f"   › {prompt}"),
         lambda prompt: getpass.getpass(f"   › {prompt}"),
     )
+    later = f"at the first start, or `agbox auth set {entry.name}`"
     if secret is None:
-        ui.note(f"Before starting: `agbox token set git {host}`.")
+        ui.note(f"Later: {later}.")
         return
     try:
-        credentials.store(name, credentials.checked(secret))
+        credentials.store(entry.token_name, credentials.checked(secret))
     except AgboxError as error:
-        ui.note(f"⚠ {error}; later: `agbox token set git {host}`")
+        ui.note(f"⚠ {error}; later: {later}")
         return
-    ui.done(f"stored the git token for {host} on this machine")
+    ui.done(f"stored the token of `{entry.name}` on this machine")
 
 
-def _home_relative(path: Path) -> str:
-    """`~/…` for a path in your home folder, so agbox.yaml names no user."""
-    try:
-        return "~/" + path.relative_to(Path.home()).as_posix()
-    except ValueError:
-        return str(path)
-
-
-def _write_generated(root: Path) -> Path:
-    """Approve the settings just written and generate the files; returns
-    where they went."""
+def _write_generated(root: Path, written: str | None) -> Path:
+    """Approve the agbox.yaml text init just wrote (`written`; None: init
+    kept the file, nothing is approved; see approval.approve_written) and
+    generate the files; returns where they went."""
     config = cfg.load(root)
-    approval.approve(config)  # written by you just now
+    if written is not None:
+        approval.approve_written(config, written)
     # No docker calls here: base image and network are resolved at the first start.
     base = _placeholder_base(config)
     for name in config.agents:
