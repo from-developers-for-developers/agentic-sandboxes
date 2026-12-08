@@ -540,12 +540,12 @@ def _scalar(value: str) -> str:
     return value if plain and value[:1] not in "*&!|>%@`" else json.dumps(value)
 
 
-def create(root: Path, agents: str | Sequence[str], **values: Any) -> None:
-    """Write agbox.yaml; agents is a name or a list (the first is the default)."""
-    (root / CONFIG_NAME).write_text(
-        render([agents] if isinstance(agents, str) else list(agents), **values),
-        encoding="utf-8",
-    )
+def create(root: Path, agents: str | Sequence[str], **values: Any) -> str:
+    """Write agbox.yaml; agents is a name or a list (the first is the default).
+    Returns the text written."""
+    text = render([agents] if isinstance(agents, str) else list(agents), **values)
+    (root / CONFIG_NAME).write_text(text, encoding="utf-8")
+    return text
 
 
 def add_agent(root: Path, agent: str) -> bool:

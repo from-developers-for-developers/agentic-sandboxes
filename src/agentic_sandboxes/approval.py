@@ -315,21 +315,29 @@ def approve(
             target.write_text(text, encoding="utf-8")
 
 
-def approve_written(config: Config) -> None:
-    """`agbox init`: approve only the agbox.yaml it just wrote. Never
+def approve_written(config: Config, written: str) -> bool:
+    """`agbox init`: approve exactly the agbox.yaml text it wrote, `written`,
+    and only while the file still holds it (changed since, by anyone: nothing
+    is approved, and the next start shows it and asks). Never
     agbox.local.yaml (whatever is there was not written by init, and the next
-    start shows it and asks, with its risks), never what git would run (the
-    approved baseline stays, so the next start asks about anything new),
-    never the remotes (the next start shows those that get a credential)."""
+    start shows it and asks, with its risks), never the remotes (the next
+    start shows those that get a credential). What git would run is not
+    approved either: an approved baseline stays, and the next start asks about
+    anything new; with none yet (a folder's first start), that start takes
+    what git runs then as yours, as it always has. Returns whether it
+    approved."""
+    path = config.config_dir / CONFIG_NAME
+    try:
+        on_disk = path.read_text(encoding="utf-8") if not path.is_symlink() else None
+    except OSError:
+        on_disk = None
+    if on_disk != written:
+        return False
     folder = store(config)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "path").write_text(str(config.config_dir) + "\n", encoding="utf-8")
-    text = _current(config)[CONFIG_NAME]
-    target = folder / CONFIG_NAME
-    if text is None:
-        target.unlink(missing_ok=True)
-    else:
-        target.write_text(text, encoding="utf-8")
+    (folder / CONFIG_NAME).write_text(written, encoding="utf-8")
+    return True
 
 
 def _current(config: Config) -> dict[str, str | None]:

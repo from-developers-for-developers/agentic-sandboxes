@@ -29,6 +29,7 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     if interactive:
         return _init_interactive(root, name, exists)
     agent = known_agent(name or "claude")
+    written = None
     if exists:
         added = cfg.add_agent(root, agent.name)
         print(
@@ -36,11 +37,11 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
             f"{cfg.CONFIG_NAME}"
         )
     else:
-        cfg.create(root, agent.name)
+        written = cfg.create(root, agent.name)
         print(f"agbox: created {cfg.CONFIG_NAME}")
     # Only what init wrote whole is approved: a kept file (the agent may have
     # changed it) is asked about at the next start, as any change is.
-    state = _write_generated(root, approve=not exists)
+    state = _write_generated(root, written)
     print(
         f"agbox: generated the sandbox files in {state}\n\n"
         f"Next: check `hidden` and the other settings in {cfg.CONFIG_NAME}, then\n"
@@ -60,8 +61,8 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
     if exists:
         print(f"agbox: kept {folder / cfg.CONFIG_NAME}")
         return 0
-    cfg.create(folder, name or "claude")
-    approval.approve_written(cfg.load(folder))
+    written = cfg.create(folder, name or "claude")
+    approval.approve_written(cfg.load(folder), written)
     print(
         f"agbox: created {folder / cfg.CONFIG_NAME}\n\n"
         f"Now `agbox` in any folder without its own {cfg.CONFIG_NAME} starts the "
@@ -97,19 +98,19 @@ def _init_interactive(
     if answers is None:
         print("agbox: nothing was written")
         return 0
-    wizard.write(root, answers)
+    written = wizard.write(root, answers)
     try:
         if answers.agent_login == "host":
             for agent_name in answers.agents:
                 _offer_token(ui, agent_name)
         tokens = [c for c in answers.git if c.token]
         if tokens and not global_:
-            written = cfg.load(root)
+            loaded = cfg.load(root)
             for name in dict.fromkeys(wizard.token_name(c.remote) for c in tokens):
-                _offer_git_token(ui, written.auth[name])
+                _offer_git_token(ui, loaded.auth[name])
             hosts = sorted({c.remote.repo.host for c in tokens if c.remote.repo})
             for host in hosts:
-                if written.outbound == "strict" and not outbound.reaches(written, host):
+                if loaded.outbound == "strict" and not outbound.reaches(loaded, host):
                     ui.write(
                         f"   {host} is not on the outbound list: run "
                         f"{ui.accent(f'agbox allow {host}')} before the first start."
@@ -117,7 +118,7 @@ def _init_interactive(
     except (tui.AbortedError, KeyboardInterrupt):
         ui.write()
     if global_:
-        approval.approve_written(cfg.load(root))  # agbox.yaml, written just now
+        approval.approve_written(cfg.load(root), written)
         ui.done(f"wrote {root / cfg.CONFIG_NAME}")
         ui.write()
         ui.write(
@@ -129,7 +130,7 @@ def _init_interactive(
             "once for all folders."
         )
         return 0
-    _write_generated(root)
+    _write_generated(root, written)
     ui.done(
         f"wrote {cfg.CONFIG_NAME}" + (" and .gitignore" if answers.gitignore else "")
     )
@@ -287,13 +288,13 @@ def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
     ui.done(f"stored the token of `{entry.name}` on this machine")
 
 
-def _write_generated(root: Path, approve: bool = True) -> Path:
-    """Approve the agbox.yaml just written (`approve`; see
-    approval.approve_written) and generate the files; returns where they
-    went."""
+def _write_generated(root: Path, written: str | None) -> Path:
+    """Approve the agbox.yaml text init just wrote (`written`; None: init
+    kept the file, nothing is approved; see approval.approve_written) and
+    generate the files; returns where they went."""
     config = cfg.load(root)
-    if approve:
-        approval.approve_written(config)  # agbox.yaml, written just now
+    if written is not None:
+        approval.approve_written(config, written)
     # No docker calls here: base image and network are resolved at the first start.
     base = _placeholder_base(config)
     for name in config.agents:

@@ -495,6 +495,10 @@ def compose_yaml(
             environment["AGBOX_GIT_EXCLUDED"] = " ".join(
                 f"{r.host}/{r.path}" for r in git.excluded
             )
+            # The routes an excluded repository still gets: its own remotes'.
+            own = [r.text for r in git.tokens if r.own]
+            if own:
+                environment["AGBOX_GIT_OWN"] = " ".join(own)
         volumes.append(
             {
                 "type": "bind",

@@ -124,19 +124,24 @@ def secret_user(url: str) -> bool:
     token as user name) rather than a plain user name."""
     url = url.strip()
     if "://" in url:
-        authority = url.partition("://")[2].partition("/")[0]
+        authority, _, path = url.partition("://")[2].partition("/")
         user = authority.rpartition("@")[0] if "@" in authority else ""
     else:
         match = _SCP.fullmatch(url)
         user = (match.group(1) or "") if match else ""
-    return bool(user) and (
-        len(user) > MAX_USER
-        or not _USER.fullmatch(user)
-        or (
-            len(user) >= TOKEN_LIKE
-            and any(c.isdigit() for c in user)
-            and any(c.isalpha() for c in user)
-        )
+        path = match.group(3) if match else ""
+    if not user:
+        return False
+    if len(user) > MAX_USER or not _USER.fullmatch(user):
+        return True
+    # A name the path repeats (https://org@host/org/app) is the account's,
+    # however it is spelled.
+    if user.lower() in (s.lower() for s in path.split("/")):
+        return False
+    return (
+        len(user) >= TOKEN_LIKE
+        and any(c.isdigit() for c in user)
+        and any(c.isalpha() for c in user)
     )
 
 

@@ -38,6 +38,9 @@ class TokenRoute:
     path: str
     under: bool
     secret: str  # "user:token"
+    # Made for a remote of the folder whose own credential is this token
+    # (credential()): the only kind an excluded repository still gets.
+    own: bool = False
 
     @property
     def text(self) -> str:
@@ -73,8 +76,9 @@ class Setup:
     """What the sandbox gets for the folder's remotes."""
 
     tokens: list[TokenRoute] = field(default_factory=list)
-    # Repositories whose own remote has another credential than a token
-    # pattern that covers them: the git port gives them no token.
+    # Repositories whose own remote has another credential (an SSH key): the
+    # git port gives them a token only from a route `own` to one of their
+    # remotes, never from a pattern or a URL entry in git.access.
     excluded: list[Repo] = field(default_factory=list)
     rewrites: list[tuple[str, str]] = field(default_factory=list)  # (to, prefix)
     known_hosts: list[str] = field(default_factory=list)
@@ -159,16 +163,20 @@ def plan(
         if (to, prefix) not in setup.rewrites:
             setup.rewrites.append((to, prefix))
 
-    # One route per repository or path; a remote's own credential (its
-    # name, or the most specific pattern it matches) replaces a pattern's.
+    # One route per repository or path, compared as git hosts do
+    # (gitrepos.repo_key: App and app.git.git are app). A remote's own
+    # credential (its name, or the most specific pattern it matches) replaces
+    # a pattern's or a URL entry's; of two remotes of one repository, the
+    # first one's stays.
     routes: dict[tuple[str, str, bool], TokenRoute] = {}
 
     def token_route(
         entry: Auth, host: str, path: str, under: bool, own: bool = False
     ) -> TokenRoute:
-        key = (host, path, under)
-        if own or key not in routes:
-            routes[key] = TokenRoute(host, path, under, token_for(entry))
+        key = (host.lower(), gitrepos.repo_key(path), under)
+        current = routes.get(key)
+        if current is None or (own and not current.own):
+            routes[key] = TokenRoute(host, path, under, token_for(entry), own)
         return routes[key]
 
     # Patterns first: a remote's own rule, written after, is longer and wins.

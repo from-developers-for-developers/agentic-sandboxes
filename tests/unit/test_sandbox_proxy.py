@@ -895,8 +895,10 @@ def _git_server(
     tmp_path: Path,
     repos: tuple[tuple[str, str, bool], ...],
     excluded: frozenset[tuple[str, str]],
+    own: frozenset[tuple[str, str, bool]] = frozenset(),
 ) -> Iterator[tuple[tuple[str, int], Upstream]]:
-    """A git port with these entries (each token names its entry)."""
+    """A git port with these entries (each token names its entry); `own`:
+    those made for a remote of the folder (AGBOX_GIT_OWN)."""
     upstream = Upstream()
 
     class Handler(sandbox_proxy.GitHandler):
@@ -905,6 +907,7 @@ def _git_server(
 
     Handler.repos = repos
     Handler.excluded = excluded
+    Handler.own = own
     Handler.tokens = {entry: "Basic " + "/".join(map(str, entry)) for entry in repos}
     with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
         server = sandbox_proxy.Server(("127.0.0.1", 0), Handler)
@@ -952,10 +955,33 @@ def test_a_token_given_to_an_excluded_repository_by_name_still_goes(
     # repository over HTTPS, has a token of its own.
     own, pattern = ("github.com", "team/app", False), ("github.com", "team", True)
     excluded = frozenset({("github.com", "team/app")})
-    with _git_server(tmp_path, (own, pattern), excluded) as (address, upstream):
+    with _git_server(tmp_path, (own, pattern), excluded, frozenset({own})) as (
+        address,
+        upstream,
+    ):
         assert _refs(address, "team/App.git").startswith(b"HTTP/1.1 200")
         [sent] = upstream.requests
         assert b"Authorization: Basic github.com/team/app/False\r\n" in sent
+
+
+def test_a_url_entry_gives_an_excluded_repository_no_token(tmp_path: Path) -> None:
+    # git.access: {origin: deploy (SSH key), "github.com/team/app": tok}: the
+    # URL entry is no route of origin's own, so the git port refuses it.
+    entry = ("github.com", "team/app", False)
+    excluded = frozenset({("github.com", "team/app")})
+    with _git_server(tmp_path, (entry,), excluded) as (address, upstream):
+        assert _refs(address, "team/app.git").startswith(b"HTTP/1.1 403")
+        assert upstream.requests == []
+
+
+def test_own_entries_come_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGBOX_GIT_OWN", "github.com/team/app github.com/team/*")
+    assert sandbox_proxy.git_repos("AGBOX_GIT_OWN") == [
+        ("github.com", "team/app", False),
+        ("github.com", "team", True),
+    ]
 
 
 def test_the_most_specific_entry_wins_in_any_spelling(tmp_path: Path) -> None:

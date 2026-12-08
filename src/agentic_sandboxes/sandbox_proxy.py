@@ -861,6 +861,9 @@ class GitHandler(TokenHandler):
     # credential (an SSH key): no pattern's token for them
     # (AGBOX_GIT_EXCLUDED, as (host, repo_key(path))).
     excluded = frozenset()  # type: frozenset[tuple[str, str]]
+    # Entries made for a remote of the folder whose own credential is that
+    # token (AGBOX_GIT_OWN): the only ones an excluded repository gets.
+    own = frozenset()  # type: frozenset[tuple[str, str, bool]]
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
         host, _, rest = path.lstrip("/").partition("/")
@@ -880,14 +883,14 @@ class GitHandler(TokenHandler):
             # Compared as git hosts do: case-insensitively, without trailing
             # .git. The most specific entry wins, as in agbox
             # (access.TokenRoute): one repository over a path, a longer path
-            # over a shorter one. An excluded repository gets no pattern's
-            # token, only one given to it by name.
+            # over a shorter one. An excluded repository gets a token only
+            # from an entry made for one of its own remotes.
             key = repo_key(repo)
             excluded = (host, key) in self.excluded
             best = None
             for entry in self.repos:
                 entry_host, entry_path, under = entry
-                if host != entry_host.lower() or (under and excluded):
+                if host != entry_host.lower() or (excluded and entry not in self.own):
                     continue
                 entry_key = repo_key(entry_path)
                 if (not under and key == entry_key) or (
@@ -1056,6 +1059,7 @@ def serve() -> None:
         GitHandler.repos = tuple(repos)
         GitHandler.tokens = git_tokens(repos)
         GitHandler.excluded = frozenset(git_excluded())
+        GitHandler.own = frozenset(git_repos("AGBOX_GIT_OWN"))
         GitHandler.rules = Handler.rules
         GitHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(GIT_LISTEN, GitHandler))
@@ -1065,11 +1069,11 @@ def serve() -> None:
         server.serve_forever()
 
 
-def git_repos() -> list[tuple[str, str, bool]]:
-    """Each entry of AGBOX_GIT_REPOS ("host/path host/path/* host/* …"):
-    (host, path, under)."""
+def git_repos(variable: str = "AGBOX_GIT_REPOS") -> list[tuple[str, str, bool]]:
+    """Each entry of AGBOX_GIT_REPOS, or AGBOX_GIT_OWN ("host/path
+    host/path/* host/* …"): (host, path, under)."""
     found = []
-    for entry in os.environ.get("AGBOX_GIT_REPOS", "").split():
+    for entry in os.environ.get(variable, "").split():
         host, _, path = entry.partition("/")
         under = path == "*" or path.endswith("/*")
         path = "" if path == "*" else path[: -len("/*")] if under else path

@@ -742,11 +742,12 @@ def _gitignore(
     answers.gitignore = ui.confirm(f"Add {OVERRIDE_NAME} to .gitignore?", True)
 
 
-def write(root: Path, answers: Answers) -> None:
-    """agbox.yaml from the answers, and the .gitignore line if wanted."""
+def write(root: Path, answers: Answers) -> str:
+    """agbox.yaml from the answers, and the .gitignore line if wanted; returns
+    the agbox.yaml text written."""
     from . import config
 
-    config.create(
+    text = config.create(
         root,
         answers.agents,
         image=answers.image,
@@ -763,6 +764,7 @@ def write(root: Path, answers: Answers) -> None:
         add_to_gitignore(root)
     if answers.rules:
         rules.add(root, answers.agents)
+    return text
 
 
 def add_to_gitignore(root: Path) -> None:

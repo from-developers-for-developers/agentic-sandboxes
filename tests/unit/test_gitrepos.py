@@ -335,3 +335,25 @@ def test_repo_keys_agree_with_the_proxys() -> None:
     for path in ("Team/Secret", "team/secret.git.git", "a/b.GIT", "a/b"):
         assert gitrepos.repo_key(path) == sandbox_proxy.repo_key(path)
     assert gitrepos.repo_key("Team/Secret.git.git") == "team/secret"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://abcdefghij0123456789@example.com/abcdefghij0123456789/app.git",
+        "https://Org2024TeamExample@example.com/org2024teamexample/team/app.git",
+    ],
+)
+def test_a_user_part_the_path_repeats_is_a_name(url: str) -> None:
+    assert not gitrepos.secret_user(url)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://abcdefghij0123456789@example.com/team/app.git",
+        "https://zz_aaaaaaaaaaaaaaaa1@example.com/zz/app.git",
+    ],
+)
+def test_a_token_shaped_user_part_not_in_the_path_is_a_secret(url: str) -> None:
+    assert gitrepos.secret_user(url)

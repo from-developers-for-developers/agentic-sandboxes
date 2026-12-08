@@ -136,7 +136,10 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   a credential is recorded with its URL when you approve the settings, and
   a new or changed one is asked about, the first start included, showing
   where each URL goes (host/path) before the URL. `agbox init` never pins:
-  the next start asks.
+  the next start asks. Nor does init approve what git would run: in a
+  folder with no approved baseline yet (its first start), that start takes
+  what git runs then as yours, as it always has, so a hook an agent left
+  under the global settings counts as yours from there.
 - **SSH remotes are resolved on your machine at each start.** Every SSH
   remote of the folder, with a credential or not, is resolved with your
   `ssh -G` (an alias's host name, user and port), and the host's lines of

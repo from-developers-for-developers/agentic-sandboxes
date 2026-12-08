@@ -37,10 +37,15 @@ changelog and in [limitations.md](limitations.md):
   A credential goes only to the remotes and patterns `git.access` names, and
   every remote that gets a credential (by name, pattern or "*") is pinned
   with its URL at approval: a new or changed one asks first, also at the
-  first start; `agbox init` never pins, and approves only the agbox.yaml it
-  wrote (never agbox.local.yaml, never what git would run). Repository paths
-  compare as git hosts compare them, case-insensitively and without
-  trailing `.git`, in agbox and the proxy alike.
+  first start; `agbox init` never pins, and approves only the exact
+  agbox.yaml text it wrote, and only while the file still holds it (never
+  agbox.local.yaml, never what git would run: with no approved baseline yet,
+  a folder's first start takes what git runs then as yours, as it always
+  has). Repository paths compare as git hosts compare them,
+  case-insensitively and without trailing `.git`, in agbox and the proxy
+  alike. A repository whose own remote has an SSH key gets a token at the
+  git port only from a route made for one of its own remotes, never from a
+  pattern or a URL entry.
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`; root, while setting up, has only the capabilities that

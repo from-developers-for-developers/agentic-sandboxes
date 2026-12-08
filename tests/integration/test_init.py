@@ -353,3 +353,36 @@ def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) 
     assert approval.approved_override(config) is None
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
+
+
+def test_init_approves_nothing_when_the_file_changed_after_writing(
+    home: Path, tmp_path: Path
+) -> None:
+    # Another sandbox of the folder (on the global settings) could change the
+    # new agbox.yaml between init writing it and approving it.
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    real = cfg.create
+
+    def create_then_change(folder: Path, *args: object, **kwargs: object) -> str:
+        text = real(folder, *args, **kwargs)  # type: ignore[arg-type]
+        with (folder / cfg.CONFIG_NAME).open("a", encoding="utf-8") as handle:
+            handle.write("host_values:\n  X: id\n")
+        return text
+
+    with mock.patch.object(cfg, "create", create_then_change):
+        assert initialization.init(root, "claude") == 0
+    config = cfg.load(root)
+    assert not (approval.store(config) / cfg.CONFIG_NAME).exists()
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)
+
+
+def test_approve_written_approves_exactly_what_is_on_disk(tmp_path: Path) -> None:
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    text = cfg.create(root, "claude")
+    config = cfg.load(root)
+    assert not approval.approve_written(config, text + "# not what was written\n")
+    assert approval.approve_written(config, text)
+    assert (approval.store(config) / cfg.CONFIG_NAME).read_text() == text

@@ -298,7 +298,9 @@ git:
 
 Best is a credential for these repositories only: a deploy key, a repository
 or project access token, or a fine-grained token. A remote's own name wins
-over a pattern, a longer pattern over a shorter one, and `"*"` comes last.
+over a pattern, a longer pattern over a shorter one, and `"*"` comes last. A
+repository whose own remote has an SSH key gets no token from a pattern or
+a URL entry, only from another remote of its own given one.
 `agbox auth` lists the entries and whether each is ready; `agbox auth clear
 NAME` removes a stored token.
 
