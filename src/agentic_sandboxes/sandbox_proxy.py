@@ -858,11 +858,13 @@ class GitHandler(TokenHandler):
     repos = ()  # type: tuple[tuple[str, str, bool], ...]
     tokens = {}  # type: dict[tuple[str, str, bool], str]  # entry -> "Basic …"
     # Repositories a pattern would cover whose own remote has another
-    # credential (an SSH key): no token for them (AGBOX_GIT_EXCLUDED).
+    # credential (an SSH key): no pattern's token for them
+    # (AGBOX_GIT_EXCLUDED, as (host, repo_key(path))).
     excluded = frozenset()  # type: frozenset[tuple[str, str]]
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
         host, _, rest = path.lstrip("/").partition("/")
+        host = host.lower()
         service = "info/refs" if method == "GET" else rest.rsplit("/", 1)[-1]
         repo = ""
         if (method == "GET" or service in GIT_SERVICES) and rest.endswith(
@@ -872,20 +874,24 @@ class GitHandler(TokenHandler):
         if repo.endswith(".git"):
             repo = repo[: -len(".git")]
         segments = repo.split("/") if repo else []
-        if (
-            len(segments) >= 2  # noqa: PLR2004
-            and all(GIT_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments)
-            and (host, repo) not in self.excluded
+        if len(segments) >= 2 and all(  # noqa: PLR2004
+            GIT_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments
         ):
-            # The most specific entry wins, as in agbox (access.TokenRoute):
-            # one repository over a path, a longer path over a shorter one.
+            # Compared as git hosts do: case-insensitively, without trailing
+            # .git. The most specific entry wins, as in agbox
+            # (access.TokenRoute): one repository over a path, a longer path
+            # over a shorter one. An excluded repository gets no pattern's
+            # token, only one given to it by name.
+            key = repo_key(repo)
+            excluded = (host, key) in self.excluded
             best = None
             for entry in self.repos:
                 entry_host, entry_path, under = entry
-                if host != entry_host:
+                if host != entry_host.lower() or (under and excluded):
                     continue
-                if (not under and repo == entry_path) or (
-                    under and (not entry_path or repo.startswith(entry_path + "/"))
+                entry_key = repo_key(entry_path)
+                if (not under and key == entry_key) or (
+                    under and (not entry_key or key.startswith(entry_key + "/"))
                 ):
                     rank = (0 if under else 1, len(entry_path))
                     if best is None or rank > best[0]:
@@ -1072,13 +1078,23 @@ def git_repos() -> list[tuple[str, str, bool]]:
     return found
 
 
+def repo_key(path: str) -> str:
+    """A repository path as compared: lower case, without trailing .git
+    (gitrepos.repo_key)."""
+    path = path.lower()
+    while path.endswith(".git"):
+        path = path[: -len(".git")]
+    return path
+
+
 def git_excluded() -> list[tuple[str, str]]:
-    """(host, path) of each repository in AGBOX_GIT_EXCLUDED ("host/path …")."""
+    """(host, repo_key(path)) of each repository in AGBOX_GIT_EXCLUDED
+    ("host/path …")."""
     found = []
     for entry in os.environ.get("AGBOX_GIT_EXCLUDED", "").split():
         host, _, path = entry.partition("/")
         if host and path:
-            found.append((host, path))
+            found.append((host.lower(), repo_key(path)))
     return found
 
 

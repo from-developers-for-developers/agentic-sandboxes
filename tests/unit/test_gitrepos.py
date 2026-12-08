@@ -269,13 +269,17 @@ def test_remotes_with_control_characters_are_left_out(tmp_path: Path) -> None:
         f"https://{'t' * 40}@example.com/team/app.git",
         "ssh://me:secret@example.com/team/app.git",
         "https://a%40b@example.com/team/app.git",
+        # Token-shaped user parts (plainly made up): long, letters and digits.
+        "https://abcdefghij0123456789@example.com/team/app.git",
+        "https://zz_aaaaaaaaaaaaaaaa1@example.com/team/app.git",
     ],
 )
 def test_a_secret_in_the_url_is_masked_and_the_remote_gets_nothing(url: str) -> None:
     remote = gitrepos.remote("origin", url, lambda host, user, port: None)
     assert remote.secret
     assert remote.repo is None
-    assert "secret" not in remote.url and "t" * 40 not in remote.url
+    user = url.split("://", 1)[1].rpartition("@")[0]
+    assert user not in remote.url
     assert remote.url.startswith(url.split("://")[0] + "://***@example.com/")
 
 
@@ -312,3 +316,22 @@ def test_files_the_agent_wrote_in_a_folder_named_worktrees_are_no_worktree(
     (root / "w" / "commondir").write_text("../..\n", encoding="utf-8")
     (root / "w" / "gitdir").write_text("../.git\n", encoding="utf-8")
     assert gitrepos.remotes(root) == []
+
+
+@pytest.mark.parametrize(
+    "path", ["team/Secret", "Team/Secret", "team/secret.git.git", "TEAM/SECRET.git"]
+)
+def test_a_pattern_matches_paths_as_hosts_compare_them(path: str) -> None:
+    found = gitrepos.pattern("github.com/team/*")
+    assert found is not None
+    assert found.matches(Repo("github.com", path))
+    exact = gitrepos.pattern("github.com/team/secret")
+    assert exact is not None and exact.matches(Repo("github.com", path))
+
+
+def test_repo_keys_agree_with_the_proxys() -> None:
+    from agentic_sandboxes import sandbox_proxy
+
+    for path in ("Team/Secret", "team/secret.git.git", "a/b.GIT", "a/b"):
+        assert gitrepos.repo_key(path) == sandbox_proxy.repo_key(path)
+    assert gitrepos.repo_key("Team/Secret.git.git") == "team/secret"

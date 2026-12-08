@@ -162,8 +162,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   file in the sandbox, but could move the whole `.git` folder aside and
   write its own: a remote that would get a credential that way is shown and
   asked about before the next start. A URL that carries a password or a
-  token in its user part (`https://user:secret@…`, a long token as user
-  name) is left alone and never shown: no rewrite, no credential, no pin;
+  token in its user part (`https://user:secret@…`, or a user name that
+  looks like a token: very long, or 16 characters or more mixing letters
+  and digits) is left alone and never shown: no rewrite, no credential, no pin;
   the secret is in the folder's git config already, readable by the agent.
 - **A remote without `.git` catches its siblings.** git sends URLs by prefix,
   so a remote written `…/team/app` also takes `…/team/app-docs` where it

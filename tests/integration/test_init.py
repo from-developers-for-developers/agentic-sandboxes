@@ -266,3 +266,90 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
     ]
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
+
+
+# What an agent could leave in a folder before you run `agbox init` there.
+RISKY_LOCAL = "services:\n  claude:\n    privileged: true\n"
+
+
+def _init(root: Path, how: str) -> None:
+    """`agbox init claude` as `how`: plain, interactive, or interactive over
+    an existing agbox.yaml ("start over")."""
+    from agentic_sandboxes import docker, tui
+
+    if how == "plain":
+        with mock.patch("sys.stdout"):
+            assert initialization.init(root, "claude") == 0
+        return
+    answers = [True, None] if how == "start over" else [None]
+    with (
+        mock.patch.object(tui, "Terminal", return_value=ScriptedUI(*answers)),
+        mock.patch.object(docker, "checks", return_value=[]),
+        mock.patch.object(wizard, "_can_make_token", return_value=False),
+    ):
+        assert initialization.init(root, "claude", interactive=True) == 0
+
+
+@pytest.mark.parametrize("how", ["plain", "interactive", "start over"])
+def test_init_never_approves_an_agbox_local_yaml_it_did_not_write(
+    home: Path, tmp_path: Path, how: str
+) -> None:
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    if how == "start over":
+        cfg.create(root, "claude")
+    (root / cfg.OVERRIDE_NAME).write_text(RISKY_LOCAL)
+    _init(root, how)
+    config = cfg.load(root)
+    assert approval.approved_override(config) is None
+    # The next start shows it, risks included, and asks.
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)
+
+
+@pytest.mark.parametrize("how", ["plain", "interactive", "start over"])
+def test_init_never_approves_what_git_would_run(
+    home: Path, tmp_path: Path, how: str
+) -> None:
+    import subprocess
+
+    from agentic_sandboxes import gitguard
+
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    _init(root, "plain")
+    config = cfg.load(root)
+    gitguard.save(approval.store(config), gitguard.findings(root))  # a start's
+    sub = root / "sub"
+    subprocess.run(["git", "init", "-q", str(sub)], check=True)
+    subprocess.run(
+        ["git", "-C", str(sub), "config", "core.fsmonitor", "true"], check=True
+    )
+    _init(root, how)
+    unapproved = gitguard.unapproved(cfg.load(root), approval.store(config))
+    assert any("core.fsmonitor" in line for line in unapproved)
+
+
+def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) -> None:
+    """`agbox` in a folder without settings runs the interactive init."""
+    from agentic_sandboxes import docker, tui
+    from agentic_sandboxes.cli import sandbox
+    from agentic_sandboxes.cli.main import main
+
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    (root / cfg.OVERRIDE_NAME).write_text(RISKY_LOCAL)
+    with (
+        mock.patch("sys.stdin.isatty", return_value=True),
+        mock.patch("sys.stdout.isatty", return_value=True),
+        mock.patch.object(tui, "Terminal", return_value=ScriptedUI(None)),
+        mock.patch.object(docker, "checks", return_value=[]),
+        mock.patch.object(wizard, "_can_make_token", return_value=False),
+        mock.patch.object(sandbox, "run", return_value=0) as run,
+    ):
+        assert main(["-C", str(root)]) == 0
+    run.assert_called_once()
+    config = cfg.load(root)
+    assert approval.approved_override(config) is None
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)

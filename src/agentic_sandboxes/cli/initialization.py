@@ -61,7 +61,7 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
         print(f"agbox: kept {folder / cfg.CONFIG_NAME}")
         return 0
     cfg.create(folder, name or "claude")
-    approval.approve(cfg.load(folder), pins=False)
+    approval.approve_written(cfg.load(folder))
     print(
         f"agbox: created {folder / cfg.CONFIG_NAME}\n\n"
         f"Now `agbox` in any folder without its own {cfg.CONFIG_NAME} starts the "
@@ -117,7 +117,7 @@ def _init_interactive(
     except (tui.AbortedError, KeyboardInterrupt):
         ui.write()
     if global_:
-        approval.approve(cfg.load(root), pins=False)  # written by you just now
+        approval.approve_written(cfg.load(root))  # agbox.yaml, written just now
         ui.done(f"wrote {root / cfg.CONFIG_NAME}")
         ui.write()
         ui.write(
@@ -288,12 +288,12 @@ def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
 
 
 def _write_generated(root: Path, approve: bool = True) -> Path:
-    """Approve the settings just written (`approve`) and generate the files;
-    returns where they went. The remotes are never pinned here: the next
-    start shows the ones that get a credential and asks."""
+    """Approve the agbox.yaml just written (`approve`; see
+    approval.approve_written) and generate the files; returns where they
+    went."""
     config = cfg.load(root)
     if approve:
-        approval.approve(config, pins=False)  # written by you just now
+        approval.approve_written(config)  # agbox.yaml, written just now
     # No docker calls here: base image and network are resolved at the first start.
     base = _placeholder_base(config)
     for name in config.agents:

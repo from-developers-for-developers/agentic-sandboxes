@@ -114,6 +114,9 @@ class Remote:
 # A user part longer than this, or with anything but a user name's
 # characters (a ":" for one), is taken for a password or token.
 MAX_USER = 32
+# A user part at least this long that mixes letters and digits reads as a
+# token rather than a user name.
+TOKEN_LIKE = 16
 
 
 def secret_user(url: str) -> bool:
@@ -126,7 +129,15 @@ def secret_user(url: str) -> bool:
     else:
         match = _SCP.fullmatch(url)
         user = (match.group(1) or "") if match else ""
-    return bool(user) and (len(user) > MAX_USER or not _USER.fullmatch(user))
+    return bool(user) and (
+        len(user) > MAX_USER
+        or not _USER.fullmatch(user)
+        or (
+            len(user) >= TOKEN_LIKE
+            and any(c.isdigit() for c in user)
+            and any(c.isalpha() for c in user)
+        )
+    )
 
 
 def masked(url: str) -> str:
@@ -186,11 +197,14 @@ class Pattern:
     under: bool  # path/* rather than path itself
 
     def matches(self, repo: Repo) -> bool:
-        if repo.host != self.host:
+        """Compared as hosts compare paths: case-insensitively, without
+        trailing `.git` (as the proxy's git port does)."""
+        if repo.host.lower() != self.host:
             return False
+        path, mine = repo_key(repo.path), repo_key(self.path)
         if not self.under:
-            return repo.path == self.path
-        return not self.path or repo.path.startswith(self.path + "/")
+            return path == mine
+        return not mine or path.startswith(mine + "/")
 
     @property
     def text(self) -> str:
@@ -199,6 +213,16 @@ class Pattern:
             + (f"/{self.path}" if self.path else "")
             + ("/*" if self.under else "")
         )
+
+
+def repo_key(path: str) -> str:
+    """A repository path as compared: lower case, without trailing `.git`
+    (team/App.git.git and team/app are one repository to a git host). Keep
+    in step with sandbox_proxy.repo_key."""
+    path = path.lower()
+    while path.endswith(".git"):
+        path = path[: -len(".git")]
+    return path
 
 
 def pattern(text: str) -> Pattern | None:

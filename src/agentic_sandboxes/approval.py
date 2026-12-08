@@ -315,6 +315,23 @@ def approve(
             target.write_text(text, encoding="utf-8")
 
 
+def approve_written(config: Config) -> None:
+    """`agbox init`: approve only the agbox.yaml it just wrote. Never
+    agbox.local.yaml (whatever is there was not written by init, and the next
+    start shows it and asks, with its risks), never what git would run (the
+    approved baseline stays, so the next start asks about anything new),
+    never the remotes (the next start shows those that get a credential)."""
+    folder = store(config)
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "path").write_text(str(config.config_dir) + "\n", encoding="utf-8")
+    text = _current(config)[CONFIG_NAME]
+    target = folder / CONFIG_NAME
+    if text is None:
+        target.unlink(missing_ok=True)
+    else:
+        target.write_text(text, encoding="utf-8")
+
+
 def _current(config: Config) -> dict[str, str | None]:
     """The settings as loaded; a Config built by hand has no texts: read them."""
     if config.texts:
