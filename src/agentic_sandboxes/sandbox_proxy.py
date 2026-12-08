@@ -843,34 +843,55 @@ class CredentialHandler(TokenHandler):
 GIT_SERVICES = ("git-upload-pack", "git-receive-pack")
 
 
+# A repository path's segments as git hosts name them.
+GIT_SEGMENT = re.compile(r"[A-Za-z0-9._~-]+")
+
+
 class GitHandler(TokenHandler):
-    """One git request for a listed repository, sent on with its host's
-    token: /HOST/PATH.git/info/refs?service=…, /HOST/PATH.git/git-…-pack."""
+    """One git request for a repository the folder's access gives a token,
+    sent on with that token: /HOST/PATH[.git]/info/refs?service=… (GET),
+    /HOST/PATH[.git]/git-upload-pack or …/git-receive-pack (POST). An entry is
+    one repository (host, path, False) or those under a path (host, path,
+    True; path "" for every one on the host)."""
 
     port_name = "agbox's git port"
-    repos = ()  # type: tuple[tuple[str, str], ...]
-    tokens = {}  # type: dict[tuple[str, str], str]  # (host, path) -> "Basic …"
+    repos = ()  # type: tuple[tuple[str, str, bool], ...]
+    tokens = {}  # type: dict[tuple[str, str, bool], str]  # entry -> "Basic …"
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
         host, _, rest = path.lstrip("/").partition("/")
-        for repo_host, repo_path in self.repos:
-            prefix = repo_path + ".git/"
-            if host != repo_host or not rest.startswith(prefix):
-                continue
-            service = rest[len(prefix) :]
-            if (method == "GET" and service == "info/refs") or (
-                method == "POST" and service in GIT_SERVICES
-            ):
-                return host, self.tokens[(host, repo_path)]
-            break
+        service = "info/refs" if method == "GET" else rest.rsplit("/", 1)[-1]
+        repo = ""
+        if (method == "GET" or service in GIT_SERVICES) and rest.endswith(
+            "/" + service
+        ):
+            repo = rest[: -len(service) - 1]
+        if repo.endswith(".git"):
+            repo = repo[: -len(".git")]
+        segments = repo.split("/") if repo else []
+        if len(segments) >= 2 and all(  # noqa: PLR2004
+            GIT_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments
+        ):
+            for entry in self.repos:
+                entry_host, entry_path, under = entry
+                if host != entry_host:
+                    continue
+                if (not under and repo == entry_path) or (
+                    under and (not entry_path or repo.startswith(entry_path + "/"))
+                ):
+                    return host, self.tokens[entry]
         self.log_blocked(f"{host}/{rest} (git port)")
         self.reply(
             403,
-            "agbox's git port: {}/{} is not one of this folder's remotes with a "
-            "token ({}); on your machine: `agbox token set git REMOTE`".format(
+            "agbox's git port: {}/{} is not a repository git.access gives a "
+            "token ({}); on your machine, list it in agbox.yaml's git.access".format(
                 host,
-                rest.split(".git/", 1)[0],
-                ", ".join(h + "/" + p for h, p in self.repos) or "none",
+                repo or rest,
+                ", ".join(
+                    h + "/" + p + ("/*" if u and p else "*" if u else "")
+                    for h, p, u in self.repos
+                )
+                or "none",
             ),
         )
         return None
@@ -1025,17 +1046,22 @@ def serve() -> None:
         server.serve_forever()
 
 
-def git_repos() -> list[tuple[str, str]]:
-    """(host, path) of each repository in AGBOX_GIT_REPOS ("host/path …")."""
+def git_repos() -> list[tuple[str, str, bool]]:
+    """Each entry of AGBOX_GIT_REPOS ("host/path host/path/* host/* …"):
+    (host, path, under)."""
     found = []
     for entry in os.environ.get("AGBOX_GIT_REPOS", "").split():
         host, _, path = entry.partition("/")
-        if host and path:
-            found.append((host, path))
+        under = path == "*" or path.endswith("/*")
+        path = "" if path == "*" else path[: -len("/*")] if under else path
+        if host and (path or under):
+            found.append((host, path, under))
     return found
 
 
-def git_tokens(repos: Iterable[tuple[str, str]]) -> dict[tuple[str, str], str]:
+def git_tokens(
+    repos: Iterable[tuple[str, str, bool]],
+) -> dict[tuple[str, str, bool], str]:
     """Each repository's Authorization value, from GIT_TOKENS/<n>, n counting
     the repositories from 1; a missing or empty token stops the proxy, and
     with it the sandbox."""

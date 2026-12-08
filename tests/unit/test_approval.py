@@ -207,3 +207,68 @@ def test_a_risky_override_is_named_before_the_question(
         approval.check(config, interactive=True)
     assert "takes these protections away" in capsys.readouterr().err
     assert "without those protections" in asked.call_args[0][0]
+
+
+# ---- the remotes git.access names
+
+
+def _remote(root: Path, name: str, url: str) -> None:
+    import subprocess
+
+    if not (root / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
+
+
+def _with_access(root: Path) -> cfg.Config:
+    edit_config(root, "auth: {}\n", "auth:\n  bb:\n    token: stored\n")
+    edit_config(root, "  access: {}\n", "  access:\n    origin: bb\n")
+    return cfg.load(root)
+
+
+def test_a_remote_pointed_elsewhere_is_asked_about(root: Path) -> None:
+    import subprocess
+
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root)
+    approval.approve(config)
+    assert "origin https://example.com/team/app.git -> bb" in (
+        approval.remotes_text(config)
+    )
+    approval.check(config, interactive=False)  # unchanged
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "set-url", "origin", "https://evil.test/x"],
+        check=True,
+    )
+    with pytest.raises(cfg.ConfigError):
+        approval.check(config, interactive=False)
+    with (
+        mock.patch("builtins.input", return_value="n"),
+        pytest.raises(cfg.ConfigError),
+    ):
+        approval.check(config, interactive=True)
+    with mock.patch("builtins.input", return_value="y"):
+        approval.check(config, interactive=True)
+    approval.check(config, interactive=False)  # approved now
+
+
+def test_remotes_git_access_doesnt_name_are_not_pinned(root: Path) -> None:
+    _remote(root, "origin", "https://example.com/team/app.git")
+    _remote(root, "other", "https://example.com/team/other.git")
+    config = _with_access(root)
+    approval.approve(config)
+    import subprocess
+
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "set-url", "other", "https://x.test/y"],
+        check=True,
+    )
+    approval.check(config, interactive=False)
+
+
+def test_reset_all_forgets_the_remotes(root: Path) -> None:
+    _remote(root, "origin", "https://example.com/team/app.git")
+    config = _with_access(root)
+    approval.approve(config)
+    approval.forget_remotes(config)
+    assert approval._remotes_store(config).exists() is False

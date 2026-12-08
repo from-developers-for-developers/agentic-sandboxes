@@ -225,8 +225,9 @@ def key_files_at(path: Path) -> list[PublicKey]:
 
 
 def add_to_agent(private: Path, agent: Agent) -> bool:
-    """`ssh-add` the key to `agent` (asking for its passphrase); on macOS the
-    passphrase is kept in the Keychain, so it is added again after a restart."""
+    """`ssh-add` the key to `agent` (asking for its passphrase). On macOS the
+    passphrase is kept in the Keychain, but the agent itself starts empty
+    after a restart: agbox offers to add the key again at the next start."""
     args = ["ssh-add"]
     if sys.platform == "darwin":
         args.append("--apple-use-keychain")

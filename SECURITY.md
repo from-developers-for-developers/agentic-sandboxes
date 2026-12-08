@@ -24,8 +24,10 @@ what the sandbox says it cannot. For example:
   settings, or getting the host to run or build something it wrote without
   the user approving it;
 - gaining root or capabilities inside the container;
-- with `ssh_agent`, using a key that is not listed, or doing anything with
-  your SSH agent but listing and signing with the listed keys.
+- with an `ssh:` key in `auth`, using a key `git.access` doesn't use, or
+  doing anything with your SSH agent but listing and signing with those keys;
+- with a `token:` in `auth`, reading the token, or having the proxy send it
+  with a request to a repository `git.access` doesn't give it.
 
 What [documentation/limitations.md](documentation/limitations.md) lists as not
 protected (data leaving through an allowed domain, DNS with `outbound: open`, a reachable container
@@ -46,13 +48,18 @@ image is built from (a Dockerfile named in `image:`, or the build of the
 compose service it names) is approved the same way, and so is what git in the
 folder would run on your machine: hooks and settings that run a command.
 
-**Your SSH agent, when you ask for it.** With `ssh_agent`, agbox mounts your
-agent's socket where only a filter in the sandbox can reach it; the filter
-runs as root with no capability but reading that socket, and passes on only
-listing and signing with the keys you named. The private keys stay in your
-agent.
+**Your SSH agent, when you ask for it.** With an `ssh:` key in `auth`, agbox
+finds the agent that holds it and mounts that agent's socket where only a
+filter in the sandbox can reach it; the filter runs as root with no
+capability but reading that socket, and passes on only listing and signing
+with the keys `git.access` uses. The private keys stay in your agent.
 
-**The agent's token, when you ask for it.** With `agent_credentials: proxy`,
+**Git tokens, when you ask for them.** A `token: stored` entry in `auth`
+keeps its token as the agent's token below is kept; the proxy's git port
+adds it to the git requests of the repositories `git.access` gives it, and
+nothing else.
+
+**The agent's token, when you ask for it.** With `agent_login: host`,
 `agbox token set` keeps the agent's token in the macOS Keychain (elsewhere a
 file only you can read in `~/.config/agbox/credentials/`). At each start agbox
 copies it to its state folder in `~/.cache/agbox/`, also yours alone, mounts
@@ -80,7 +87,7 @@ allow it to; building the image fetches the agent's CLI and the packages your
 **State on your machine**: approved settings, build inputs, git settings,
 the device and inode of each hidden path, outbound lists, and the agent's token
 outside the macOS Keychain in `~/.config/agbox/`, generated files (and, while
-a sandbox with `agent_credentials: proxy` runs, a copy of the token) in
+a sandbox with `agent_login: host` runs, a copy of the token) in
 `~/.cache/agbox/`. agbox writes
 nothing into the folder except `agbox.yaml` (and `.gitignore`, when `agbox
 init` asks you). None of them holds the contents of a hidden file.

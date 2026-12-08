@@ -12,10 +12,10 @@ from unittest import mock
 import pytest
 import yaml
 
+from agentic_sandboxes import access, auth, generate, outbound
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes import generate, gitrepos, outbound
 from agentic_sandboxes.agents import CLAUDE
-from tests.helpers import project, touch
+from tests.helpers import project, public_key, touch
 
 
 @pytest.fixture
@@ -145,7 +145,7 @@ def test_host_access_skips_the_block(root: Path) -> None:
             {"SETUID", "SETGID", "SETPCAP", "NET_ADMIN", "NET_RAW"},
         ),
         (
-            {"outbound": "open", "host_access": True, "ssh_agent": ["k.pub"]},
+            {"outbound": "open", "host_access": True, "agent_socket": True},
             {"SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE"},
         ),
     ],
@@ -154,9 +154,13 @@ def test_root_gets_only_the_capabilities_its_setup_needs(
     root: Path, settings: dict[str, Any], expected: set[str]
 ) -> None:
     config = cfg.load(root)
+    git = access.Setup()
     for key, value in settings.items():
-        setattr(config, key, value)
-    assert set(generate.capabilities(config)) == expected
+        if key == "agent_socket":
+            git.agent_socket = Path("/run/agent.sock")
+        else:
+            setattr(config, key, value)
+    assert set(generate.capabilities(config, git)) == expected
     # Never the ones Docker gives by default for nothing agbox does.
     assert not {"MKNOD", "SYS_CHROOT", "KILL", "FSETID"} & expected
 
@@ -243,15 +247,12 @@ def test_dollar_signs_stay_literal(root: Path) -> None:
     assert doc["services"]["claude"]["environment"]["GIT_AUTHOR_NAME"] == "A $$USER"
 
 
-def test_network_and_ssh_key(root: Path) -> None:
-    _, doc = compose(
-        root, networks=["app_sail", "agbox-x-services"], ssh_key="keys/agent"
-    )
+def test_networks(root: Path) -> None:
+    _, doc = compose(root, networks=["app_sail", "agbox-x-services"])
     service = doc["services"]["claude"]
     assert service["networks"] == ["net0", "net1"]
     assert doc["networks"]["net0"] == {"external": True, "name": "app_sail"}
     assert doc["networks"]["net1"] == {"external": True, "name": "agbox-x-services"}
-    assert bind(root / "keys/agent", generate.SSH_KEY_TARGET) in service["volumes"]
 
 
 def test_recipe_hash_follows_everything_the_image_depends_on(root: Path) -> None:
@@ -332,7 +333,7 @@ def test_dockerfile_installs_agent_then_config_steps(root: Path) -> None:
 def test_shell_scripts_have_every_placeholder_filled() -> None:
     for script in (generate.SETUP_SH, generate.ENTRYPOINT_SH):
         assert re.search(r"@[A-Z_]+@", script) is None
-    assert generate.SSH_KEY_TARGET in generate.ENTRYPOINT_SH
+    assert generate.SSH_KEYS_TARGET in generate.ENTRYPOINT_SH
 
 
 @pytest.mark.parametrize("name", ["SETUP_SH", "ENTRYPOINT_SH"])
@@ -458,18 +459,15 @@ def test_a_replace_source_in_the_folder_spelled_another_way_must_not_be_a_link(
     assert bind(root.resolve() / ".env.agbox", root / ".env") in volumes
 
 
-def test_an_ssh_key_in_the_folder_must_not_be_a_link_and_is_warned_about(
-    root: Path, tmp_path: Path
-) -> None:
-    (root / "deploy.key").symlink_to(touch(tmp_path, "id_ed25519"))
-    with pytest.raises(cfg.ConfigError, match="symbolic link"):
-        compose(root, ssh_key="deploy.key")
-    (root / "deploy.key").unlink()
-    touch(root, "deploy.key")
-    config, _ = compose(root, ssh_key="deploy.key")
-    assert any("inside this folder" in w for w in generate.warnings(config))
-    config.ssh_key = str(touch(tmp_path, "outside.key"))
-    assert generate.warnings(config) == []
+def test_a_private_key_file_is_warned_about(root: Path, tmp_path: Path) -> None:
+    config = cfg.load(root)
+    private = auth.SshKey("deploy", None, None, private_file=tmp_path / "k")
+    public = auth.SshKey("other", public_key(b"o"), "SHA256:o")
+    found = generate.warnings(config, access.Setup(ssh_keys=[private, public]))
+    assert len(found) == 1
+    assert "auth: `deploy` is a private key file" in found[0]
+    git = access.Setup(warnings=["remote x: something"])
+    assert generate.warnings(config, git) == ["remote x: something"]
 
 
 def test_the_build_context_is_the_state_folder(root: Path) -> None:
@@ -544,18 +542,20 @@ def test_home_volume_names_follow_the_compose_project(root: Path) -> None:
     ]
 
 
-APP = gitrepos.Repo("bitbucket.org", "team/app")
-GIT = gitrepos.Setup(
-    tokens=[(APP, "x-token-auth:test-token")],
+APP = access.TokenRoute("bitbucket.org", "team/app", False, "x-token-auth:test-token")
+GROUP = access.TokenRoute("example.com", "group", True, "x-token-auth:group-token")
+ENDPOINT = APP.endpoint("team/app.git")
+GIT = access.Setup(
+    tokens=[APP, GROUP],
     rewrites=[
-        (APP.endpoint, "git@bitbucket.org:team/app.git"),
+        (ENDPOINT, "git@bitbucket.org:team/app.git"),
         ("ssh://git@git.example.com/team/x.git", "git@work-git:team/x.git"),
     ],
     known_hosts=["git.example.com ssh-ed25519 AAAA"],
 )
 
 
-def _git_compose(root: Path, git: gitrepos.Setup) -> tuple[cfg.Config, dict[str, Any]]:
+def _git_compose(root: Path, git: access.Setup) -> tuple[cfg.Config, dict[str, Any]]:
     config = cfg.load(root)
     path = generate.write_all(
         config, CLAUDE, dockerfile_text=None, networks=[], git_identity={}, git=git
@@ -567,9 +567,11 @@ def test_remotes_with_a_token_go_through_the_proxys_git_port(root: Path) -> None
     config, data = _git_compose(root, GIT)
     service = data["services"]["claude"]
     environment = service["environment"]
-    assert environment["AGBOX_GIT_REPOS"] == "bitbucket.org/team/app"
+    assert (
+        environment["AGBOX_GIT_REPOS"] == "bitbucket.org/team/app example.com/group/*"
+    )
     assert environment["AGBOX_GIT_REWRITES"].splitlines() == [
-        f"{APP.endpoint} git@bitbucket.org:team/app.git",
+        f"{ENDPOINT} git@bitbucket.org:team/app.git",
         "ssh://git@git.example.com/team/x.git git@work-git:team/x.git",
     ]
     assert environment["AGBOX_SSH_KNOWN_HOSTS"] == "git.example.com ssh-ed25519 AAAA"
@@ -584,7 +586,7 @@ def test_remotes_with_a_token_go_through_the_proxys_git_port(root: Path) -> None
 
 
 def test_without_a_token_no_git_port_and_no_token_mount(root: Path) -> None:
-    git = gitrepos.Setup(rewrites=GIT.rewrites[1:])
+    git = access.Setup(rewrites=GIT.rewrites[1:])
     config, data = _git_compose(root, git)
     service = data["services"]["claude"]
     assert "AGBOX_GIT_REPOS" not in service["environment"]
@@ -595,12 +597,55 @@ def test_without_a_token_no_git_port_and_no_token_mount(root: Path) -> None:
 
 def test_git_tokens_are_written_privately_for_the_mount(root: Path) -> None:
     config, _ = _git_compose(root, GIT)
-    path = generate.git_token_folder(config) / "1"
-    assert path.read_text() == "x-token-auth:test-token\n"
-    assert path.stat().st_mode & 0o777 == 0o600
+    folder = generate.git_token_folder(config)
+    assert (folder / "1").read_text() == "x-token-auth:test-token\n"
+    assert (folder / "2").read_text() == "x-token-auth:group-token\n"
+    assert (folder / "1").stat().st_mode & 0o777 == 0o600
 
 
 def test_the_entrypoint_knows_where_the_git_tokens_are() -> None:
     text = generate.ENTRYPOINT_SH
     assert "@GIT_TOKENS_TARGET@" not in text
     assert generate.GIT_TOKENS_TARGET in text
+
+
+def test_ssh_keys_hosts_and_the_agent_reach_the_sandbox(
+    root: Path, tmp_path: Path
+) -> None:
+    private = touch(tmp_path, "keys/work", "-----BEGIN OPENSSH PRIVATE KEY-----\n")
+    git = access.Setup(
+        keys=["deploy", "work"],
+        hosts=[
+            access.SshHost("agbox-1", "github.com", "git", 22, 1),
+            access.SshHost("agbox-2", "git.example.com", "git", 2222, 2),
+        ],
+        every_host=[1],
+        ssh_keys=[
+            auth.SshKey("deploy", public_key(b"d"), "SHA256:d"),
+            auth.SshKey("work", None, None, private_file=private),
+        ],
+        agent_socket=tmp_path / "agent.sock",
+    )
+    _, data = _git_compose(root, git)
+    service = data["services"]["claude"]
+    environment = service["environment"]
+    assert environment["AGBOX_SSH_KEYS"].splitlines() == [
+        f"1 public {public_key(b'd')}",
+        "2 file",
+    ]
+    assert environment["AGBOX_SSH_HOSTS"].splitlines() == [
+        "agbox-1 github.com git 22 1",
+        "agbox-2 git.example.com git 2222 2",
+    ]
+    assert environment["AGBOX_SSH_EVERY_HOST"] == "1"
+    assert bind(private, f"{generate.SSH_KEYS_TARGET}/2") in service["volumes"]
+    sources = [v.get("source") for v in service["volumes"] if isinstance(v, dict)]
+    assert str(tmp_path / "agent.sock") in sources
+
+
+def test_the_entrypoint_writes_a_host_per_remote() -> None:
+    text = generate.ENTRYPOINT_SH
+    assert "AGBOX_SSH_HOSTS" in text
+    assert "IdentitiesOnly yes" in text
+    assert "Host * !agbox-*" in text  # "*"'s key: not for a remote's own host
+    assert 'rm -f "$HOME"/.ssh/agbox_key_*' in text  # an earlier start's keys

@@ -13,7 +13,8 @@ agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
-agbox token [set|clear] [AGENT | git HOST]  tokens the sandbox's proxy adds
+agbox token [set|clear] [AGENT]  the agent's token, kept on this machine
+agbox auth [set|clear NAME]  the credentials of auth: in agbox.yaml
 """
 
 from __future__ import annotations
@@ -65,9 +66,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         (
             "token",
-            "tokens kept on this machine for the sandbox's proxy to add: the "
-            "agent's (agent_login: host) and this folder's git remotes'; `set` "
-            "reads from the terminal or stdin",
+            "the agent's token, kept on this machine for the sandbox's proxy to "
+            "add (agent_login: host); `set` reads from the terminal or stdin",
+        ),
+        (
+            "auth",
+            "the credentials of auth: in agbox.yaml: which SSH agent holds each "
+            "key, whether each token is stored; `set NAME` stores a token",
         ),
     ):
         sub = commands.add_parser(
@@ -108,12 +113,18 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "words",
                 nargs="*",
-                metavar="[set|clear] [AGENT | git [REMOTE]]",
-                help="nothing: what is stored; set or clear the agent's token "
-                f"(one of {', '.join(AGENTS)}; default claude), or the token of "
-                "a git remote of this folder (`git origin`; the only one if omitted)",
+                metavar="[set|clear] [AGENT]",
+                help="nothing: whether it is stored; set or clear the agent's token "
+                f"(one of {', '.join(AGENTS)}; default claude)",
             )
-        elif name not in ("approve", "domains", "blocked", "reset"):
+        elif name == "auth":
+            sub.add_argument(
+                "words",
+                nargs="*",
+                metavar="[set|clear NAME]",
+                help="nothing: each credential; set or clear a token entry's token",
+            )
+        elif name not in ("approve", "domains", "blocked", "reset", "auth"):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")
         if name == "bash":
             sub.add_argument(

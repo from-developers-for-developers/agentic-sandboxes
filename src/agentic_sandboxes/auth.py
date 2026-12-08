@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`auth:` entries: where each credential comes from, on this machine.
+
+An entry names a key or a token, never its secret:
+
+- `ssh:` a public key (an `ssh-ed25519 AAAA…` line or a .pub file): the key
+  stays in your SSH agent, which agbox finds by itself (your usual agent,
+  1Password, Bitwarden, Secretive: whichever holds it), and the sandbox signs
+  through a filter that offers only the keys in use. A private key file
+  works too, but is copied into the sandbox, where the agent can read it.
+- `token: stored`: a token kept in the Keychain (elsewhere ~/.config/agbox),
+  set with `agbox auth set NAME`, which agbox's proxy adds to git requests.
+"""
+
+from __future__ import annotations
+
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import credentials, sshagent, sshkeys
+from .config import Auth, Config, ConfigError
+from .errors import AgboxError
+
+
+@dataclass(frozen=True)
+class SshKey:
+    """An `ssh:` entry, read."""
+
+    auth: str  # the entry's name
+    public: str | None  # "type base64", for a key used through your agent
+    fingerprint: str | None
+    private_file: Path | None = None  # a private key file, copied in
+    # The private key next to a .pub file, if there is one: agbox can offer
+    # to add it to your agent.
+    beside: Path | None = None
+    agent: Path | None = None  # `ssh.agent`, when given
+
+
+def ssh_key(entry: Auth, config: Config) -> SshKey:
+    """What an `ssh:` entry names; refused when it can't be read, or lies in
+    the folder (the agent could swap it)."""
+    assert entry.ssh is not None
+    text = entry.ssh.strip()
+    what = f"auth: `{entry.name}`"
+    agent = (
+        _path(entry.agent, entry, config, f"{what}: ssh.agent") if entry.agent else None
+    )
+    if text.startswith(("ssh-", "ecdsa-", "sk-")):
+        key = sshagent.parse_public(text, f"{what}: `{text[:40]}…`")
+        return SshKey(entry.name, key.public, key.fingerprint, agent=agent)
+    path = _path(text, entry, config, f"{what}: `{text}`")
+    try:
+        content = path.read_text(encoding="utf-8", errors="replace").strip()
+    except OSError as error:
+        raise ConfigError(f"{what}: `{text}`: {error.strerror or error}") from None
+    first = content.splitlines()[0] if content else ""
+    if "PRIVATE KEY" in first:
+        return SshKey(entry.name, None, None, private_file=path, agent=agent)
+    key = sshagent.parse_public(first, f"{what}: `{text}`")
+    beside = path.with_suffix("") if path.suffix == ".pub" else None
+    if beside is not None and not beside.is_file():
+        beside = None
+    return SshKey(entry.name, key.public, key.fingerprint, beside=beside, agent=agent)
+
+
+def _path(text: str, entry: Auth, config: Config, what: str) -> Path:
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        path = entry.base / path
+    return sshagent.outside_folder(path, config, what)
+
+
+def token(entry: Auth) -> str | None:
+    """A `token:` entry's stored "user:token", or None."""
+    return credentials.load(entry.token_name)
+
+
+# ---- which SSH agent holds the keys
+
+
+@dataclass(frozen=True)
+class Found:
+    """Where the keys used through an agent are: one agent's socket, or why
+    none will do."""
+
+    socket: Path | None
+    # Keys no agent here holds, by auth name.
+    missing: tuple[SshKey, ...] = ()
+    # Each agent and the keys it holds, when no single one holds them all.
+    split: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    asked: tuple[str, ...] = ()  # the agents asked, by name
+
+
+def find_agent(keys: list[SshKey]) -> Found:
+    """The SSH agent that holds every key (those with a public key): the one
+    `ssh.agent` names, else the first of the agents running here."""
+    wanted = [k for k in keys if k.public]
+    if not wanted:
+        return Found(None)
+    named = {k.agent for k in wanted if k.agent is not None}
+    if len(named) > 1:
+        raise ConfigError(
+            "auth: the SSH keys name different agents (ssh.agent); the sandbox uses one"
+        )
+    if named:
+        socket = named.pop()
+        if not _is_socket(socket):
+            raise ConfigError(f"auth: ssh.agent {socket} is not a running SSH agent")
+        agents = [sshkeys.Agent(str(socket), socket, usual=True)]
+    else:
+        agents = sshkeys.agents()
+    held: list[tuple[sshkeys.Agent, set[str]]] = [
+        (a, {k.fingerprint for k in sshkeys.agent_keys(a)}) for a in agents
+    ]
+    asked = tuple(a.name for a, _ in held)
+    for agent, prints in held:
+        if all(k.fingerprint in prints for k in wanted):
+            return Found(agent.socket, asked=asked)
+    anywhere = set().union(*(p for _, p in held)) if held else set()
+    missing = tuple(k for k in wanted if k.fingerprint not in anywhere)
+    if missing:
+        return Found(None, missing=missing, asked=asked)
+    split = tuple(
+        (agent.name, tuple(k.auth for k in wanted if k.fingerprint in prints))
+        for agent, prints in held
+        if any(k.fingerprint in prints for k in wanted)
+    )
+    return Found(None, split=split, asked=asked)
+
+
+def adding_agent() -> sshkeys.Agent | None:
+    """The agent `ssh-add` adds a key file to: the one SSH_AUTH_SOCK names
+    (an app's agent takes no key files)."""
+    return next((a for a in sshkeys.agents() if a.from_env), None)
+
+
+def _is_socket(path: Path) -> bool:
+    try:
+        return stat.S_ISSOCK(path.stat().st_mode)
+    except OSError:
+        return False
+
+
+def explain(found: Found) -> str:
+    """Why no agent will do, and what to do, in words."""
+    if found.split:
+        where = "; ".join(
+            f"{agent}: {', '.join(names)}" for agent, names in found.split
+        )
+        return (
+            f"the SSH keys in auth are in different agents ({where}); the sandbox "
+            "uses one: put them in the same agent"
+        )
+    names = ", ".join(k.auth for k in found.missing)
+    asked = ", ".join(found.asked) or "none is running"
+    hint = (
+        "add it to your SSH agent (`ssh-add FILE`), or to 1Password, then start again"
+    )
+    if os.environ.get("SSH_AUTH_SOCK") is None and not found.asked:
+        hint = "start your SSH agent (or 1Password's), then start again"
+    return f"no SSH agent here holds the key of {names} (asked: {asked}); {hint}"
+
+
+def require_token(entry: Auth) -> str:
+    secret = token(entry)
+    if secret is None:
+        raise AgboxError(
+            f"auth: `{entry.name}` needs its token, and none is stored: run "
+            f"`agbox auth set {entry.name}` on this machine"
+        )
+    return secret

@@ -98,8 +98,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   hook code lives in the working tree (husky, pre-commit, lefthook) run
   whatever the agent changed there.
 - **Paths of yours in the folder are mounted as they are at start.** agbox
-  refuses a `replace` source, `ssh_key` or `.git` part in the folder that is a
-  link, but Docker follows links when it mounts, so an agent still running in
+  refuses a `replace` source or `.git` part in the folder that is a link, but Docker follows links when it mounts, so an agent still running in
   another sandbox of the same folder could swap one for a link in the moment
   between that check and the start. A bind mount you add in
   `agbox.local.yaml` with a source in the folder is not checked at all:
@@ -120,12 +119,22 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   agent now runs as a child of agbox's start-up shell, which ignores it; a
   signal sent to the agent's own process from inside the sandbox still
   reaches it.
-- **Keys from your SSH agent can be used while the sandbox runs.** With
-  `ssh_agent`, the agent can ask for a signature with the keys you listed at
-  any time, for any host it can reach. If your agent asks before each use,
-  that prompt is the check (some agents remember an approval for a while;
-  a plain `ssh-agent` doesn't ask at all). List a key limited
-  to the repositories the agent may push to, not your personal key.
+- **Keys from your SSH agent can be used while the sandbox runs.** With an
+  `ssh:` entry in `auth`, the agent can ask for a signature with the keys
+  `git.access` uses at any time, for any host it can reach: the per-remote
+  hosts of its ssh configuration choose the key, they don't limit it. If
+  your agent asks before each use, that prompt is the check (some agents
+  remember an approval for a while; a plain `ssh-agent` doesn't ask at all).
+  Use a key limited to the repositories the agent may push to, not your
+  personal key.
+- **A token covers what its pattern names.** A `git.access` pattern such as
+  `git.example.com/team/*` lets the agent fetch and push every repository
+  under that path with the token, whether or not the folder has a remote for
+  it; a remote's own name covers that repository alone.
+- **The first start pins the remotes as they are.** The URLs behind the
+  remote names in `git.access` are recorded when you approve the settings,
+  or at the first start after this was added; a remote changed before that
+  is taken as yours.
 - **The agent's login can be used while it runs.** By default the login is
   stored in the sandbox, where the agent can read it. With
   `agent_login: host` the token stays out of its reach, but the agent
@@ -161,7 +170,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   restart; no create, no exec).
 - Other credentials than the agent's and git's (an API key of your app) kept
   out of the sandbox behind an injecting proxy, as `agent_login: host` and
-  `agbox token set git` do.
+  `token: stored` in `auth` do.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 

@@ -9,12 +9,7 @@ config (read-only in the sandbox), and, for any host alike:
   with an alias of your ~/.ssh/config (`git@work-git:team/app.git`) reaches
   the host, user and port the alias names, and the host's key comes from your
   own known_hosts, so the sandbox trusts the host you already trust;
-- sends the remotes you stored a token for (`agbox token set git REMOTE`) to
-  the proxy's git port (`url.<port>.insteadOf`), which passes on only their
-  git requests, over HTTPS, with the token added. The agent never holds it.
-
-A token is stored for one repository and one folder: a remote the agent
-could point elsewhere (another folder's repository) gets none.
+- names each remote's repository, for `git.access` (see access.py).
 """
 
 from __future__ import annotations
@@ -23,7 +18,7 @@ import os
 import re
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 # The proxy's git port in the sandbox (sandbox_proxy.GIT_LISTEN).
@@ -73,6 +68,7 @@ class Ssh:
     hostname: str  # lower case
     port: int
     known_hosts_files: tuple[str, ...] = ()
+    identity_files: tuple[str, ...] = ()  # the keys your ssh offers there
 
     def url(self, path: str) -> str:
         port = f":{self.port}" if self.port != SSH_PORT else ""
@@ -96,18 +92,6 @@ class Remote:
     @property
     def shown(self) -> str:
         return f"{self.repo.host}/{self.repo.path}" if self.repo else self.url
-
-
-@dataclass
-class Setup:
-    """What the sandbox gets for the folder's remotes."""
-
-    tokens: list[tuple[Repo, str]] = field(default_factory=list)  # "user:token"
-    rewrites: list[tuple[str, str]] = field(default_factory=list)  # (to, prefix)
-    known_hosts: list[str] = field(default_factory=list)
-    # SSH hosts whose key isn't in your known_hosts: ssh in the sandbox refuses
-    # them until you connect once on this machine.
-    unknown_hosts: list[str] = field(default_factory=list)
 
 
 def _split(url: str) -> tuple[str, str, str, int, str] | None:
@@ -143,6 +127,50 @@ def _path(path: str) -> str | None:
     ):
         return None
     return path
+
+
+@dataclass(frozen=True, order=True)
+class Pattern:
+    """A `git.access` repository pattern: host/path (that repository) or
+    host/path/* (the repositories under it; host/* for every one there)."""
+
+    host: str
+    path: str  # "" for host/*
+    under: bool  # path/* rather than path itself
+
+    def matches(self, repo: Repo) -> bool:
+        if repo.host != self.host:
+            return False
+        if not self.under:
+            return repo.path == self.path
+        return not self.path or repo.path.startswith(self.path + "/")
+
+    @property
+    def text(self) -> str:
+        return (
+            self.host
+            + (f"/{self.path}" if self.path else "")
+            + ("/*" if self.under else "")
+        )
+
+
+def pattern(text: str) -> Pattern | None:
+    """The pattern `text` names, or None when it isn't one."""
+    host, _, rest = text.strip().partition("/")
+    host = host.lower()
+    if not _HOST.fullmatch(host) or not rest:
+        return None
+    under = rest == "*" or rest.endswith("/*")
+    path = "" if rest == "*" else rest[: -len("/*")] if under else rest
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    if path:
+        segments = path.split("/")
+        if not all(_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments):
+            return None
+        if not under and len(segments) < 2:  # noqa: PLR2004
+            return None
+    return Pattern(host, path, under)
 
 
 def https_host(ssh_hostname: str) -> str:
@@ -195,11 +223,14 @@ def resolve_ssh(host: str, user: str, port: int) -> Ssh | None:
         return None
     values: dict[str, str] = {}
     files: list[str] = []
+    identities: list[str] = []
     for line in out.splitlines():
         name, _, value = line.partition(" ")
         name = name.lower()
         if name in ("userknownhostsfile", "globalknownhostsfile"):
             files += value.split()
+        elif name == "identityfile":
+            identities.append(value.strip())
         else:
             values.setdefault(name, value.strip())
     hostname = values.get("hostname", "").lower()
@@ -211,7 +242,7 @@ def resolve_ssh(host: str, user: str, port: int) -> Ssh | None:
         or not port_text.isdigit()
     ):
         return None
-    return Ssh(resolved_user, hostname, int(port_text), tuple(files))
+    return Ssh(resolved_user, hostname, int(port_text), tuple(files), tuple(identities))
 
 
 def remote(name: str, url: str, resolve: Resolver | None = None) -> Remote:
@@ -228,12 +259,6 @@ def remote(name: str, url: str, resolve: Resolver | None = None) -> Remote:
     repo_path = _path(path)
     repo = Repo(https_host(ssh.hostname), repo_path) if repo_path else None
     return Remote(name, url, repo, ssh, path.lstrip("/"))
-
-
-def token_name(folder: str, repo: Repo) -> str:
-    """The name a repository's token is stored under for one folder
-    (credentials.store): no "/", so it is also a file name."""
-    return f"git:{folder}:{repo.host}:{repo.path.replace('/', ':')}"
 
 
 def _config_file(root: Path) -> Path | None:
@@ -304,16 +329,6 @@ def read(root: Path, resolve: Resolver | None = None) -> list[Remote]:
     return [remote(name, url, resolve) for name, url in remotes(root)]
 
 
-def _usual_spellings(repo: Repo) -> list[str]:
-    """A repository's usual URLs, each ending in `.git`: git matches a
-    prefix, so `…/team/app` would also take `…/team/app-docs`."""
-    return [
-        f"https://{repo.host}/{repo.path}.git",
-        f"git@{repo.host}:{repo.path}.git",
-        f"ssh://git@{repo.host}/{repo.path}.git",
-    ]
-
-
 def known_host_lines(ssh: Ssh) -> list[str]:
     """The lines of your known_hosts files for this host (`ssh-keygen -F`),
     hashed ones included."""
@@ -340,7 +355,7 @@ def known_host_lines(ssh: Ssh) -> list[str]:
     return lines
 
 
-def _differs(url: str, ssh: Ssh) -> bool:
+def differs(url: str, ssh: Ssh) -> bool:
     """Whether ssh in the sandbox, which has none of your ssh config, would
     go elsewhere than `ssh` for this URL."""
     split = _split(url)
@@ -352,47 +367,3 @@ def _differs(url: str, ssh: Ssh) -> bool:
         or (port or SSH_PORT) != ssh.port
         or user != ssh.user
     )
-
-
-def setup(
-    found: list[Remote],
-    token_for: Callable[[Repo], str | None],
-    reachable: Callable[[str], bool] = lambda host: True,
-    host_keys: Callable[[Ssh], list[str]] = known_host_lines,
-) -> Setup:
-    """What the sandbox gets: the remotes with a stored token go to the git
-    port; an SSH remote whose host is an alias, or that relies on your ssh
-    config for its user or port, is written out in full; the SSH hosts' keys
-    come from your known_hosts (for hosts the sandbox may reach)."""
-    result = Setup()
-    with_token: set[Repo] = set()
-    for item in found:
-        if item.repo is None or item.repo in with_token:
-            continue
-        secret = token_for(item.repo)
-        if secret is not None:
-            with_token.add(item.repo)
-            result.tokens.append((item.repo, secret))
-    pairs = result.rewrites
-    for repo, _ in result.tokens:
-        pairs += [(repo.endpoint, p) for p in _usual_spellings(repo)]
-    seen: set[str] = set()
-    for item in found:
-        if item.repo is not None and item.repo in with_token:
-            if (item.repo.endpoint, item.url) not in pairs:
-                pairs.append((item.repo.endpoint, item.url))
-            continue
-        ssh = item.ssh
-        if ssh is None:
-            continue
-        if _differs(item.url, ssh) and (ssh.url(item.path), item.url) not in pairs:
-            pairs.append((ssh.url(item.path), item.url))
-        name = ssh.known_hosts_name
-        if name in seen or not reachable(ssh.hostname):
-            continue
-        seen.add(name)
-        lines = host_keys(ssh)
-        result.known_hosts += [x for x in lines if x not in result.known_hosts]
-        if not lines:
-            result.unknown_hosts.append(name)
-    return result

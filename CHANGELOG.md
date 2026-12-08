@@ -6,6 +6,16 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-08
+
+- Breaking: git credentials are two settings now. `auth:` names each credential: `ssh:` a key from your SSH agent (its public key: a `.pub` file or an `ssh-ed25519 AAAA…` line; a private key file still works, copied in with a warning) or `token: stored` (kept on your machine). `git.access` says which remote uses which: by the remote's name, a repository pattern (`git.example.com/team/*`) or `"*"`. `ssh_key`, `ssh_agent`, `ssh_agent_socket` and `git_identity` are refused with what to write instead (`git_identity` is `git.identity`); `agbox token … git` is `agbox auth`, and tokens stored with it must be set again (`agbox auth set NAME`, or at the first start).
+- Added: agbox finds the SSH agent that holds the keys in use by itself (your usual agent, 1Password, Bitwarden, Secretive), so no socket is configured; keys split across agents stop the start and say which is where, and a key in no agent whose private key sits next to its `.pub` is offered to `ssh-add`.
+- Added: each SSH remote with a key gets a host of its own in the sandbox's ssh configuration, with that key alone (`IdentitiesOnly`), so two repositories on one host can use two deploy keys.
+- Added: a token can cover the repositories under a path (`host/path/*` in `git.access`); the proxy's git port passes those repositories' git requests only.
+- Added: a missing token is asked for at the start in a terminal (without one: `agbox auth set NAME`); `agbox auth` lists the entries and whether each is ready.
+- Security: the URLs of the remotes `git.access` names are pinned when you approve the settings; a remote pointed elsewhere asks first.
+- Changed: `agbox init` has one "Git remotes" step: it proposes a token for HTTPS remotes and, for SSH ones, the key your ssh uses there when an agent holds it; take them, change one, or give none. Tokens are asked for once `agbox.yaml` is written.
+
 ## 2026-12-07
 
 - Security: agbox's credential port (`agent_login: host`) refuses a request whose head a lenient server could read as two requests or with a header the proxy did not check (a lone line break, a space before a header's colon, a version other than HTTP/1.0 or 1.1, a loose chunk size), which could have had the token sent with a request of the agent's choosing. Chunk extensions and trailers are no longer sent on.

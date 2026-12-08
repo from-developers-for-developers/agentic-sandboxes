@@ -31,10 +31,8 @@ KEYS = (
     "services",
     "host_access",
     "outbound",
-    "ssh_key",
-    "ssh_agent",
-    "ssh_agent_socket",
-    "git_identity",
+    "auth",
+    "git",
     "hidden",
     "replace",
     "host_values",
@@ -43,6 +41,40 @@ KEYS = (
     "install",
     "self_analysis",
 )
+
+# Settings agbox no longer has, and what to write instead.
+RENAMED = {
+    "agent_credentials": (
+        "`agent_credentials` is now `agent_login`: write `agent_login: host` for "
+        "`proxy`, `sandbox` for empty"
+    ),
+    "ssh_key": (
+        "`ssh_key` is now an `auth` entry that `git.access` uses: write\n"
+        "  auth:\n    deploy:\n      ssh: {value}\n"
+        '  git:\n    access:\n      "*": deploy'
+    ),
+    "ssh_agent": (
+        "`ssh_agent` is now an `auth` entry that `git.access` uses: write\n"
+        "  auth:\n    deploy:\n      ssh: {value}\n"
+        '  git:\n    access:\n      "*": deploy\n'
+        "(the public key line or .pub file; agbox finds the SSH agent that holds it)"
+    ),
+    "ssh_agent_socket": (
+        "`ssh_agent_socket` is gone: agbox finds the SSH agent that holds your key "
+        "by itself; remove it"
+    ),
+    "git_identity": (
+        "`git_identity` is now `identity` under `git`: write\n"
+        "  git:\n    identity:\n      name: …\n      email: …"
+    ),
+}
+# An `auth` entry's name, and how `git.access` names every remote.
+AUTH_NAME = re.compile(r"[A-Za-z0-9_-]+")
+EVERY_REMOTE = "*"
+# What `token:` may say: where the token comes from. Only this one yet.
+TOKEN_STORED = "stored"
+# Where a token of the global settings' `auth` is stored (auth_token_name).
+GLOBAL_SCOPE = "global"
 
 # Where the agent's login is kept (`agent_login`).
 LOGIN_SANDBOX = "sandbox"
@@ -144,41 +176,38 @@ host_access: false
 # image (install) always has the whole internet.
 outbound: {outbound}
 
-# ---- Git and SSH
+# ---- Git and credentials
 
-# The name and email on the agent's commits. Empty: yours, read from git on
-# this machine at every start. E.g.:
-#   git_identity:
-#     name: Claude (sandbox)
-#     email: you@example.com
-git_identity:{git_identity}
+# Credentials the sandbox may use, each under a name of your choice. Their
+# secrets stay on this machine:
+#   ssh: a key from your SSH agent (1Password, ssh-agent, …): its public key,
+#        an `ssh-ed25519 AAAA…` line or a .pub file. agbox finds the agent
+#        that holds it, and the private key never enters the sandbox. (A
+#        private key file works too, but is copied in, where the agent can
+#        read it.)
+#   token: stored  a token kept in your Keychain (elsewhere ~/.config/agbox);
+#        agbox asks for it at the first start, or `agbox auth set NAME`.
+# Best: a key or token for these repositories only (a deploy key, a
+# repository or project access token). E.g.:
+#   auth:
+#     deploy:
+#       ssh: ~/.ssh/app_deploy.pub
+#     work-token:
+#       token: stored
+auth:{auth}
 
-# Private key for git over SSH inside the sandbox. Use one that can reach only
-# the repositories the agent may push to, never your personal key, and keep
-# it outside this folder (the agent can read anything in it that isn't hidden).
-ssh_key:
-
-# Or keys from your SSH agent (1Password, ssh-agent, …), instead of ssh_key:
-# the private key never enters the sandbox, and your SSH agent handles each
-# use as it does on this machine (asking you first, if it is set up to). List
-# the public keys the sandbox may use (a .pub file outside this folder, an
-# `ssh-ed25519 AAAA…` line, or a SHA256: fingerprint); ssh in the sandbox
-# offers exactly these, in order, and your SSH agent's other keys stay out of
-# reach. E.g.:
-#   ssh_agent:
-#     - ~/.ssh/github-deploy.pub
-ssh_agent:{ssh_agent}
-# Your SSH agent's socket. Empty: the IdentityAgent of your ssh
-# configuration, else SSH_AUTH_SOCK. `SSH_AUTH_SOCK`: that variable's agent,
-# even when your ssh configuration names another (its path may change at
-# each login).
-ssh_agent_socket:{ssh_agent_socket}
-
-# The folder's git remotes work as on this machine: SSH ones through the
-# key above, an alias of your ~/.ssh/config resolved and the host's key taken
-# from your known_hosts. To fetch and push over HTTPS with a token instead,
-# kept on this machine and added by agbox's proxy for that remote alone (the
-# agent never sees it): `agbox token set git REMOTE` (e.g. origin).
+git:
+  # The name and email on the agent's commits. Empty: yours, read from git on
+  # this machine at every start.
+  identity:{identity}
+  # Which credential each of the folder's git remotes uses, by the remote's
+  # name (origin), a repository pattern (git.example.com/team/*), or "*" for
+  # every remote. A credential reaches only the remotes it is listed for.
+  # Remotes work as on this machine: an alias of your ~/.ssh/config is
+  # resolved, and SSH hosts' keys come from your known_hosts. E.g.:
+  #   access:
+  #     origin: deploy
+  access:{access}
 
 # ---- Files
 
@@ -201,6 +230,26 @@ replace: {{}}
 """
 
 
+@dataclass(frozen=True)
+class Auth:
+    """One `auth` entry: where a credential comes from, never its secret."""
+
+    name: str
+    # Where its token is stored (`auth_token_name`): GLOBAL_SCOPE for your
+    # global settings' entries, else the folder's id.
+    scope: str
+    # Relative paths resolve from here (the settings file's folder).
+    base: Path
+    ssh: str | None = None  # a public key line, a .pub file or a private key file
+    agent: str | None = None  # the SSH agent's socket, rarely needed
+    token: bool = False  # `token: stored`
+
+    @property
+    def token_name(self) -> str:
+        """The name its token is stored under (credentials.store)."""
+        return f"auth:{self.scope}:{self.name}"
+
+
 @dataclass
 class Config:
     root: Path
@@ -211,10 +260,10 @@ class Config:
     services: list[str] = field(default_factory=list)
     host_access: bool = False
     outbound: str = "strict"
-    ssh_key: str | None = None
-    ssh_agent: list[str] = field(default_factory=list)
-    ssh_agent_socket: str | None = None
-    git_identity: dict[str, str] = field(default_factory=dict)
+    # Credentials by name: the folder's own and your global settings'.
+    auth: dict[str, Auth] = field(default_factory=dict)
+    git_identity: dict[str, str] = field(default_factory=dict)  # git.identity
+    git_access: dict[str, str] = field(default_factory=dict)  # remote/pattern -> auth
     hidden: list[str] = field(default_factory=list)
     replace: dict[str, str] = field(default_factory=dict)
     host_values: dict[str, str] = field(default_factory=dict)
@@ -253,8 +302,7 @@ class Config:
     def folder_id(self) -> str:
         """The folder's name for Docker: its base name and a short hash of its
         path, so ~/a/app and ~/b/app never share a project, image or network."""
-        digest = hashlib.sha256(str(self.root).encode()).hexdigest()[:6]
-        return f"{docker_name(self.root.name)}-{digest}"
+        return _folder_id(self.root)
 
     @property
     def image_prefix(self) -> str:
@@ -372,11 +420,11 @@ def load(root: Path, settings: Path | None = None) -> Config:
         raise ConfigError(f"{path}: {error}") from None
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: expected a mapping of settings")
-    if "agent_credentials" in data:  # its name on dev, before a release
-        raise ConfigError(
-            f"{path}: `agent_credentials` is now `agent_login`: write "
-            f"`agent_login: {LOGIN_HOST}` for `proxy`, `{LOGIN_SANDBOX}` for empty"
-        )
+    for old, hint in RENAMED.items():
+        if old in data:
+            value = data[old]
+            shown = value[0] if isinstance(value, list) and value else value
+            raise ConfigError(f"{path}: {hint.format(value=shown or '~/.ssh/KEY.pub')}")
     unknown = sorted(set(data) - set(KEYS))
     if unknown:
         raise ConfigError(f"{path}: unknown setting(s): {', '.join(unknown)}")
@@ -407,17 +455,14 @@ def load(root: Path, settings: Path | None = None) -> Config:
                 f"{path}: `image: service:…` is for a folder's own agbox.yaml, not "
                 "the global one"
             )
-    ssh_key = _opt_str(data, "ssh_key", path)
-    ssh_agent = _str_list(data, "ssh_agent", path)
-    if ssh_key and ssh_agent:
-        raise ConfigError(
-            f"{path}: set `ssh_key` or `ssh_agent`, not both: the sandbox uses "
-            "either a key file or keys from your SSH agent"
-        )
-    if data.get("ssh_agent_socket") and not ssh_agent:
-        raise ConfigError(
-            f"{path}: `ssh_agent_socket` is set but `ssh_agent` lists no key"
-        )
+    is_global = settings is not None and settings != root
+    scope = GLOBAL_SCOPE if is_global else _folder_id(root)
+    auth = _auth(data, path, scope, where)
+    if not is_global:
+        # Your global settings' credentials, under the folder's own.
+        auth = {**_global_auth(), **auth}
+    git = _git(data, path)
+    access = _access(git, path, auth)
     return Config(
         settings=settings,
         root=root,
@@ -428,10 +473,9 @@ def load(root: Path, settings: Path | None = None) -> Config:
         services=_str_list(data, "services", path),
         host_access=_bool(data, "host_access", path),
         outbound=_choice(data, "outbound", ("strict", "open"), path),
-        ssh_key=ssh_key,
-        ssh_agent=ssh_agent,
-        ssh_agent_socket=_opt_str(data, "ssh_agent_socket", path),
-        git_identity=_git_identity(data, path),
+        auth=auth,
+        git_identity=_git_identity(git, path),
+        git_access=access,
         hidden=_str_list(data, "hidden", path),
         replace=_str_map(data, "replace", path),
         host_values=_host_values(data, path),
@@ -454,14 +498,21 @@ def render(
     hidden: list[str] | None = None,
     git_identity: dict[str, str] | None = None,
     outbound: str = "strict",
-    ssh_agent: list[str] | None = None,
-    ssh_agent_socket: str | None = None,
     agent_login: str = "sandbox",
+    auth: dict[str, dict[str, str]] | None = None,
+    access: dict[str, str] | None = None,
 ) -> str:
     """agbox.yaml with these values and all the explaining comments."""
     hidden = DEFAULT_HIDDEN if hidden is None else hidden
     identity = "".join(
-        f"\n  {k}: {_scalar(v)}" for k, v in (git_identity or {}).items() if v
+        f"\n    {k}: {_scalar(v)}" for k, v in (git_identity or {}).items() if v
+    )
+    auth_text = "".join(
+        f"\n  {name}:" + "".join(f"\n    {k}: {_scalar(v)}" for k, v in entry.items())
+        for name, entry in (auth or {}).items()
+    )
+    access_text = "".join(
+        f"\n    {_scalar(k)}: {_scalar(v)}" for k, v in (access or {}).items()
     )
     return TEMPLATE.format(
         agents="[" + ", ".join(agents) + "]",
@@ -470,12 +521,10 @@ def render(
         services="[" + ", ".join(_scalar(s) for s in services or []) + "]",
         network=f" {_scalar(network)}" if network else "",
         hidden="\n".join(f"  - {_scalar(p)}" for p in hidden) if hidden else "  []",
-        git_identity=identity,
+        identity=identity,
         outbound=outbound,
-        ssh_agent=(
-            "".join(f"\n  - {_scalar(k)}" for k in ssh_agent) if ssh_agent else " []"
-        ),
-        ssh_agent_socket=f" {_scalar(ssh_agent_socket)}" if ssh_agent_socket else "",
+        auth=auth_text or " {}",
+        access=access_text or " {}",
         agent_login=agent_login,
     ).replace("hidden:\n  []", "hidden: []")
 
@@ -647,14 +696,123 @@ def _choice(
     return str(value)
 
 
-def _git_identity(data: dict[str, Any], path: Path) -> dict[str, str]:
-    values = _str_map(data, "git_identity", path)
+def _git(data: dict[str, Any], path: Path) -> dict[str, Any]:
+    value = data.get("git")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: `git` must be a mapping (identity, access)")
+    unknown = sorted(set(value) - {"identity", "access"})
+    if unknown:
+        raise ConfigError(
+            f"{path}: git: only `identity` and `access` (not {', '.join(unknown)})"
+        )
+    return value
+
+
+def _git_identity(git: dict[str, Any], path: Path) -> dict[str, str]:
+    values = _str_map(git, "identity", path)
     unknown = sorted(set(values) - {"name", "email"})
     if unknown:
         raise ConfigError(
-            f"{path}: git_identity: only `name` and `email` (not {', '.join(unknown)})"
+            f"{path}: git.identity: only `name` and `email` (not {', '.join(unknown)})"
         )
     return {k: v for k, v in values.items() if v}
+
+
+def _folder_id(root: Path) -> str:
+    digest = hashlib.sha256(str(root).encode()).hexdigest()[:6]
+    return f"{docker_name(root.name)}-{digest}"
+
+
+def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str, Auth]:
+    value = data.get("auth")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: `auth` must be a mapping of names to credentials")
+    found = {}
+    for name, entry in value.items():
+        where = f"{path}: auth: `{name}`"
+        if not isinstance(name, str) or not AUTH_NAME.fullmatch(name):
+            raise ConfigError(f"{where}: a name is letters, digits, `-` and `_`")
+        if (
+            not isinstance(entry, dict)
+            or len(entry) != 1
+            or not (set(entry) <= {"ssh", "token"})
+        ):
+            raise ConfigError(
+                f"{where}: give exactly one of `ssh: <public key or .pub file>` "
+                f"or `token: {TOKEN_STORED}`"
+            )
+        if "token" in entry:
+            if entry["token"] != TOKEN_STORED:
+                raise ConfigError(
+                    f"{where}: `token: {TOKEN_STORED}` is the only kind yet: the "
+                    "token is kept on this machine (`agbox auth set "
+                    f"{name}`), never written here"
+                )
+            found[name] = Auth(name, scope, base, token=True)
+            continue
+        ssh = entry["ssh"]
+        if isinstance(ssh, dict):  # the long form: {key: …, agent: …}
+            extra = sorted(set(ssh) - {"key", "agent"})
+            if extra or not isinstance(ssh.get("key"), str) or not ssh["key"]:
+                raise ConfigError(
+                    f"{where}: ssh: `key` (a public key or file) and, if needed, "
+                    "`agent` (your SSH agent's socket)"
+                )
+            agent = ssh.get("agent")
+            if agent is not None and not isinstance(agent, str):
+                raise ConfigError(f"{where}: ssh.agent must be a socket's path")
+            found[name] = Auth(name, scope, base, ssh=ssh["key"], agent=agent)
+        elif isinstance(ssh, str) and ssh.strip():
+            found[name] = Auth(name, scope, base, ssh=ssh.strip())
+        else:
+            raise ConfigError(f"{where}: ssh: a public key or a key file")
+    return found
+
+
+def _global_auth() -> dict[str, Auth]:
+    """`auth` of your global settings, for folders with settings of their own."""
+    folder = global_dir()
+    path = folder / CONFIG_NAME
+    if not path.is_file():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
+        raise ConfigError(f"{path}: {error}") from None
+    if not isinstance(data, dict):
+        return {}
+    return _auth(data, path, GLOBAL_SCOPE, folder)
+
+
+def access_pattern(key: str) -> bool:
+    """Whether a `git.access` key is a repository pattern, not a remote."""
+    return key == EVERY_REMOTE or ("." in key and "/" in key)
+
+
+def _access(git: dict[str, Any], path: Path, auth: dict[str, Auth]) -> dict[str, str]:
+    from . import gitrepos
+
+    access = _str_map(git, "access", path)
+    for key, name in access.items():
+        if name not in auth:
+            raise ConfigError(
+                f"{path}: git.access: `{key}` uses `{name}`, which `auth` doesn't "
+                f"have ({', '.join(auth) or 'none'})"
+            )
+        if (
+            access_pattern(key)
+            and key != EVERY_REMOTE
+            and (gitrepos.pattern(key) is None)
+        ):
+            raise ConfigError(
+                f"{path}: git.access: `{key}` is not a repository pattern: "
+                "host/path, or host/path/* for the repositories under it"
+            )
+    return access
 
 
 def _agent_login(data: dict[str, Any], agents: list[str], path: Path) -> str:

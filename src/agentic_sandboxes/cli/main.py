@@ -9,7 +9,7 @@ from pathlib import Path
 from .. import approval, buildguard, docker, generate, gitguard, hiddenguard
 from .. import config as cfg
 from ..errors import AgboxError
-from . import domains, initialization, sandbox, token
+from . import auth, domains, initialization, sandbox, token
 from .parser import build_parser, split_passthrough
 
 
@@ -28,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "token":  # yours, for every folder: needs none
             return token.command(args.words, start)
+        if args.command == "auth":
+            return auth.command(args.words, start)
         terminal = sys.stdin.isatty() and sys.stdout.isatty()
         if args.command == "init":
             interactive = not args.yes and terminal

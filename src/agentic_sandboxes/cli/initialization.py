@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import getpass
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -86,8 +87,8 @@ def _init_interactive(
         answers = wizard.run(
             root, ui, preselect=name, global_=global_, checks=docker.checks()
         )
-        if answers is not None and answers.ssh is not None:
-            _set_up_ssh(ui, answers, answers.ssh, root.name)
+        if answers is not None:
+            _set_up_git(ui, answers, root.name)
     except (tui.AbortedError, KeyboardInterrupt):
         print("\nagbox: stopped; nothing was written")
         return 130
@@ -99,11 +100,12 @@ def _init_interactive(
         if answers.agent_login == "host":
             for agent_name in answers.agents:
                 _offer_token(ui, agent_name)
-        if answers.git_tokens and not global_:
+        tokens = [c for c in answers.git if c.token]
+        if tokens and not global_:
             written = cfg.load(root)
-            for remote in answers.git_tokens:
-                _offer_git_token(ui, written, remote)
-            hosts = sorted({r.repo.host for r in answers.git_tokens if r.repo})
+            for name in dict.fromkeys(wizard.token_name(c.remote) for c in tokens):
+                _offer_git_token(ui, written.auth[name])
+            hosts = sorted({c.remote.repo.host for c in tokens if c.remote.repo})
             for host in hosts:
                 if written.outbound == "strict" and not outbound.reaches(written, host):
                     ui.write(
@@ -142,11 +144,49 @@ def _init_interactive(
     return 0
 
 
+def _set_up_git(ui: tui.Terminal, answers: wizard.Answers, name: str) -> None:
+    """`auth` and `git.access` from the git step's choices, each SSH key made
+    ready in its agent first (a new one made, a key file added)."""
+    from .. import wizard
+
+    made: dict[wizard.SshChoice, str | None] = {}  # each key set up once
+    for choice in answers.git:
+        remote = choice.remote.name
+        if choice.token:
+            auth_name = wizard.token_name(choice.remote)
+            answers.auth[auth_name] = {"token": cfg.TOKEN_STORED}
+            answers.access[remote] = auth_name
+            continue
+        assert choice.ssh is not None
+        if choice.ssh not in made:
+            key = _set_up_ssh(ui, choice.ssh, name)
+            made[choice.ssh] = None
+            if key is not None:
+                same = next(
+                    (n for n, e in answers.auth.items() if e.get("ssh") == key.line),
+                    None,
+                )
+                made[choice.ssh] = same or _auth_name(key, answers.auth)
+                answers.auth[made[choice.ssh] or ""] = {"ssh": key.line}
+        if made[choice.ssh] is not None:
+            answers.access[remote] = made[choice.ssh] or ""
+
+
+def _auth_name(key: sshkeys.PublicKey, taken: dict[str, dict[str, str]]) -> str:
+    """An `auth` name for a key: its comment, made a name, unused."""
+    base = re.sub(r"[^A-Za-z0-9_-]+", "-", key.comment.split("@")[0]).strip("-")
+    base = base or "ssh-key"
+    name, number = base, 2
+    while name in taken:
+        name, number = f"{base}-{number}", number + 1
+    return name
+
+
 def _set_up_ssh(
-    ui: tui.Terminal, answers: wizard.Answers, choice: wizard.SshChoice, name: str
-) -> None:
-    """Make the chosen key ready in its SSH agent and list it in the answers:
-    a new one made, a key file added. A failure leaves SSH out and says so."""
+    ui: tui.Terminal, choice: wizard.SshChoice, name: str
+) -> sshkeys.PublicKey | None:
+    """Make the chosen key ready in its SSH agent: a new one made, a key
+    file added. A failure leaves this key out and says so."""
     agent = choice.agent
     try:
         if choice.key is not None:
@@ -175,17 +215,12 @@ def _set_up_ssh(
                 raise AgboxError(f"made {path}, but ssh-add could not add it")
             ui.done(f"made {path} and added it to your SSH agent")
     except AgboxError as error:
-        ui.note(f"⚠ {error}; agbox.yaml gets no SSH key (set ssh_agent later)")
-        answers.ssh = None
-        return
-    answers.ssh_agent = [key.line]
-    if not agent.usual:  # not the agent ssh here uses by itself
-        answers.ssh_agent_socket = (
-            "SSH_AUTH_SOCK" if agent.from_env else _home_relative(agent.socket)
-        )
+        ui.note(f"⚠ {error}; agbox.yaml gets no SSH key for it (add one to auth later)")
+        return None
     if choice.key is None:
         ui.write("   Its public key; add it where the agent should push:")
         ui.write(f"   {ui.accent(key.line)} {key.comment}".rstrip())
+    return key
 
 
 def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
@@ -217,43 +252,30 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
     ui.done(f"stored {agent.title}'s token on this machine")
 
 
-def _offer_git_token(
-    ui: tui.Terminal, config: cfg.Config, remote: gitrepos.Remote
-) -> None:
-    """Store a remote's token now, if none is stored yet."""
-    from .token import ask_git_secret
+def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
+    """Store a token entry's token now, if none is stored yet."""
+    from .auth import ask_secret
 
-    assert remote.repo is not None
-    name = gitrepos.token_name(config.folder_id, remote.repo)
-    what = f"{remote.name} ({remote.shown})"
-    if credentials.load(name) is not None:
-        ui.done(f"a git token for {what} is stored already")
+    if credentials.load(entry.token_name) is not None:
+        ui.done(f"the token of `{entry.name}` is stored already")
         return
-    ui.write(f"   A token for {what}, kept on this machine;")
+    ui.write(f"   The token of `{entry.name}`, kept on this machine;")
     ui.write(f"   {gitrepos.HOW_TO_GET}.")
-    secret = ask_git_secret(
-        remote.repo.host,
+    secret = ask_secret(
+        entry.name,
         lambda prompt: input(f"   › {prompt}"),
         lambda prompt: getpass.getpass(f"   › {prompt}"),
     )
-    later = f"`agbox token set git {remote.name}`"
+    later = f"at the first start, or `agbox auth set {entry.name}`"
     if secret is None:
         ui.note(f"Later: {later}.")
         return
     try:
-        credentials.store(name, credentials.checked(secret))
+        credentials.store(entry.token_name, credentials.checked(secret))
     except AgboxError as error:
         ui.note(f"⚠ {error}; later: {later}")
         return
-    ui.done(f"stored the git token for {what} on this machine")
-
-
-def _home_relative(path: Path) -> str:
-    """`~/…` for a path in your home folder, so agbox.yaml names no user."""
-    try:
-        return "~/" + path.relative_to(Path.home()).as_posix()
-    except ValueError:
-        return str(path)
+    ui.done(f"stored the token of `{entry.name}` on this machine")
 
 
 def _write_generated(root: Path) -> Path:

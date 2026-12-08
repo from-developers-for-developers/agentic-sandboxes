@@ -10,11 +10,11 @@ from unittest import mock
 import pytest
 import yaml
 
-from agentic_sandboxes import approval, credentials, generate, sshkeys, wizard
+from agentic_sandboxes import approval, credentials, generate, gitrepos, sshkeys, wizard
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
-from tests.helpers import ScriptedUI, edit_config, project, public_key, touch
+from tests.helpers import ScriptedUI, edit_config, public_key, touch
 
 
 @pytest.fixture
@@ -124,69 +124,81 @@ def test_global_wizard_skips_project_steps() -> None:
     assert not answers.gitignore
 
 
-KEY = sshkeys.parse_lines(public_key(b"k", "deploy"))[0]
+KEY = sshkeys.parse_lines(public_key(b"k", "deploy@laptop"))[0]
+ORIGIN = gitrepos.remote("origin", "https://example.com/team/app.git")
 
 
-def set_up_ssh(choice: wizard.SshChoice) -> wizard.Answers:
-    answers = wizard.Answers(agents=["claude"], ssh=choice)
-    initialization._set_up_ssh(ScriptedUI(), answers, choice, "app")  # type: ignore[arg-type]
+def set_up_git(*choices: wizard.GitChoice) -> wizard.Answers:
+    answers = wizard.Answers(agents=["claude"], git=list(choices))
+    initialization._set_up_git(ScriptedUI(), answers, "app")  # type: ignore[arg-type]
     return answers
 
 
-def test_a_key_of_another_agent_names_its_socket(home: Path, tmp_path: Path) -> None:
-    agent = sshkeys.Agent(sshkeys.ONEPASSWORD, home / ".1password/agent.sock", False)
-    answers = set_up_ssh(wizard.SshChoice("deploy", agent, KEY))
-    assert answers.ssh_agent == [KEY.line]
-    assert answers.ssh_agent_socket == "~/.1password/agent.sock"
-    wizard.write(tmp_path, answers)
-    config = cfg.load(tmp_path)
-    assert config.ssh_agent == [KEY.line]
-    assert config.ssh_agent_socket == "~/.1password/agent.sock"
+def with_key(choice: wizard.SshChoice, name: str = "origin") -> wizard.GitChoice:
+    return wizard.GitChoice(gitrepos.remote(name, f"git@example.com:t/{name}"), choice)
 
 
-def test_the_variables_agent_is_named_by_the_variable(
+def test_a_key_of_any_agent_is_written_as_its_public_key(
     home: Path, tmp_path: Path
 ) -> None:
-    # macOS's own agent, while 1Password is the usual one: its path changes
-    # at each login, so agbox.yaml names SSH_AUTH_SOCK instead.
-    agent = sshkeys.Agent(
-        sshkeys.YOUR_AGENT, Path("/private/tmp/launchd/Listeners"), False, True
-    )
-    answers = set_up_ssh(wizard.SshChoice("deploy", agent, KEY))
-    assert answers.ssh_agent_socket == "SSH_AUTH_SOCK"
+    # agbox finds the agent that holds it at each start: nothing else to name.
+    agent = sshkeys.Agent(sshkeys.ONEPASSWORD, home / ".1password/agent.sock", False)
+    choice = wizard.SshChoice("deploy", agent, KEY)
+    answers = set_up_git(with_key(choice), with_key(choice, "docs"))
+    assert answers.auth == {"deploy": {"ssh": KEY.line}}
+    assert answers.access == {"origin": "deploy", "docs": "deploy"}
     wizard.write(tmp_path, answers)
-    assert cfg.load(tmp_path).ssh_agent_socket == "SSH_AUTH_SOCK"
+    config = cfg.load(tmp_path)
+    assert config.auth["deploy"].ssh == KEY.line
+    assert config.git_access == {"origin": "deploy", "docs": "deploy"}
+
+
+def test_a_remote_with_a_token_gets_a_stored_token_entry(tmp_path: Path) -> None:
+    answers = set_up_git(wizard.GitChoice(ORIGIN, token=True))
+    assert answers.auth == {"example": {"token": "stored"}}
+    assert answers.access == {"origin": "example"}
+    wizard.write(tmp_path, answers)
+    assert cfg.load(tmp_path).auth["example"].token
 
 
 def test_a_key_file_is_added_to_the_agent_first(home: Path) -> None:
     agent = sshkeys.Agent(sshkeys.YOUR_AGENT, home / "agent.sock", True)
     choice = wizard.SshChoice("id_work", agent, KEY, key_file=home / "id_work")
     with mock.patch.object(sshkeys, "add_to_agent", return_value=True) as add:
-        answers = set_up_ssh(choice)
+        answers = set_up_git(with_key(choice))
     add.assert_called_once_with(home / "id_work", agent)
-    assert answers.ssh_agent == [KEY.line]
-    assert answers.ssh_agent_socket is None  # the usual agent: nothing to name
+    assert answers.access == {"origin": "deploy"}
     with mock.patch.object(sshkeys, "add_to_agent", return_value=False):
-        answers = set_up_ssh(choice)
-    assert answers.ssh is None
-    assert answers.ssh_agent == []
+        answers = set_up_git(with_key(choice))
+    assert answers.auth == {}
+    assert answers.access == {}
 
 
 def test_a_new_key_is_made_in_1password_or_as_a_file(home: Path) -> None:
     onepassword = sshkeys.Agent(sshkeys.ONEPASSWORD, home / "op.sock", True)
     with mock.patch.object(sshkeys, "create_in_onepassword", return_value=KEY) as op:
-        answers = set_up_ssh(wizard.SshChoice("new", onepassword))
+        answers = set_up_git(with_key(wizard.SshChoice("new", onepassword)))
     op.assert_called_once_with("agbox: app")
-    assert answers.ssh_agent == [KEY.line]
+    assert answers.auth == {"deploy": {"ssh": KEY.line}}
     usual = sshkeys.Agent(sshkeys.YOUR_AGENT, home / "agent.sock", True)
     path = home / ".ssh/agbox-app"
     with (
         mock.patch.object(sshkeys, "create_file", return_value=KEY) as create,
         mock.patch.object(sshkeys, "add_to_agent", return_value=True),
     ):
-        answers = set_up_ssh(wizard.SshChoice("new", usual, new_file=path))
+        answers = set_up_git(with_key(wizard.SshChoice("new", usual, new_file=path)))
     assert create.call_args.args[0] == path
-    assert answers.ssh_agent == [KEY.line]
+    assert answers.auth == {"deploy": {"ssh": KEY.line}}
+
+
+def test_two_keys_get_two_names() -> None:
+    other = sshkeys.parse_lines(public_key(b"o", "deploy@laptop"))[0]
+    agent = sshkeys.Agent(sshkeys.YOUR_AGENT, Path("/a.sock"), True)
+    answers = set_up_git(
+        with_key(wizard.SshChoice("a", agent, KEY)),
+        with_key(wizard.SshChoice("b", agent, other), "docs"),
+    )
+    assert answers.access == {"origin": "deploy", "docs": "deploy-2"}
 
 
 def test_the_token_is_offered_once_and_stored(home: Path) -> None:
@@ -203,21 +215,47 @@ def test_the_token_is_offered_once_and_stored(home: Path) -> None:
 
 
 def test_the_git_token_is_offered_with_what_to_make(home: Path, tmp_path: Path) -> None:
-    from agentic_sandboxes import gitrepos
-
     written: list[str] = []
     ui = ScriptedUI()
     ui.write = written.append  # type: ignore[method-assign]
-    (tmp_path / "app").mkdir()
-    config = cfg.load(project(tmp_path / "app"))
-    remote = gitrepos.remote("bb", "https://bitbucket.org/team/app.git")
-    assert remote.repo is not None
-    name = gitrepos.token_name(config.folder_id, remote.repo)
+    entry = cfg.Auth("bb", "f", tmp_path, token=True)
     with (
         mock.patch.object(credentials, "_keychain", return_value=False),
         mock.patch("builtins.input", return_value=""),  # the default user
         mock.patch("getpass.getpass", return_value="test-token"),
     ):
-        initialization._offer_git_token(ui, config, remote)  # type: ignore[arg-type]
-        assert credentials.load(name) == "x-token-auth:test-token"
+        initialization._offer_git_token(ui, entry)  # type: ignore[arg-type]
+        assert credentials.load(entry.token_name) == "x-token-auth:test-token"
     assert any("repository or project access token" in line for line in written)
+
+
+def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
+    home: Path, tmp_path: Path
+) -> None:
+    import subprocess
+
+    from agentic_sandboxes import docker, tui
+
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(
+        ["git", "-C", str(root), "remote", "add", "origin", ORIGIN.url], check=True
+    )
+    ui = ScriptedUI(None)  # use these
+    with (
+        mock.patch.object(tui, "Terminal", return_value=ui),
+        mock.patch.object(docker, "checks", return_value=[]),
+        mock.patch.object(wizard, "_can_make_token", return_value=False),
+        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch("builtins.input", return_value="me"),
+        mock.patch("getpass.getpass", return_value="test-token"),
+    ):
+        assert initialization.init(root, "claude", interactive=True) == 0
+    assert "git        origin → token, kept on this machine (auth `example`)" in (
+        ui.summary
+    )
+    config = cfg.load(root)
+    assert config.git_access == {"origin": "example"}
+    assert credentials.load(config.auth["example"].token_name) == "me:test-token"
+    approval.check(config, interactive=False)

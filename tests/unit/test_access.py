@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""git.access: what the folder's remotes get in the sandbox."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from agentic_sandboxes import access, gitrepos
+from agentic_sandboxes import config as cfg
+from agentic_sandboxes.gitrepos import Repo, Ssh
+from tests.helpers import project, public_key
+
+APP = Repo("bitbucket.org", "team/app")
+WORK = Ssh("git", "git.example.com", 22, ("~/.ssh/known_hosts",))
+GITHUB = Ssh("git", "github.com", 22)
+
+
+def resolver(host: str, user: str, port: int) -> Ssh | None:
+    return {"work-git": WORK, "github.com": GITHUB, "git.example.com": WORK}.get(host)
+
+
+def remote(name: str, url: str) -> gitrepos.Remote:
+    return gitrepos.remote(name, url, resolver)
+
+
+def config_with(
+    tmp_path: Path, auth: dict[str, dict[str, str]], access_: dict[str, str]
+) -> cfg.Config:
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    cfg.create(root, "claude", auth=auth, access=access_)
+    return cfg.load(root)
+
+
+def plan(
+    config: cfg.Config, remotes: list[gitrepos.Remote], **kwargs: object
+) -> access.Setup:
+    defaults: dict[str, object] = {
+        "host_keys": lambda ssh: [f"{ssh.hostname} {public_key(b'h')}"],
+        "resolve": resolver,
+    }
+    return access.plan(
+        config,
+        remotes,
+        lambda entry: f"x-token-auth:token-of-{entry.name}",
+        **{**defaults, **kwargs},  # type: ignore[arg-type]
+    )
+
+
+KEYS = {"deploy": {"ssh": public_key(b"d")}, "other": {"ssh": public_key(b"o")}}
+
+
+def test_a_remote_with_a_token_goes_to_the_git_port(tmp_path: Path) -> None:
+    config = config_with(tmp_path, {"bb": {"token": "stored"}}, {"bb": "bb"})
+    bb = remote("bb", "https://someone@bitbucket.org/team/app.git")
+    origin = remote("origin", "git@github.com:me/app.git")
+    setup = plan(config, [bb, origin])
+    assert [r.text for r in setup.tokens] == ["bitbucket.org/team/app"]
+    assert setup.tokens[0].secret == "x-token-auth:token-of-bb"
+    endpoint = "http://127.0.0.1:3130/bitbucket.org/team/app.git"
+    assert (endpoint, bb.url) in setup.rewrites
+    assert (endpoint, "git@bitbucket.org:team/app.git") in setup.rewrites
+    assert not any("github" in prefix for _, prefix in setup.rewrites)
+    assert setup.keys == []  # origin has no access: no key
+
+
+def test_each_ssh_remote_gets_its_own_host_and_key(tmp_path: Path) -> None:
+    config = config_with(tmp_path, KEYS, {"origin": "deploy", "docs": "other"})
+    origin = remote("origin", "git@github.com:me/app.git")
+    docs = remote("docs", "git@github.com:me/docs.git")
+    setup = plan(config, [origin, docs])
+    assert setup.keys == ["deploy", "other"]
+    assert [(h.alias, h.hostname, h.key) for h in setup.hosts] == [
+        ("agbox-1", "github.com", 1),
+        ("agbox-2", "github.com", 2),
+    ]
+    assert ("ssh://agbox-1/me/app.git", origin.url) in setup.rewrites
+    assert ("ssh://agbox-2/me/docs.git", docs.url) in setup.rewrites
+    assert setup.known_hosts == [f"github.com {public_key(b'h')}"]  # once
+
+
+def test_an_alias_reaches_its_host_with_the_key(tmp_path: Path) -> None:
+    config = config_with(tmp_path, KEYS, {"work": "deploy"})
+    work = remote("work", "git@work-git:team/app.git")
+    setup = plan(config, [work])
+    assert setup.hosts[0].hostname == "git.example.com"
+    assert setup.rewrites == [("ssh://agbox-1/team/app.git", work.url)]
+
+
+def test_an_alias_without_access_is_still_written_out(tmp_path: Path) -> None:
+    config = config_with(tmp_path, {}, {})
+    work = remote("work", "git@work-git:team/app.git")
+    setup = plan(config, [work], host_keys=lambda ssh: [])
+    assert setup.rewrites == [("ssh://git@git.example.com/team/app.git", work.url)]
+    assert setup.unknown_hosts == ["git.example.com"]
+
+
+def test_host_keys_only_for_hosts_the_sandbox_may_reach(tmp_path: Path) -> None:
+    config = config_with(tmp_path, KEYS, {"origin": "deploy"})
+    keys = mock.Mock(return_value=["k"])
+    setup = plan(
+        config,
+        [remote("origin", "git@github.com:me/app.git")],
+        reachable=lambda host: False,
+        host_keys=keys,
+    )
+    keys.assert_not_called()
+    assert setup.known_hosts == []
+
+
+def test_every_remote_and_patterns(tmp_path: Path) -> None:
+    config = config_with(
+        tmp_path,
+        {**KEYS, "bb": {"token": "stored"}},
+        {"*": "deploy", "bitbucket.org/team/*": "bb"},
+    )
+    origin = remote("origin", "git@github.com:me/app.git")
+    bb = remote("bb", "git@bitbucket.org:team/app.git")
+    setup = plan(config, [origin, bb])
+    assert setup.every_host == [1]  # "*": an SSH key for every host
+    assert ("ssh://agbox-1/me/app.git", origin.url) in setup.rewrites
+    texts = [r.text for r in setup.tokens]
+    assert "bitbucket.org/team/*" in texts
+    under = "http://127.0.0.1:3130/bitbucket.org/team/"
+    assert (under, "git@bitbucket.org:team/") in setup.rewrites
+    assert (under, "https://bitbucket.org/team/") in setup.rewrites
+
+
+def test_an_https_remote_with_a_key_says_what_to_do(tmp_path: Path) -> None:
+    config = config_with(tmp_path, KEYS, {"origin": "deploy"})
+    setup = plan(config, [remote("origin", "https://github.com/me/app.git")])
+    assert setup.rewrites == []
+    assert "git remote set-url origin git@github.com:me/app.git" in setup.warnings[0]
+
+
+def test_a_remotes_own_name_wins_over_patterns(tmp_path: Path) -> None:
+    access_ = {"*": "deploy", "github.com/me/*": "other", "origin": "deploy"}
+    origin = remote("origin", "git@github.com:me/app.git")
+    docs = remote("docs", "git@github.com:me/docs.git")
+    lone = remote("lone", "git@github.com:you/x.git")
+    assert access.credential(origin, access_) == "deploy"
+    assert access.credential(docs, access_) == "other"
+    assert access.credential(lone, access_) == "deploy"
+
+
+# ---- what git does with the rewrites
+
+
+def rewritten(tmp_path: Path, pairs: list[tuple[str, str]], url: str) -> str:
+    """The URL git uses for `url` with these rewrites."""
+    config = tmp_path / "gitconfig"
+    config.write_text(
+        "".join(f'[url "{e}"]\n\tinsteadOf = {p}\n' for e, p in pairs),
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["git", "ls-remote", "--get-url", url],
+        capture_output=True,
+        text=True,
+        check=True,
+        cwd=tmp_path,
+        env={
+            "GIT_CONFIG_GLOBAL": str(config),
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "HOME": str(tmp_path),
+        },
+    )
+    return result.stdout.strip()
+
+
+def token_setup(tmp_path: Path, url: str) -> access.Setup:
+    config = config_with(tmp_path, {"bb": {"token": "stored"}}, {"bb": "bb"})
+    return plan(config, [remote("bb", url)])
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://bitbucket.org/team/app.git",
+        "git@bitbucket.org:team/app.git",
+        "ssh://git@bitbucket.org/team/app.git",
+        "git@bitbucket.org:team/app",  # the folder's own remote
+    ],
+)
+def test_the_repositorys_urls_go_to_the_git_port(tmp_path: Path, url: str) -> None:
+    setup = token_setup(tmp_path, "git@bitbucket.org:team/app")
+    assert (
+        rewritten(tmp_path, setup.rewrites, url)
+        == "http://127.0.0.1:3130/bitbucket.org/team/app.git"
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://bitbucket.org/team/app-docs.git",
+        "git@bitbucket.org:team/application.git",
+        "ssh://git@bitbucket.org/team/app2.git",
+    ],
+)
+def test_repositories_whose_names_start_alike_are_left_alone(
+    tmp_path: Path, url: str
+) -> None:
+    setup = token_setup(tmp_path, "https://bitbucket.org/team/app.git")
+    assert rewritten(tmp_path, setup.rewrites, url) == url
+
+
+def test_the_used_entries_in_order(tmp_path: Path) -> None:
+    config = config_with(
+        tmp_path, KEYS, {"origin": "other", "docs": "deploy", "x": "other"}
+    )
+    assert [e.name for e in access.used(config)] == ["other", "deploy"]
+
+
+def test_an_unused_project_has_no_setup(tmp_path: Path) -> None:
+    config = cfg.load(project(tmp_path))
+    assert plan(config, []) == access.Setup()

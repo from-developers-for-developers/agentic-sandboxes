@@ -51,7 +51,13 @@ def approved_override(config: Config) -> Path | None:
 
 
 def check(config: Config, interactive: bool | None = None) -> None:
-    """Return if the settings are approved; ask about changes; raise if refused."""
+    """Return if the settings are approved; ask about changes; raise if refused.
+    Then the same for the URLs of the remotes `git.access` names."""
+    _check_settings(config, interactive)
+    _check_remotes(config, interactive)
+
+
+def _check_settings(config: Config, interactive: bool | None) -> None:
     folder = store(config)
     current = _current(config)
     if not folder.exists():
@@ -70,6 +76,7 @@ def check(config: Config, interactive: bool | None = None) -> None:
                     f"--- {name}\n"
                     + "".join(f"  {shown(line)}\n" for line in text.splitlines())
                 )
+        _show_remotes(config)
         _confirm_risks(current[OVERRIDE_NAME], interactive)
         approve(config, git=False)
         return
@@ -91,6 +98,7 @@ def check(config: Config, interactive: bool | None = None) -> None:
             )
             sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
             sys.stderr.write("\n")
+    _show_remotes(config)
     _confirm_risks(current[OVERRIDE_NAME], interactive)
     approve(config, git=False)
 
@@ -260,6 +268,7 @@ def approve(config: Config, git: bool = True) -> None:
     folder = store(config)
     if git:
         gitguard.save(folder, gitguard.findings(config.root))
+    _save_remotes(config)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "path").write_text(str(config.config_dir) + "\n", encoding="utf-8")
     for name, text in _current(config).items():
@@ -284,3 +293,76 @@ def _read(folder: Path) -> dict[str, str | None]:
         else None
         for name in FILES
     }
+
+
+# ---- the remotes git.access names
+#
+# `git.access` gives a credential to a remote by its name, and the URL behind
+# the name is in the folder's git config: an agent that moved .git aside and
+# wrote its own could point the name elsewhere. Each such remote's URLs are
+# kept when you approve the settings; a change is asked about like any other.
+
+
+def _remotes_store(config: Config) -> Path:
+    key = hashlib.sha256(str(config.root).encode()).hexdigest()[:16]
+    return config_home() / "approved-remotes" / key
+
+
+def remotes_text(config: Config) -> str:
+    """The URLs of the remotes `git.access` names, one line each."""
+    from . import gitrepos
+    from .config import access_pattern
+
+    named = {k: v for k, v in config.git_access.items() if not access_pattern(k)}
+    if not named:
+        return ""
+    urls: dict[str, list[str]] = {}
+    for name, url in gitrepos.remotes(config.root):
+        urls.setdefault(name, []).append(url)
+    lines = []
+    for name, auth in sorted(named.items()):
+        for url in urls.get(name) or ["(no such remote)"]:
+            lines.append(f"{name} {url} -> {auth}")
+    return "".join(line + "\n" for line in lines)
+
+
+def _show_remotes(config: Config) -> None:
+    text = remotes_text(config)
+    if text:
+        sys.stderr.write(
+            "--- the remotes git.access names, as they are now\n"
+            + "".join(f"  {shown(line)}\n" for line in text.splitlines())
+        )
+
+
+def _save_remotes(config: Config) -> None:
+    path = _remotes_store(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(remotes_text(config), encoding="utf-8")
+
+
+def forget_remotes(config: Config) -> None:
+    """Drop the folder's approved remote URLs (`agbox reset --all`)."""
+    _remotes_store(config).unlink(missing_ok=True)
+
+
+def _check_remotes(config: Config, interactive: bool | None) -> None:
+    path = _remotes_store(config)
+    current = remotes_text(config)
+    approved = path.read_text(encoding="utf-8") if path.is_file() else None
+    if approved is None:
+        _save_remotes(config)  # nothing approved before: today's are yours
+        return
+    if current == approved:
+        return
+    print(
+        "agbox: a remote that git.access gives a credential points elsewhere "
+        "since you approved it:",
+        file=sys.stderr,
+    )
+    diff = difflib.unified_diff(
+        approved.splitlines(), current.splitlines(), "approved", "now", lineterm=""
+    )
+    sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
+    confirm(interactive, "give the credentials to these remotes?")
+    _save_remotes(config)

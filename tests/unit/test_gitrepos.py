@@ -128,138 +128,19 @@ def test_an_aliased_remote_names_the_real_repository() -> None:
     assert remote.shown == "git.example.com/team/app"
 
 
-def test_an_aliased_ssh_remote_is_written_out_with_its_host_key() -> None:
-    remote = gitrepos.remote(
-        "work", "git@work-git:team/app.git", _resolver({"work-git": WORK})
+def test_patterns() -> None:
+    under = gitrepos.pattern("bitbucket.org/Team/*")
+    assert under == gitrepos.Pattern("bitbucket.org", "Team", True)
+    assert under.matches(Repo("bitbucket.org", "Team/app"))
+    assert not under.matches(Repo("bitbucket.org", "Teams/app"))
+    exact = gitrepos.pattern("Example.com/a/b.git")
+    assert exact == gitrepos.Pattern("example.com", "a/b", False)
+    assert exact.text == "example.com/a/b"
+    assert gitrepos.pattern("example.com/*") == gitrepos.Pattern(
+        "example.com", "", True
     )
-    setup = gitrepos.setup(
-        [remote],
-        lambda repo: None,
-        host_keys=lambda ssh: ["git.example.com ssh-ed25519 AAAA"],
-    )
-    assert setup.tokens == []
-    assert setup.rewrites == [
-        ("ssh://git@git.example.com/team/app.git", "git@work-git:team/app.git")
-    ]
-    assert setup.known_hosts == ["git.example.com ssh-ed25519 AAAA"]
-    assert setup.unknown_hosts == []
-
-
-def test_a_plain_ssh_remote_needs_no_rewrite_but_gets_its_host_key() -> None:
-    remote = gitrepos.remote(
-        "origin",
-        "git@git.example.com:team/app.git",
-        _resolver({"git.example.com": WORK}),
-    )
-    setup = gitrepos.setup([remote], lambda repo: None, host_keys=lambda ssh: [])
-    assert setup.rewrites == []
-    assert setup.unknown_hosts == ["git.example.com"]
-
-
-def test_host_keys_only_for_hosts_the_sandbox_may_reach() -> None:
-    remote = gitrepos.remote(
-        "work", "git@work-git:team/app.git", _resolver({"work-git": WORK})
-    )
-    keys = mock.Mock(return_value=["k"])
-    setup = gitrepos.setup(
-        [remote], lambda repo: None, reachable=lambda host: False, host_keys=keys
-    )
-    keys.assert_not_called()
-    assert setup.known_hosts == []
-
-
-APP_REMOTE = gitrepos.remote("bb", "https://someone@bitbucket.org/team/app.git")
-
-
-def test_a_remote_with_a_token_goes_to_the_git_port() -> None:
-    other = gitrepos.remote("origin", "https://github.com/me/app.git")
-    setup = gitrepos.setup(
-        [APP_REMOTE, other],
-        lambda repo: "x-token-auth:test-token" if repo == APP else None,
-    )
-    assert setup.tokens == [(APP, "x-token-auth:test-token")]
-    assert {target for target, _ in setup.rewrites} == {APP.endpoint}
-    prefixes = [prefix for _, prefix in setup.rewrites]
-    assert APP_REMOTE.url in prefixes
-    assert "git@bitbucket.org:team/app.git" in prefixes
-    assert not any("github" in p for p in prefixes)
-
-
-def test_an_aliased_ssh_remote_with_a_token_goes_to_the_git_port() -> None:
-    remote = gitrepos.remote(
-        "work", "git@work-git:team/app.git", _resolver({"work-git": WORK})
-    )
-    repo = Repo("git.example.com", "team/app")
-    setup = gitrepos.setup([remote], lambda r: "u:test-token" if r == repo else None)
-    assert setup.tokens == [(repo, "u:test-token")]
-    assert (repo.endpoint, "git@work-git:team/app.git") in setup.rewrites
-    assert setup.known_hosts == []  # over HTTPS: no SSH host key
-
-
-def test_tokens_are_kept_per_folder_and_repository() -> None:
-    assert (
-        gitrepos.token_name("app-1a2b3c", APP)
-        == "git:app-1a2b3c:bitbucket.org:team:app"
-    )
-    assert "/" not in gitrepos.token_name("app-1a2b3c", Repo("x.org", "a/b/c"))
-
-
-def _rewritten(tmp_path: Path, pairs: list[tuple[str, str]], url: str) -> str:
-    """The URL git uses for `url` with these rewrites."""
-    config = tmp_path / "gitconfig"
-    config.write_text(
-        "".join(f'[url "{e}"]\n\tinsteadOf = {p}\n' for e, p in pairs),
-        encoding="utf-8",
-    )
-    result = subprocess.run(
-        ["git", "ls-remote", "--get-url", url],
-        capture_output=True,
-        text=True,
-        check=True,
-        cwd=tmp_path,
-        env={
-            "GIT_CONFIG_GLOBAL": str(config),
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "HOME": str(tmp_path),
-        },
-    )
-    return result.stdout.strip()
-
-
-def _token_setup(url: str) -> gitrepos.Setup:
-    return gitrepos.setup(
-        [gitrepos.remote("bb", url)], lambda repo: "u:t" if repo == APP else None
-    )
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://bitbucket.org/team/app.git",
-        "git@bitbucket.org:team/app.git",
-        "ssh://git@bitbucket.org/team/app.git",
-        "git@bitbucket.org:team/app",  # the folder's own remote
-    ],
-)
-def test_the_repositorys_urls_go_to_the_git_port(tmp_path: Path, url: str) -> None:
-    setup = _token_setup("git@bitbucket.org:team/app")
-    assert _rewritten(tmp_path, setup.rewrites, url) == APP.endpoint
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "https://bitbucket.org/team/app-docs.git",
-        "git@bitbucket.org:team/application.git",
-        "ssh://git@bitbucket.org/team/app2.git",
-        "https://bitbucket.org/team/app-docs",
-    ],
-)
-def test_repositories_whose_names_start_alike_are_left_alone(
-    tmp_path: Path, url: str
-) -> None:
-    setup = _token_setup("https://bitbucket.org/team/app.git")
-    assert _rewritten(tmp_path, setup.rewrites, url) == url
+    for bad in ("example.com/a", "example.com/a/../b", "nohost/a/b", "x"):
+        assert gitrepos.pattern(bad) is None
 
 
 def test_remotes_are_read_from_git_config_as_a_file(tmp_path: Path) -> None:

@@ -701,16 +701,21 @@ def test_the_credential_port_is_served_only_with_a_token(
 
 @pytest.fixture
 def git_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
-    """The proxy's git port for bitbucket.org/team/app, sending on to a local
-    web server in place of the host."""
+    """The proxy's git port for bitbucket.org/team/app and the repositories
+    under example.com/group, sending on to a local web server in place of
+    the hosts."""
     upstream = Upstream()
+    app, group = ("bitbucket.org", "team/app", False), ("example.com", "group", True)
 
     class Handler(sandbox_proxy.GitHandler):
-        repos = (("bitbucket.org", "team/app"),)
-        tokens = {("bitbucket.org", "team/app"): "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="}
+        repos = (app, group)
+        tokens = {
+            app: "Basic eC10b2tlbi1hdXRoOnNlY3JldA==",
+            group: "Basic Z3JvdXA6dG9rZW4=",
+        }
 
         def open_upstream(self, host: str) -> socket.socket:
-            assert host == "bitbucket.org"
+            assert host in ("bitbucket.org", "example.com")
             return socket.create_connection(("127.0.0.1", upstream.port))
 
     with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
@@ -735,6 +740,10 @@ def git_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
         (
             "POST /bitbucket.org/team/app.git/git-upload-pack",
             "POST /team/app.git/git-upload-pack",
+        ),
+        (
+            "GET /bitbucket.org/team/app/info/refs?service=git-upload-pack",
+            "GET /team/app/info/refs?service=git-upload-pack",
         ),
     ],
 )
@@ -770,6 +779,10 @@ def test_a_listed_repositorys_git_requests_get_the_token(
         "POST /bitbucket.org/team/app.git/../other.git/git-receive-pack",
         "POST /bitbucket.org/team/app.git/%2e%2e/other.git/git-receive-pack",
         "GET /bitbucket.org/api/2.0/repositories",
+        "POST /example.com/groupx/app.git/git-upload-pack",
+        "POST /example.com/group/git-upload-pack",  # the group itself: no repo
+        "GET /example.com/api/v4/projects",
+        "POST /example.com/group/a%2Fb.git/git-upload-pack",
     ],
 )
 def test_nothing_else_goes_through_the_git_port(
@@ -788,15 +801,15 @@ def test_a_refused_repository_says_how_to_allow_it(
     response = exchange(
         address, b"POST /bitbucket.org/team/other.git/git-receive-pack HTTP/1.1\r\n\r\n"
     )
-    assert b"bitbucket.org/team/other is not one of this folder's remotes" in response
-    assert b"agbox token set git" in response
+    assert b"bitbucket.org/team/other is not a repository git.access" in response
+    assert b"example.com/group/*" in response
 
 
 def test_git_tokens_become_basic_authorization(tmp_path: Path) -> None:
     # One file per repository, numbered in AGBOX_GIT_REPOS's order.
     (tmp_path / "1").write_text("x-token-auth:secret\n")
     (tmp_path / "2").write_text("x-token-auth:\n")
-    app, other = ("bitbucket.org", "team/app"), ("example.com", "a/b")
+    app, other = ("bitbucket.org", "team/app", False), ("example.com", "a", True)
     with mock.patch.object(sandbox_proxy, "GIT_TOKENS", str(tmp_path)):
         assert sandbox_proxy.git_tokens([app]) == {
             app: "Basic eC10b2tlbi1hdXRoOnNlY3JldA=="
@@ -808,11 +821,29 @@ def test_git_tokens_become_basic_authorization(tmp_path: Path) -> None:
 
 
 def test_git_repos_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("AGBOX_GIT_REPOS", "bitbucket.org/team/app gitlab.com/a/b/c")
+    monkeypatch.setenv(
+        "AGBOX_GIT_REPOS", "bitbucket.org/team/app example.com/a/b/* example.org/*"
+    )
     assert sandbox_proxy.git_repos() == [
-        ("bitbucket.org", "team/app"),
-        ("gitlab.com", "a/b/c"),
+        ("bitbucket.org", "team/app", False),
+        ("example.com", "a/b", True),
+        ("example.org", "", True),
     ]
+
+
+def test_a_repository_under_a_pattern_gets_its_token(
+    git_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = git_port
+    response = exchange(
+        address,
+        b"POST /example.com/group/sub/app.git/git-receive-pack HTTP/1.1\r\n"
+        b"Content-Length: 0\r\n\r\n",
+    )
+    assert response.startswith(b"HTTP/1.1 200")
+    [sent] = upstream.requests
+    assert sent.startswith(b"POST /group/sub/app.git/git-receive-pack HTTP/1.1\r\n")
+    assert b"Authorization: Basic Z3JvdXA6dG9rZW4=" in sent
 
 
 @pytest.mark.parametrize("head", SMUGGLED_HEADS)
