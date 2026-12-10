@@ -19,10 +19,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import detect, gitrepos, rules, sshkeys
+from . import detect, gitrepos, rules, spellings, sshkeys
+from . import hidden as hiding
 from .agents import AGENTS, Agent
 from .config import CONFIG_NAME, DEFAULT_HIDDEN, GLOBAL_SCOPE, OVERRIDE_NAME, Config
 from .docker import DEFAULT_IMAGE, Check
+from .errors import ConfigError
 
 # The services step's choices, in the order shown.
 PICK_SERVICES, WHOLE_NETWORK, NO_SERVICES = range(3)
@@ -821,7 +823,33 @@ def _hidden(
     for pattern in (p.strip() for p in extra.split(",")):
         if pattern and pattern not in hidden:
             hidden.append(pattern)
+    # What the start would refuse is refused here, before anything is written.
+    while not context.is_global and (problem := _spelling_problem(root, hidden)):
+        ui.write(problem)
+        hidden = [
+            p
+            for p in dict.fromkeys(
+                p.strip()
+                for p in ui.text(
+                    "Patterns, comma-separated: change or remove the one refused",
+                    ", ".join(hidden),
+                ).split(",")
+            )
+            if p
+        ]
     answers.hidden = hidden
+
+
+def _spelling_problem(root: Path, patterns: Sequence[str]) -> str | None:
+    """Why `patterns` can't be hidden on a disk that ignores case (too many
+    spellings of a matched file), as the start would refuse them; None if they
+    can."""
+    files, dirs = hiding.resolve(root, patterns)
+    try:
+        spellings.cover(sorted(set(files) - set(dirs)), root)
+    except ConfigError as error:
+        return str(error).removeprefix("not started: ")
+    return None
 
 
 def _rules(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:

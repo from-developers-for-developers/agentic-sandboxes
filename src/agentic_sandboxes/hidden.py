@@ -12,10 +12,12 @@ ignores case (macOS), so does matching: `.env` hides `.ENV`, `secrets/` hides
 from __future__ import annotations
 
 import fnmatch
+import functools
 import os
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, TypeVar
 
 from . import spellings
 
@@ -71,8 +73,47 @@ def _rules(patterns: Iterable[str], fold: bool = False) -> list[_Rule]:
     return rules
 
 
+# While a start runs, one walk of the folder serves every step: it can take
+# seconds on a big project, and what is mounted, approved and recorded must be
+# the same list, not four walks that could differ.
+_snapshot: dict[tuple[Path, tuple[str, ...]], tuple[list[Path], list[Path]]] | None = (
+    None
+)
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def snapshotted(function: F) -> F:
+    """Run `function` with one walk per set of patterns: `resolve` remembers
+    its answer until the function returns."""
+
+    @functools.wraps(function)
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        global _snapshot
+        if _snapshot is not None:  # already inside one
+            return function(*args, **kwargs)
+        _snapshot = {}
+        try:
+            return function(*args, **kwargs)
+        finally:
+            _snapshot = None
+
+    return wrapper  # type: ignore[return-value]
+
+
 def resolve(root: Path, patterns: Iterable[str]) -> tuple[list[Path], list[Path]]:
     """Return (files, folders) under root that match, as absolute paths."""
+    patterns = list(patterns)
+    if _snapshot is None:
+        return _walk(root, patterns)
+    key = (root, tuple(patterns))
+    if key not in _snapshot:
+        _snapshot[key] = _walk(root, patterns)
+    files, dirs = _snapshot[key]
+    return list(files), list(dirs)
+
+
+def _walk(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:
     rules = _rules(patterns, fold=spellings.case_insensitive(root))
     files: list[Path] = []
     dirs: list[Path] = []
@@ -80,17 +121,20 @@ def resolve(root: Path, patterns: Iterable[str]) -> tuple[list[Path], list[Path]
         return files, dirs
     for dirpath, dirnames, filenames in os.walk(root):
         base = Path(dirpath)
+        # An environment is recognised from its own listing: no stat per folder.
+        if base != root and ("pyvenv.cfg" in filenames or "conda-meta" in dirnames):
+            dirnames[:] = []
+            continue
         rel_base = base.relative_to(root)
         kept = []
         for name in sorted(dirnames):
-            folder = base / name
             if name == ".git" or name == ".agbox":
                 continue
             rel = (rel_base / name).as_posix()
             # Installed code can be hidden whole (`.venv/`), never searched inside.
             if any(rule.matches(rel, name, True) for rule in rules):
-                dirs.append(folder)
-            elif skipped(folder):
+                dirs.append(base / name)
+            elif name in SKIP_DIRS:
                 continue
             else:
                 kept.append(name)

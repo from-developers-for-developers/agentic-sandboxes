@@ -294,3 +294,24 @@ def test_no_git_access_is_one_answer(root: Path) -> None:
     assert answers is not None
     assert "Git remotes" in ui.steps
     assert answers.git == []
+
+
+def test_a_hidden_name_with_too_many_spellings_is_refused_before_writing(
+    root: Path,
+) -> None:
+    long_name = "a-very-long-secret-file-name.key"
+    touch(root, long_name, "x")
+    ui = ScriptedUI(
+        None,  # proposed patterns, *.key among them: this file can't be hidden
+        None,  # no more patterns
+        "secrets/",  # asked again: a folder instead
+    )
+    refused: list[str] = []
+    ui.write = refused.append  # type: ignore[method-assign]
+    answers = wizard.Answers(agents=["claude"])
+    context = wizard.Context(root, None, None, False)
+    with mock.patch.object(wizard.spellings, "case_insensitive", return_value=True):
+        wizard._hidden(ui, 1, 1, answers, context)
+    assert answers.hidden == ["secrets/"]
+    assert any(long_name in text and "can't be hidden" in text for text in refused)
+    assert not any(text.startswith("not started") for text in refused)

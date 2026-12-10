@@ -44,3 +44,24 @@ def test_hidden_folder_is_not_searched(tmp_path: Path) -> None:
     touch(tmp_path, "secrets/.env")
     files, dirs = hidden.resolve(tmp_path, [".env", "secrets/"])
     assert (relative(tmp_path, files), relative(tmp_path, dirs)) == ([], ["secrets"])
+
+
+def test_a_snapshot_walks_the_folder_once(tmp_path: Path) -> None:
+    touch(tmp_path, "a/.env")
+
+    @hidden.snapshotted
+    def twice() -> tuple[list[Path], list[Path]]:
+        first = hidden.resolve(tmp_path, [".env"])
+        touch(tmp_path, "b/.env")  # not seen: the same walk serves the rest
+        assert hidden.resolve(tmp_path, [".env"]) == first
+        return first
+
+    assert twice()[0] == [tmp_path / "a" / ".env"]
+    assert len(hidden.resolve(tmp_path, [".env"])[0]) == 2  # outside: fresh
+
+
+def test_an_environment_is_not_searched_whatever_its_name(tmp_path: Path) -> None:
+    touch(tmp_path, "tools/pyvenv.cfg")
+    touch(tmp_path, "tools/lib/.env")
+    touch(tmp_path, "app/.env")
+    assert hidden.resolve(tmp_path, [".env"])[0] == [tmp_path / "app" / ".env"]

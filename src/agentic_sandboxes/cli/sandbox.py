@@ -18,6 +18,7 @@ from .. import (
     generate,
     gitguard,
     gitrepos,
+    hidden,
     hiddenguard,
     outbound,
     proposal,
@@ -30,6 +31,7 @@ from ..errors import AgboxError
 from . import proposals
 
 
+@hidden.snapshotted
 def install(config: cfg.Config, agent: Agent) -> int:
     docker.require_docker()
     generate.check_spellings(config)
@@ -96,6 +98,7 @@ def _outdated(config: cfg.Config, agent: Agent) -> str | None:
     return f"the image recipe changed ({cfg.CONFIG_NAME} or agbox)"
 
 
+@hidden.snapshotted
 def prepare(config: cfg.Config, agent: Agent) -> Path:
     """Everything before a sandbox starts: approved settings, an up-to-date
     image, services connected, files generated. Returns the compose file."""
