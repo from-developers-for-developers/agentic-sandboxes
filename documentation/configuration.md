@@ -9,7 +9,9 @@ Docker Compose can do goes in `agbox.local.yaml` (see the end of this page).
 
 Run `agbox` in the folder. Without settings yet, it sets the folder up first,
 then starts the agent; `agbox init` does only the setup. It checks Docker
-first (installed, running, Compose v2, memory), naming any fix, then shows
+first (installed, running, Compose v2, memory; with Docker Desktop, whether it
+shares your home folder with its VM and whether it is more than 6 months
+old), naming any fix, then shows
 what it proposes from what it found, to take with one key or go through:
 
 - **git identity**: yours (read from git at every start) or a custom one for
