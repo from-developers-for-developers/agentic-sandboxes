@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-10
 
-- Added: `agbox init` and each start warn when Docker Desktop shares your whole home folder with its VM, where a container that breaks out would reach it, saying which folders to share instead, and when Docker Desktop is more than 6 months old, its VM's kernel missing security fixes.
+- Added: `agbox init` and each start warn when Docker Desktop shares your home folder with its VM, naming the folders to share instead, or is more than 6 months old. `b0d4961`
 
 ## 2026-12-08
 
