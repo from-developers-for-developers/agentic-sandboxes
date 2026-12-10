@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-10
 
+- Changed: on a case-insensitive disk, hidden names with too many spellings (see limitations) are refused at the start of `agbox` and `agbox install`, before the settings approval, the token check and any image build, instead of after a rebuild.
 - Breaking: `agbox.local.yaml` now holds your own settings (`agent.login`, `auth`, `git`) and, under `compose:`, Docker Compose additions; running `agbox init` again where there are settings changes only what you pick and keeps the rest. `2281785`
 - Added: at a folder's first start the agent proposes what its sandbox is missing (install commands, image, services, domains, each with its reason), and when the session ends agbox shows it and, only if you agree, writes `agbox.yaml`, allows the domains, rebuilds and lets the agent verify; `/agbox-setup`, which only you start, does the same later. `1a57d68`
 - Added: `agbox init` and each start warn when Docker Desktop shares your home folder with its VM, naming the folders to share instead, or is more than 6 months old. `b0d4961`

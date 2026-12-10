@@ -37,7 +37,10 @@ sandbox:
 
   # Shell commands run as root while the image is built. The image is rebuilt
   # by itself when these, `image` or the base image change.
-  install: []
+  install:
+    - apt-get update && apt-get install -y python3-pip python3-venv python3-yaml pipx  # scripts/test needs pip and venv, and ww-agentic-workflows installs with pipx; the image has none of them
+    - pip3 install --break-system-packages "mypy>=1.11" "pytest>=8.3" "pytest-xdist>=3.6" ruff==0.17.0  # the dev checks pyproject.toml names (ruff, mypy, pytest) are missing
+    - PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install ww-agentic-workflows  # the project's work runs through ww, which is not in the image; this installs the latest release from PyPI
 
   # Values read on this machine at every start, usable in `install` as $NAME;
   # the image is rebuilt when one changes, e.g. to match a tool's version:

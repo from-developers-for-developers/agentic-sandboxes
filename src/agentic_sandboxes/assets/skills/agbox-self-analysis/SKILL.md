@@ -31,6 +31,13 @@ Why this runs now: $ARGUMENTS
 
 If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 
+Later in the session, when a sandbox limit blocks you (permission denied, a
+403 from the outbound proxy, a missing tool, a hidden file), stop that line
+of work and don't work around it. Say what was refused and why, write down
+the fix you would propose (an `install` command, a domain, or a setting only
+the user changes), and tell the user to run `/agbox-self-analysis` so that it
+is proposed and applied.
+
 ## What to check
 
 1. **What the project needs.** Read its manifests and version pins
@@ -69,6 +76,21 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
    HTTPS one needs port 443. Name what is missing (domain, key, agent).
 8. **Scripts that assume the host**: `docker`, `docker compose exec`, `sudo`,
    absolute paths of the user's machine, `~`. They need a branch on `AGBOX=1`.
+9. **How the work is actually done.** Read the scripts and workflows that
+   run the project (`scripts/`, `Makefile`, CI workflows, worktree helpers
+   such as `worktree.sh`, workflow-tool handlers, the README's and
+   CONTRIBUTING's development sections). For each, list the commands and
+   tools it runs, the paths it writes to (cache, logs, tmp, virtual
+   environments, worktree folders) with the permissions it expects, and the
+   users, groups and environment variables it assumes. Then run the usual
+   check for real (the project's test command, a read-only or dry run of a
+   setup or worktree script), not only `--version`, with output going to
+   `/tmp` so the folder is left as it was. A failure names its cause ("permission
+   denied writing /var/www/x/cache"); the fix is an `install` command, since
+   those run as root while the image is built (e.g. `chmod 1777 /var/www/x/cache
+   /var/www/x/logs /var/www/x/tmp`). A host-made environment the project's own
+   script refuses to reuse is a finding too: name the variable or path that
+   points it elsewhere.
 
 ## agbox's settings, for what you report
 

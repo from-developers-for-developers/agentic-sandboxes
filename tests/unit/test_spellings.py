@@ -115,6 +115,20 @@ def test_a_name_with_too_many_spellings_is_refused_with_advice(
         generate.compose_yaml(config, CLAUDE, [], {})
 
 
+def test_check_spellings_refuses_without_generating(
+    tmp_path: Path, insensitive: mock.MagicMock
+) -> None:
+    root = project(tmp_path)
+    for index in range(33):  # 33 x 256 > 8192
+        touch(root, f"a/{index}/.env.local")
+    config = cfg.load(root)
+    config.hidden = [".env.local"]
+    with pytest.raises(cfg.ConfigError, match="in all"):
+        generate.check_spellings(config)
+    config.hidden = [".env"]
+    generate.check_spellings(config)
+
+
 def test_names_of_up_to_ten_characters_with_a_dot_are_covered() -> None:
     for name in ("auth.json", "server.key", "master.key", ".env.local"):
         assert spellings.count(name) <= spellings.MAX_PER_FILE, name

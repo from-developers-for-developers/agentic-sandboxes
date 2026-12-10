@@ -32,6 +32,7 @@ from . import proposals
 
 def install(config: cfg.Config, agent: Agent) -> int:
     docker.require_docker()
+    generate.check_spellings(config)
     approval.check(config)
     buildguard.check(config, approval.store(config))
     return _build(config, agent)
@@ -99,6 +100,8 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     """Everything before a sandbox starts: approved settings, an up-to-date
     image, services connected, files generated. Returns the compose file."""
     docker.require_docker()
+    # Before anything a refusal would waste: approval, a token, an image build.
+    generate.check_spellings(config)
     # Read once: what is approved is what the sandbox gets.
     remotes = gitrepos.read(config.root)
     problem = gitrepos.unreadable(config.root)

@@ -343,6 +343,30 @@ def covered(config: Config) -> tuple[list[Path], list[Path], dict[Path, Path]]:
     )
 
 
+def _other_spellings(
+    config: Config,
+    files: list[Path],
+    dirs: list[Path],
+    replaced: dict[Path, Path],
+    protected: list[Path],
+) -> dict[Path, list[Path]]:
+    # A case-insensitive folder opens a file under any spelling, and a mount
+    # covers one: cover them all (see spellings.py). Folders need no more
+    # than one. agbox.yaml and agbox.local.yaml need none: a write under any
+    # spelling changes their content, which approval catches.
+    return spellings.cover(
+        sorted({*files, *replaced, *protected} - set(dirs)), config.root
+    )
+
+
+def check_spellings(config: Config) -> None:
+    """Refuse, as compose_yaml would, hidden names with too many spellings,
+    without generating anything: run it before the work a refusal would waste
+    (approval, an image build)."""
+    files, dirs, replaced = covered(config)
+    _other_spellings(config, files, dirs, replaced, git_protected(config.root))
+
+
 def compose_yaml(
     config: Config,
     agent: Agent,
@@ -360,13 +384,7 @@ def compose_yaml(
     # core.fsmonitor, filter drivers, …). Read-only, so nothing written in the
     # sandbox runs on the host at your next commit or `git status`.
     protected = git_protected(config.root)
-    # A case-insensitive folder opens a file under any spelling, and a mount
-    # covers one: cover them all (see spellings.py). Folders need no more
-    # than one. agbox.yaml and agbox.local.yaml need none: a write under any
-    # spelling changes their content, which approval catches.
-    others = spellings.cover(
-        sorted({*files, *replaced, *protected} - set(dirs)), config.root
-    )
+    others = _other_spellings(config, files, dirs, replaced, protected)
 
     def over(target: Path, source: str) -> list[dict]:
         return [
