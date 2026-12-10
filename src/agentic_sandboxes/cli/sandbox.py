@@ -147,6 +147,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         *docker.exposure_warnings(
             networks, project, config.root, [*files, *dirs, *replaced]
         ),
+        *docker.desktop_warnings(git.agent_socket if git is not None else None),
     ]:
         print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
     return compose

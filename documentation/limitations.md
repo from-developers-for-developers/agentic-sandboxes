@@ -191,7 +191,17 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   then, with that name.
 - **The container shares the host's kernel.** A kernel or container runtime
   vulnerability is outside what agbox can contain; a microVM-based sandbox
-  isolates more.
+  isolates more. With Docker Desktop that kernel is its VM's, so a breakout
+  lands in the VM, beside every project's containers, and reaches of your
+  machine what Docker Desktop shares with the VM: by default your whole home
+  folder (`/Users` on macOS). agbox warns about that at `agbox init` and at
+  each start; share only your projects' folders, `~/.cache/agbox`,
+  `~/.config/agbox/outbound` and, when agbox mounts your SSH agent, the folder
+  of its socket (Settings › Resources › File sharing); a private key file
+  in `auth` would need its folder shared too, so keep that key in your SSH
+  agent instead. It warns too when
+  Docker Desktop is more than 6 months old: the VM's kernel gets its security
+  fixes with Docker Desktop's updates.
 
 ## Not yet
 

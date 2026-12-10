@@ -80,6 +80,16 @@ get none. Settings in `agbox.local.yaml` that take a protection away
 (`privileged`, `cap_add`, the Docker socket, host namespaces, …) are named
 when you approve them.
 
+**agbox reads Docker Desktop's settings, never changes them.** With Docker
+Desktop, `agbox init` and each start read which folders it shares with its VM
+(its `settings-store.json`) and when it was built (`docker version`). Each
+warns, without refusing, when those folders hold your home folder, which a
+container breaking out into the VM could then read and change, or when the
+build is more than 6 months old, its VM's kernel missing security fixes. To
+harden it, share only your projects' folders, `~/.cache/agbox`,
+`~/.config/agbox/outbound` and the folder of the SSH agent socket agbox mounts
+(see [documentation/limitations.md](documentation/limitations.md)).
+
 **agbox makes no network requests of its own.** The sandbox reaches what you
 allow it to; building the image fetches the agent's CLI and the packages your
 `install` commands name.

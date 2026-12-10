@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-10
+
+- Added: `agbox init` and each start warn when Docker Desktop shares your whole home folder with its VM, where a container that breaks out would reach it, saying which folders to share instead, and when Docker Desktop is more than 6 months old, its VM's kernel missing security fixes.
+
 ## 2026-12-08
 
 - Breaking: `agbox.yaml`'s settings are grouped under `agent`, `sandbox` and `security` (`agent.use` replaces `agents` and `default_agent`; the first agent listed is the default), and the old top-level settings are refused with their new place. The README is a short start page with the rest in documentation/, and `agbox init` shows the wordmark alone. `6818994`

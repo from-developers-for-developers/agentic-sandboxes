@@ -12,10 +12,11 @@ import subprocess
 import tarfile
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from .config import Config, ConfigError, slug
+from .config import Config, ConfigError, cache_dir, config_home, slug
 
 DEFAULT_IMAGE = "debian:bookworm-slim"
 # The approved Dockerfile's name inside the build context agbox sends.
@@ -129,7 +130,104 @@ def checks() -> list[Check]:
         )
     elif memory is not None:
         found.append(Check(True, f"{memory / 2**30:.0f} GiB of memory for containers"))
+    found += [Check(False, text) for text in desktop_warnings()]
     return found
+
+
+# Docker Desktop's settings, newest first, as (file in your home folder, key
+# of the folders its VM shares). macOS, then Linux.
+DESKTOP_SETTINGS = (
+    (
+        "Library/Group Containers/group.com.docker/settings-store.json",
+        "FilesharingDirectories",
+    ),
+    (
+        "Library/Group Containers/group.com.docker/settings.json",
+        "filesharingDirectories",
+    ),
+    (".docker/desktop/settings-store.json", "FilesharingDirectories"),
+    (".docker/desktop/settings.json", "filesharingDirectories"),
+)
+SETTINGS_MAX_BYTES = 2**20
+# Docker Desktop's VM kernel gets its security fixes with Docker Desktop's
+# updates: one built longer ago than this misses some.
+DESKTOP_MAX_AGE = timedelta(days=183)
+
+
+def desktop_warnings(
+    socket: Path | None = None, today: date | None = None
+) -> list[str]:
+    """What weakens the VM Docker Desktop puts between a container and your
+    machine: sharing your whole home folder with it, and a Docker Desktop
+    old enough for its kernel to miss security fixes. socket: the SSH
+    agent's, when the sandbox mounts one. Empty for any other engine, and
+    whatever Docker or its settings don't say."""
+    line = _checked(
+        [
+            "docker",
+            "version",
+            "--format",
+            "{{.Server.Platform.Name}}|{{.Server.BuildTime}}",
+        ]
+    )
+    if not line or not line.startswith("Docker Desktop"):
+        return []
+    # Not a tab: docker turns it into spaces.
+    name, _, built = line.rpartition("|")
+    found = []
+    home = Path.home()
+    wide = [
+        folder
+        for folder in _desktop_shares(home)
+        if Path(folder) == home or Path(folder) in home.parents
+    ]
+    if wide:
+        keep = [
+            "your projects' folders",
+            _tilde(cache_dir(), home),
+            _tilde(config_home() / "outbound", home),
+        ]
+        if socket is not None and home in socket.parents:
+            keep.append(_tilde(socket.parent, home))
+        found.append(
+            f"{name} shares {', '.join(wide)} with its VM: a container that "
+            "breaks out of agbox's sandbox could read and change your whole "
+            "home folder (~/.ssh, ~/.aws, every project). Share only "
+            f"{', '.join(keep[:-1])} and {keep[-1]} "
+            "(Settings › Resources › File sharing)"
+        )
+    try:
+        day = date.fromisoformat(built.strip()[:10])
+    except ValueError:
+        return found
+    if (today or date.today()) - day > DESKTOP_MAX_AGE:
+        found.append(
+            f"{name} was built on {day.isoformat()}, more than 6 months ago: "
+            "update it, since its VM's Linux kernel gets security fixes with it"
+        )
+    return found
+
+
+def _desktop_shares(home: Path) -> list[str]:
+    """The folders Docker Desktop's VM shares, from its settings; empty when
+    they can't be read."""
+    for name, key in DESKTOP_SETTINGS:
+        path = home / name
+        try:
+            with path.open("rb") as stream:
+                data = json.loads(stream.read(SETTINGS_MAX_BYTES + 1))
+        # RecursionError: nesting too deep for the parser; a warning never
+        # stops a start.
+        except (OSError, ValueError, RecursionError):
+            continue
+        shares = data.get(key) if isinstance(data, dict) else None
+        if isinstance(shares, list):
+            return [s for s in shares if isinstance(s, str) and s.startswith("/")]
+    return []
+
+
+def _tilde(path: Path, home: Path) -> str:
+    return f"~/{path.relative_to(home)}" if home in path.parents else str(path)
 
 
 def _checked(args: list[str]) -> str | None:
