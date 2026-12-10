@@ -11,7 +11,7 @@ what happens at a start, and where state is kept.
 - **The folder**, mounted at the same path as on your machine, so absolute
   paths into it work the same inside. Only the folder is mounted: a sibling
   (`../other-project`), or the main repository of a git worktree, is not
-  there unless you add it in `agbox.local.yaml`.
+  there unless you add it under `compose:` in `agbox.local.yaml`.
 - **Not the files you hide**: every file matching `security.hidden` appears
   empty and read-only, every matching folder appears empty (an in-memory
   folder). The real files are untouched. Matches are looked up again on each
@@ -66,7 +66,7 @@ what happens at a start, and where state is kept.
   `no-new-privileges`, so it cannot change the firewall rule. Root itself
   gets only the few capabilities setting the sandbox up takes, and a session
   opened with `docker exec` none. Started any other way than as root (a
-  `user:` in `agbox.local.yaml`), the sandbox refuses to start rather than
+  `user:` under `compose:` in `agbox.local.yaml`), the sandbox refuses to start rather than
   run without its network rules.
 - **One folder to propose in**: `/run/agbox/proposal`, the only writable
   folder of agbox's state, where the agent writes what it proposes for its
@@ -88,7 +88,8 @@ When they changed since your last approval (by you, or by anything that could
 write to the folder), agbox shows the difference and asks first; without a
 terminal it refuses until you run `agbox approve`. The approved copies are
 kept in `~/.config/agbox/`, out of the sandbox's reach, and they are what is
-used: compose gets the approved `agbox.local.yaml`, not the folder's file.
+used: compose gets the `compose:` of the approved `agbox.local.yaml`, not
+the folder's file.
 This matters because the settings decide what is hidden, what is mounted,
 and which `sandbox.host_values` commands run on your machine.
 

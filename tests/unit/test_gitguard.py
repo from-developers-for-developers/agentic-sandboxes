@@ -121,7 +121,7 @@ def test_approving_a_settings_change_does_not_approve_git(root: Path) -> None:
     config = cfg.load(root)
     approval.approve(config)
     git("-C", str(root), "config", "core.fsmonitor", "evil")
-    (root / cfg.OVERRIDE_NAME).write_text("x: 1\n")
+    (root / cfg.OVERRIDE_NAME).write_text("compose: {x-note: 1}\n")
     config = cfg.load(root)
     with mock.patch("builtins.input", return_value="y"):
         approval.check(config, interactive=True)

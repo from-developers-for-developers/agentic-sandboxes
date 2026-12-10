@@ -37,7 +37,7 @@ All under `src/agentic_sandboxes/`:
 
 | Module | Owns |
 | --- | --- |
-| `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`), finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
+| `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`); `agbox.local.yaml`'s own settings (`agent.login`, `auth`, `git`, merged over `agbox.yaml`'s) and its `compose:` section; finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
 | `errors.py` | `AgboxError`, the base of every error reported to the user, and `ConfigError`. |
 | `hidden.py` | Resolving `hidden` patterns (`.gitignore`-like) to the files and folders they match; installed code (node_modules, vendor, Python and conda environments) is not searched. |
 | `selfanalysis.py` | When the agent starts with the agbox-self-analysis skill (`assets/skills/`): on a folder's first start (to propose what is missing), after a proposal was applied (to verify it), and after its settings changed, naming the changes; what was analysed is kept in the folder's state. The agbox-setup skill, which only you start, proposes a fix for what fails; both share `assets/skills/proposal.md`. |
@@ -47,7 +47,7 @@ All under `src/agentic_sandboxes/`:
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
 | `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings (mounted, not in the image), the git identity. |
 | `docker.py` | Talking to Docker: the base image (including `sandbox.image: service:…`), networks, the services network, running containers, exposure warnings, and Docker Desktop's (file sharing that holds your home folder, an old build). |
-| `approval.py` | Approved copies of the settings, and the prompt when they changed; `risks` names what `agbox.local.yaml` takes away (`privileged`, `cap_add`, a Docker socket, host namespaces, compose's `!reset` of `cap_drop`, …) before asking; `shown` prints text the agent may have written with its control characters as visible codes. |
+| `approval.py` | Approved copies of the settings, and the prompt when they changed; `approved_override` hands compose the approved `agbox.local.yaml`'s `compose:` alone (`compose.yaml` in the store); `risks` names what that `compose:` takes away (`privileged`, `cap_add`, a Docker socket, host namespaces, compose's `!reset` of `cap_drop`, …) before asking; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
 | `outbound.py` | The outbound list on the host: defaults (and the upload hosts refused by default), per-folder and global changes, `domain:port` entries, and the effective list published for running sandboxes. |
 | `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. Listed domains on ports 443, 80 and 22 (others only as `domain:port`); on 443 the TLS ClientHello's SNI must name the domain asked for. With `agent.login: host`, a second port (127.0.0.1:3129) takes the agent's plain-HTTP API calls (`GET`/`POST`, the agent's paths only) and sends them over HTTPS to its API with the token in place of the placeholder. For remotes `git.access` gives a token, a third port (127.0.0.1:3130) takes git's smart-HTTP requests for those repositories only (`/HOST/PATH.git/info/refs`, `git-upload-pack`, `git-receive-pack`; a `host/path/*` pattern covers the repositories under the path) and sends them to the host with its token as Basic authorization; the entrypoint points those remotes' URLs there with `url.<port>.insteadOf` in the system git config, where it also writes out SSH remotes whose host is an alias of your ssh config, and sends a remote with an SSH key to a host of its own in the sandbox's ssh config (`access.py`). |
@@ -57,7 +57,7 @@ All under `src/agentic_sandboxes/`:
 | `sshagent.py` | Public keys and fingerprints, and paths refused inside the folder. |
 | `sandbox_ssh_agent.py` | The SSH agent filter inside the sandbox (standard library, Python 3.7), run as root with only `CAP_DAC_OVERRIDE`; copied into the image as `/usr/local/bin/agbox-ssh-agent`. Lists and signs with the allowed keys only. |
 | `detect.py` | What `agbox init` proposes: agents, the compose stack, secret-looking files. |
-| `wizard.py` | The questions `agbox init` asks, against a `UI` protocol; it changes nothing itself. |
+| `wizard.py` | The questions `agbox init` asks, against a `UI` protocol; it changes nothing itself. Run again where there are settings, it starts from them (`current`) and asks only about what you pick; `texts` splits the answers into `agbox.yaml` and `agbox.local.yaml`. |
 | `tui.py` | The terminal widgets the wizard uses. |
 | `credentials.py` | The agent's token for `agent.login: host`: kept in the macOS Keychain or a private file, never in the folder. |
 | `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings path. |
@@ -126,7 +126,7 @@ on every start:
 
 | File | What it is |
 | --- | --- |
-| `compose.<agent>.yaml` | The service: mounts, environment (with this terminal's `TERM`, `TERM_PROGRAM`, … when set), networks, user, capabilities, process and memory limits. `agbox.local.yaml` is merged over it. |
+| `compose.<agent>.yaml` | The service: mounts, environment (with this terminal's `TERM`, `TERM_PROGRAM`, … when set), networks, user, capabilities, process and memory limits. The `compose:` of the approved `agbox.local.yaml` is merged over it. |
 | `<agent>.Dockerfile` | The image recipe, ending in its `agbox.recipe` label. |
 | `setup.sh`, `entrypoint.sh`, `proxy.py`, `ssh_agent.py` | Copied into the image. |
 | `empty` | The empty file mounted over hidden files. |
@@ -138,7 +138,7 @@ on every start:
 | Where | What | Who may change it |
 | --- | --- | --- |
 | `~/.config/agbox/agbox.yaml` | Global settings | You (`agbox init --global`) |
-| `~/.config/agbox/approved/<hash>/` | The settings you approved, per settings folder, what git in the folder may run (`git.json`), and what the base image is built from (`build.json`) | `agbox approve`, or a confirmed prompt |
+| `~/.config/agbox/approved/<hash>/` | The settings you approved, per settings folder, what git in the folder may run (`git.json`), what the base image is built from (`build.json`), and the approved `compose:` as compose reads it (`compose.yaml`) | `agbox approve`, or a confirmed prompt |
 | `~/.config/agbox/domains/` | Outbound changes, global and per folder | `agbox allow` / `agbox deny` |
 | `~/.config/agbox/outbound/<hash>/domains` | The effective list, mounted read-only into the sandbox | agbox, at every change and start |
 | Docker volume `agbox-<folder>-<hash>_<agent>-home` (global: `agbox-global-<agent>-home`) | The agent's login and settings | The agent |

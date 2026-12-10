@@ -41,7 +41,7 @@ def test_a_change_names_the_settings_and_their_values(root: Path) -> None:
 
 def test_a_change_of_agbox_local_yaml_counts_too(root: Path) -> None:
     selfanalysis.record(cfg.load(root))
-    (root / cfg.OVERRIDE_NAME).write_text("services: {}\n")
+    (root / cfg.OVERRIDE_NAME).write_text("compose: {services: {}}\n")
     why = selfanalysis.reason(cfg.load(root))
     assert why is not None and cfg.OVERRIDE_NAME in why
 

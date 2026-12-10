@@ -42,10 +42,12 @@ changelog and in [limitations.md](limitations.md):
   every remote that gets a credential (by name, pattern or "*") is pinned
   with its URL at approval: a new or changed one asks first, also at the
   first start; `agbox init` never pins, and approves only the exact
-  agbox.yaml text it wrote, and only while the file still holds it (never
-  agbox.local.yaml, never what git would run: with no approved baseline yet,
+  text it wrote, and only while the file still holds it: agbox.yaml, and
+  agbox.local.yaml only when the `compose:` it kept means what the approved
+  copy's does (re-run to change some settings, only when every file was
+  approved); never what git would run: with no approved baseline yet,
   a folder's first start takes what git runs then as yours, as it always
-  has). Repository paths compare as git hosts compare them,
+  has. Repository paths compare as git hosts compare them,
   case-insensitively and without trailing `.git`, in agbox and the proxy
   alike. A repository whose own remote has an SSH key gets a token at the
   git port only from a route made for another of its own remotes, whose own
@@ -54,9 +56,10 @@ changelog and in [limitations.md](limitations.md):
   never reaches it. Two remotes of one repository given different tokens
   stop the start.
 - Files agbox writes into the folder from this machine (`agbox.yaml`,
-  `.gitignore`, `AGBOX-RULES.md`, the agents' instruction files) are never
-  written through a link: one there, dangling or not, is refused, and files
-  are opened with O_NOFOLLOW (new ones with O_EXCL).
+  `agbox.local.yaml`, `.gitignore`, `AGBOX-RULES.md`, the agents'
+  instruction files) are never written through a link: one there, dangling
+  or not, is refused, and files are opened with O_NOFOLLOW (new ones with
+  O_EXCL).
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`; root, while setting up, has only the capabilities that

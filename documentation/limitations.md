@@ -109,7 +109,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **Paths of yours in the folder are mounted as they are at start.** agbox
   refuses a `replace` source or `.git` part in the folder that is a link, but Docker follows links when it mounts, so an agent still running in
   another sandbox of the same folder could swap one for a link in the moment
-  between that check and the start. A bind mount you add in
+  between that check and the start. A bind mount you add under `compose:` in
   `agbox.local.yaml` with a source in the folder is not checked at all:
   mount from outside the folder.
 - **A compose service's build reads its files when it builds.** agbox

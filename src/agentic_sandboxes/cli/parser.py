@@ -14,7 +14,7 @@ agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
 agbox token [set|clear] [AGENT]  the agent's token, kept on this machine
-agbox auth [set|clear NAME]  the credentials of auth: in agbox.yaml
+agbox auth [set|clear NAME]  the credentials of auth: in your settings
 """
 
 from __future__ import annotations
@@ -71,7 +71,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         (
             "auth",
-            "the credentials of auth: in agbox.yaml: which SSH agent holds each "
+            "the credentials of auth: in your settings: which SSH agent holds each "
             "key, whether each token is stored; `set NAME` stores a token",
         ),
     ):

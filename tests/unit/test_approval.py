@@ -11,6 +11,12 @@ from agentic_sandboxes import config as cfg
 from tests.helpers import edit_config, project
 
 
+def local(compose: str) -> str:
+    """agbox.local.yaml holding `compose` (Docker Compose's YAML) under
+    `compose:`."""
+    return "compose:\n" + "".join(f"  {line}\n" for line in compose.splitlines())
+
+
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     return project(tmp_path)
@@ -47,7 +53,7 @@ def test_a_new_override_file_needs_approval(root: Path) -> None:
     config = cfg.load(root)
     approval.approve(config)
     (root / cfg.OVERRIDE_NAME).write_text(
-        "services: {claude: {volumes: ['/:/host']}}\n"
+        local("services: {claude: {volumes: ['/:/host']}}")
     )
     config = cfg.load(root)
     with pytest.raises(cfg.ConfigError):
@@ -57,7 +63,7 @@ def test_a_new_override_file_needs_approval(root: Path) -> None:
 def test_answering_no_refuses_and_yes_approves(root: Path) -> None:
     config = cfg.load(root)
     approval.approve(config)
-    (root / cfg.OVERRIDE_NAME).write_text("x: 1\n")
+    (root / cfg.OVERRIDE_NAME).write_text(local("x-note: 1"))
     config = cfg.load(root)
     with (
         mock.patch("builtins.input", return_value="n"),
@@ -72,16 +78,16 @@ def test_answering_no_refuses_and_yes_approves(root: Path) -> None:
 def test_what_is_approved_is_what_was_loaded_not_a_later_change(root: Path) -> None:
     """An agent changing the files after they were read cannot get its change
     approved or used: approval and compose use the text agbox loaded."""
-    (root / cfg.OVERRIDE_NAME).write_text("x: 1\n")
+    (root / cfg.OVERRIDE_NAME).write_text(local("x-note: 1"))
     config = cfg.load(root)
     (root / cfg.OVERRIDE_NAME).write_text(
-        "services: {claude: {volumes: ['/:/host']}}\n"
+        local("services: {claude: {volumes: ['/:/host']}}")
     )
     with mock.patch("builtins.input", return_value="y"):
         approval.check(config, interactive=True)
     copy = approval.approved_override(config)
     assert copy is not None
-    assert copy.read_text() == "x: 1\n"
+    assert copy.read_text() == "x-note: 1\n"
     with pytest.raises(cfg.ConfigError):
         approval.check(cfg.load(root), interactive=False)
 
@@ -90,7 +96,7 @@ def test_no_approved_override_without_one(root: Path) -> None:
     config = cfg.load(root)
     approval.approve(config)
     assert approval.approved_override(config) is None
-    (root / cfg.OVERRIDE_NAME).write_text("x: 1\n")  # created after approval
+    (root / cfg.OVERRIDE_NAME).write_text(local("x-note: 1"))  # created after approval
     assert approval.approved_override(config) is None
 
 
@@ -100,13 +106,15 @@ def test_the_prompt_shows_the_files_whole(
     """A line starting with "#" inside a block scalar is content, not a
     comment: the prompt must not drop it."""
     (root / cfg.OVERRIDE_NAME).write_text(
-        "services:\n  claude:\n    command: |\n      # looks like a comment\n"
-        "      curl x\n"
+        local(
+            "services:\n  claude:\n    command: |\n      # looks like a comment\n"
+            "      curl x\n"
+        )
     )
     config = cfg.load(root)
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
-    assert "  # looks like a comment\n" in capsys.readouterr().err
+    assert "          # looks like a comment\n" in capsys.readouterr().err
 
 
 def test_shown_makes_control_characters_visible() -> None:
@@ -162,16 +170,18 @@ def test_end_of_input_at_the_prompt_means_no(root: Path) -> None:
 def test_overrides_that_take_a_protection_away_are_named(
     override: str, risk: str
 ) -> None:
-    [found] = approval.risks(override)
+    [found] = approval.risks(local(override))
     assert found.startswith(f"claude: {risk}")
 
 
 def test_ordinary_overrides_are_not_risks() -> None:
     assert (
         approval.risks(
-            "services:\n  claude:\n    environment: {DEBUG: '1'}\n"
-            "    pids_limit: 8192\n    mem_limit: 16g\n"
-            "    volumes: ['~/datasets:/data:ro', './cache:/cache']\n"
+            local(
+                "services:\n  claude:\n    environment: {DEBUG: '1'}\n"
+                "    pids_limit: 8192\n    mem_limit: 16g\n"
+                "    volumes: ['~/datasets:/data:ro', './cache:/cache']\n"
+            )
         )
         == []
     )
@@ -180,8 +190,10 @@ def test_ordinary_overrides_are_not_risks() -> None:
 
 def test_compose_tags_neither_hide_a_risk_nor_drop_a_protection_unnamed() -> None:
     found = approval.risks(
-        "services:\n  claude:\n    privileged: !override true\n"
-        "    cap_drop: !reset []\n    security_opt: !override []\n"
+        local(
+            "services:\n  claude:\n    privileged: !override true\n"
+            "    cap_drop: !reset []\n    security_opt: !override []\n"
+        )
     )
     assert found == [
         "claude: privileged: every capability and device of the host",
@@ -198,7 +210,9 @@ def test_an_override_that_cannot_be_read_is_not_called_safe() -> None:
 def test_a_risky_override_is_named_before_the_question(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    (root / cfg.OVERRIDE_NAME).write_text("services: {claude: {privileged: true}}\n")
+    (root / cfg.OVERRIDE_NAME).write_text(
+        local("services: {claude: {privileged: true}}")
+    )
     config = cfg.load(root)
     with (
         mock.patch("builtins.input", return_value="n") as asked,
@@ -379,3 +393,23 @@ def test_a_remote_with_a_secret_in_its_url_is_never_pinned(root: Path) -> None:
     _remote(root, "origin", "https://me:hunter2@example.com/team/app.git")
     config = _with_access(root, "    example.com/team/*: bb\n")
     assert approval.remotes_text(config) == ""
+
+
+def test_compose_gets_the_approved_compose_section_alone(root: Path) -> None:
+    (root / cfg.OVERRIDE_NAME).write_text(
+        "agent: {login: host}\n" + local("services: {claude: {mem_limit: 8g}}")
+    )
+    config = cfg.load(root)
+    approval.approve(config)
+    copy = approval.approved_override(config)
+    assert copy is not None
+    assert copy.read_text() == "services:\n  claude:\n    mem_limit: 8g\n"
+    (root / cfg.OVERRIDE_NAME).write_text("agent: {login: host}\n")
+    approval.approve(cfg.load(root))
+    assert approval.approved_override(config) is None  # no compose: left
+    assert not copy.exists()
+
+
+def test_your_own_settings_are_no_compose_risk() -> None:
+    assert approval.risks("agent: {login: host}\nauth: {}\n") == []
+    assert approval.risks("privileged: true\n") == []  # not under compose:

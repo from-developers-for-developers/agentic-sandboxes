@@ -1,24 +1,27 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The questions `agbox init` asks in a terminal.
 
-Everything it proposes comes from detect.py; the answers become agbox.yaml.
+Everything it proposes comes from detect.py; the answers become agbox.yaml,
+and your own settings agbox.local.yaml. Run again in a folder with settings,
+it starts from them (`current`) and asks only about what you want to change.
 The wizard talks to a `UI` (tui.Terminal, or a scripted stand-in in tests);
 asking changes nothing, and `write` turns the answers into files.
 """
 
 from __future__ import annotations
 
+import copy
 import re
 import shutil
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from . import detect, gitrepos, rules, sshkeys
 from .agents import AGENTS, Agent
-from .config import DEFAULT_HIDDEN, OVERRIDE_NAME
+from .config import CONFIG_NAME, DEFAULT_HIDDEN, GLOBAL_SCOPE, OVERRIDE_NAME, Config
 from .docker import DEFAULT_IMAGE, Check
 
 # The services step's choices, in the order shown.
@@ -61,6 +64,8 @@ class Context:
     ssh_agents: Sequence[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = ()
     # The folder's git remotes, one per repository, SSH hosts resolved.
     remotes: Sequence[gitrepos.Remote] = ()
+    # Run again: the settings there are now, each step's proposal.
+    current: Answers | None = None
 
 
 Step = Callable[[UI, int, int, "Answers", Context], None]
@@ -123,8 +128,27 @@ class Answers:
     git: list[GitChoice] = field(default_factory=list)
     # What agbox.yaml gets, once the keys are ready (a new key made, a key
     # file added to the agent): see cli/initialization.py.
-    auth: dict[str, dict[str, str]] = field(default_factory=dict)
+    auth: dict[str, dict[str, Any]] = field(default_factory=dict)
     access: dict[str, str] = field(default_factory=dict)
+    # Run again: what no step asks about, kept as it was (agent.settings,
+    # agent.self_analysis, sandbox.install, sandbox.host_values,
+    # security.host_access, security.replace), and agbox.local.yaml's
+    # `compose:` as written.
+    kept: dict[str, Any] = field(default_factory=dict)
+    compose: str | None = None
+    # Your own settings (agent.login, auth, git) go to agbox.local.yaml; your
+    # global settings, or a folder that keeps them in agbox.yaml, say False.
+    local: bool = True
+
+    @property
+    def has_own(self) -> bool:
+        """Whether any of your own settings differs from the default."""
+        return bool(
+            self.agent_login != "sandbox"
+            or self.auth
+            or self.access
+            or self.git_identity
+        )
 
     def summary(self, uses_git: bool) -> list[str]:
         lines = [
@@ -170,6 +194,13 @@ class Answers:
             )
         for choice in self.git:
             lines.append(f"git        {choice.remote.name} → {choice.shown}")
+        if not self.git:
+            for remote, name in self.access.items():
+                lines.append(f"git        {remote} → auth `{name}`")
+        if self.kept.get("install"):
+            lines.append(f"install    {len(self.kept['install'])} command(s), kept")
+        if self.compose:
+            lines.append(f"compose    {OVERRIDE_NAME}'s compose:, kept")
         if self.rules:
             lines.append(f"rules      {rules.RULES_NAME}, from {', '.join(self.rules)}")
         return lines
@@ -181,11 +212,13 @@ def run(
     preselect: str | None = None,
     global_: bool = False,
     checks: Sequence[Check] = (),
+    current: Answers | None = None,
 ) -> Answers | None:
     """Propose settings from what is found, and ask each only when the user
     wants to go through them; None when the user chose not to write the
     result. global_: your default settings, for no folder in particular.
-    checks: whether Docker is ready, shown first."""
+    checks: whether Docker is ready, shown first. current: the settings there
+    are (see `current`): each kept unless the user picks it to change."""
     has_git = shutil.which("git") is not None
     in_repo = (
         not global_
@@ -213,13 +246,14 @@ def run(
         steps.append(_gitignore)
 
     ui.banner()
+    doing = "Changing" if current is not None else "Setting up"
     if global_:
         ui.write(
-            f"   Setting up {ui.bold('your global sandbox')}: for every folder "
+            f"   {doing} {ui.bold('your global sandbox')}: for every folder "
             "without its own agbox.yaml"
         )
     else:
-        ui.write(f"   Setting up a sandbox for {ui.bold(str(root))}")
+        ui.write(f"   {doing} a sandbox for {ui.bold(str(root))}")
     for check in checks:
         if check.ok:
             ui.done(check.text)
@@ -233,7 +267,10 @@ def run(
         is_global=global_,
         ssh_agents=ssh_agents,
         remotes=remotes,
+        current=current,
     )
+    if current is not None:
+        return _review(steps, ui, context, current, has_git)
     answers = _answer(steps, _Proposals(), context)
     ui.box("proposed from what is here", answers.summary(has_git))
     choice = ui.select(
@@ -252,6 +289,43 @@ def run(
     ui.box("your sandbox", answers.summary(has_git))
     if not ui.confirm("Write agbox.yaml with these settings?", True):
         return None
+    return answers
+
+
+# What each step asks about, for picking what to change.
+TITLES: dict[Step, str] = {}
+
+
+def _review(
+    steps: Sequence[Step],
+    ui: UI,
+    context: Context,
+    answers: Answers,
+    has_git: bool,
+) -> Answers | None:
+    """Settings there are: the user picks what to change, the steps for those
+    ask (each proposing what is set now), and the rest stays as it is."""
+    ui.box("set now", answers.summary(has_git))
+    answers = copy.deepcopy(answers)  # context.current stays what is set now
+    asked = [step for step in steps if step in TITLES]
+    picked = ui.checkbox([TITLES[step] for step in asked], [False] * len(asked))
+    chosen = [asked[i] for i in picked]
+    if _git_remotes in chosen:
+        # Chosen again for every remote: the credentials they had go.
+        answers.auth, answers.access = {}, {}
+    for number, step in enumerate(chosen, 1):
+        step(ui, number, len(chosen), answers, context)
+    moving = not answers.local and not context.is_global
+    if moving:
+        answers.local = ui.confirm(
+            f"Move your own settings (agent.login, auth, git) from {CONFIG_NAME} "
+            f"to {OVERRIDE_NAME}, kept out of git?",
+            True,
+        )
+    if not chosen and not (moving and answers.local):
+        return None
+    if answers.local and _gitignore in steps:
+        _gitignore(ui, 1, 1, answers, context)
     return answers
 
 
@@ -329,13 +403,19 @@ def _identity(
     else:
         options = ["From git at every start  none is set yet; commits need one"]
     options.append("Custom  a name and email just for the agent's commits")
-    if ui.select(options, 0) == len(options) - 1:
-        custom_name = ui.text("Name", f"{name} (agent)" if name else "Agent")
-        custom_email = ui.text("Email", email or "")
+    now = context.current.git_identity if context.current else {}
+    if ui.select(options, 1 if now else 0) == len(options) - 1:
+        custom_name = ui.text(
+            "Name", now.get("name") or (f"{name} (agent)" if name else "Agent")
+        )
+        custom_email = ui.text("Email", now.get("email") or email or "")
         answers.git_identity = {
             k: v for k, v in (("name", custom_name), ("email", custom_email)) if v
         }
-        ui.note("Kept in agbox.yaml; if you commit that file, others see it too.")
+        if not answers.local:
+            ui.note("Kept in agbox.yaml; if you commit that file, others see it too.")
+    else:
+        answers.git_identity = {}
 
 
 def _agents(
@@ -360,7 +440,10 @@ def _agents(
         )
     wanted = context.preselect
     checked = [
-        name == wanted or (not wanted and bool(found.get(name))) for name in names
+        name == wanted
+        or (context.current is not None and name in context.current.agents)
+        or (not wanted and not context.current and bool(found.get(name)))
+        for name in names
     ]
     if not any(checked):
         checked[0] = True
@@ -386,6 +469,8 @@ def _login(ui: UI, number: int, total: int, answers: Answers, context: Context) 
         "to the agent's API calls, so the agent can use it but never take it.",
     )
     here = _can_make_token(proxied)
+    if context.current is not None:
+        here = context.current.agent_login == "host"
     choice = ui.select(
         [
             "On this machine  a long-lived token from `claude setup-token`"
@@ -431,11 +516,15 @@ def _base(ui: UI, number: int, total: int, answers: Answers, context: Context) -
     values.append(None)
     if not app:
         default = len(options) - 1
+    now = context.current.image if context.current else None
+    if context.current is not None:
+        default = values.index(now if now in values else "custom" if now else None)
     choice = values[ui.select(options, default)]
     if choice == "custom":
         while True:
             choice = ui.text(
-                "Image or Dockerfile (e.g. python:3.12-slim, ./docker/Dockerfile)"
+                "Image or Dockerfile (e.g. python:3.12-slim, ./docker/Dockerfile)",
+                now if now and now not in values else "",
             )
             if choice:
                 break
@@ -455,6 +544,16 @@ def _services(
     )
     assert compose is not None  # the step runs only when compose has services
     networks = compose.networks
+    now = context.current
+    default = PICK_SERVICES
+    if now is not None:
+        default = (
+            WHOLE_NETWORK
+            if now.network
+            else PICK_SERVICES
+            if now.services
+            else NO_SERVICES
+        )
     how = ui.select(
         [
             "Only the services I pick  recommended",
@@ -462,8 +561,9 @@ def _services(
             f"{'`' + networks[0] + '`' if len(networks) == 1 else 'it'}",
             "None",
         ],
-        0,
+        default,
     )
+    answers.services, answers.network = [], None
     if how == NO_SERVICES:
         return
     if how == WHOLE_NETWORK:
@@ -486,7 +586,9 @@ def _services(
         if service.sees_folder:
             label += "  ⚠ mounts this folder"
         labels.append(label)
-        checked.append(service.is_data)
+        checked.append(
+            service.name in now.services if now is not None else service.is_data
+        )
     answers.services = [compose.services[i].name for i in ui.checkbox(labels, checked)]
 
 
@@ -503,8 +605,10 @@ def _internet(
         "agent can read any page, and send what it sees anywhere. Services and web\n"
         "search work either way.",
     )
+    now = context.current
     choice = ui.select(
-        ["Strict  only listed domains  recommended", "Open  the whole internet"], 0
+        ["Strict  only listed domains  recommended", "Open  the whole internet"],
+        1 if now is not None and now.outbound == "open" else 0,
     )
     answers.outbound = "open" if choice == 1 else "strict"
 
@@ -535,6 +639,13 @@ def _git_remotes(
         "either. A token goes to its remote's repository alone; an SSH key can\n"
         "sign for any host the sandbox reaches, so give each project its own.",
     )
+    now = context.current.access if context.current else {}
+    if now:
+        ui.note(
+            "Set now: "
+            + ", ".join(f"{remote} → auth `{name}`" for remote, name in now.items())
+            + "; what you choose here replaces it."
+        )
     choices = [_proposed(remote, context) for remote in context.remotes]
     while True:
         for choice in choices:
@@ -695,10 +806,17 @@ def _hidden(
                 shown.append("…")
             found = f"  found {', '.join(shown)}"
         labels.append(f"{secret.pattern}  {secret.reason}{found}")
-    chosen = ui.checkbox(labels, [s.checked for s in candidates])
+    now = context.current
+    checked = [
+        s.pattern in now.hidden if now is not None else s.checked for s in candidates
+    ]
+    chosen = ui.checkbox(labels, checked)
     hidden = [candidates[i].pattern for i in chosen]
+    others = [p for p in now.hidden if p not in hidden] if now is not None else []
+    others = [p for p in others if all(p != c.pattern for c in candidates)]
     extra = ui.text(
-        "More patterns, comma-separated (e.g. storage/app/private/, *.p8)", ""
+        "More patterns, comma-separated (e.g. storage/app/private/, *.p8)",
+        ", ".join(others),
     )
     for pattern in (p.strip() for p in extra.split(",")):
         if pattern and pattern not in hidden:
@@ -742,29 +860,100 @@ def _gitignore(
     answers.gitignore = ui.confirm(f"Add {OVERRIDE_NAME} to .gitignore?", True)
 
 
-def write(root: Path, answers: Answers) -> str:
-    """agbox.yaml from the answers, and the .gitignore line if wanted; returns
-    the agbox.yaml text written."""
+def current(config: Config) -> Answers:
+    """Answers that write `config`'s settings back as they are: what `run`
+    starts from in a folder (or your global settings) that has them."""
+    from .config import compose_section, has_own
+
+    scope = GLOBAL_SCOPE if config.is_global else config.folder_id
+    auth: dict[str, dict[str, Any]] = {}
+    for name, entry in config.auth.items():
+        if entry.scope != scope:
+            continue  # your global settings' own, under the folder's
+        if entry.token:
+            auth[name] = {"token": "stored"}
+        elif entry.agent:
+            auth[name] = {"ssh": {"key": entry.ssh, "agent": entry.agent}}
+        else:
+            auth[name] = {"ssh": entry.ssh}
+    return Answers(
+        agents=list(config.agents),
+        image=config.image,
+        services=list(config.services),
+        network=config.network,
+        hidden=list(config.hidden),
+        git_identity=dict(config.git_identity),
+        outbound=config.outbound,
+        agent_login=config.agent_login,
+        auth=auth,
+        access=dict(config.git_access),
+        kept={
+            "agent_settings": config.agent_settings,
+            "self_analysis": config.self_analysis,
+            "install": list(config.install),
+            "host_values": dict(config.host_values),
+            "host_access": config.host_access,
+            "replace": dict(config.replace),
+        },
+        compose=compose_section(config.texts.get(OVERRIDE_NAME)),
+        local=not config.is_global and not has_own(config.texts.get(CONFIG_NAME)),
+    )
+
+
+def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
+    """The files the answers make, by name: agbox.yaml, and agbox.local.yaml
+    (None: not written) with your own settings and the kept `compose:`."""
     from . import config
 
-    text = config.create(
-        root,
+    local = answers.local and not global_
+    own: dict[str, Any] = {
+        "agent_login": answers.agent_login,
+        "auth": answers.auth,
+        "access": answers.access,
+        "git_identity": answers.git_identity,
+    }
+    shared = config.render(
         answers.agents,
         image=answers.image,
         services=answers.services,
         network=answers.network,
         hidden=answers.hidden,
-        git_identity=answers.git_identity,
         outbound=answers.outbound,
-        agent_login=answers.agent_login,
-        auth=answers.auth,
-        access=answers.access,
+        shared=local,
+        **({} if local else own),
+        **answers.kept,
     )
+    if global_ and not answers.compose:
+        return {CONFIG_NAME: shared, OVERRIDE_NAME: None}
+    if local and (answers.has_own or answers.compose):
+        mine = config.render_local(**own, compose=answers.compose)
+    elif answers.compose:
+        mine = config.render_local(compose=answers.compose, own=False)
+    else:
+        mine = None
+    return {CONFIG_NAME: shared, OVERRIDE_NAME: mine}
+
+
+def write(root: Path, answers: Answers, global_: bool = False) -> dict[str, str]:
+    """The files from the answers (see `texts`), the .gitignore line if
+    wanted and the agent rules; returns each file written, by name."""
+    from . import config
+
+    written = {k: v for k, v in texts(answers, global_).items() if v is not None}
+    if OVERRIDE_NAME in written:
+        kept = config.compose_part(written[OVERRIDE_NAME])
+        if kept != config.compose_part(answers.compose and f"{answers.compose}\n"):
+            raise config.ConfigError(
+                f"{OVERRIDE_NAME}: its compose: could not be kept as it was; "
+                "nothing was written"
+            )
+        config.write_in_folder(root / OVERRIDE_NAME, written[OVERRIDE_NAME])
+    config.write_in_folder(root / CONFIG_NAME, written[CONFIG_NAME])
     if answers.gitignore:
         add_to_gitignore(root)
     if answers.rules:
         rules.add(root, answers.agents)
-    return text
+    return written
 
 
 def add_to_gitignore(root: Path) -> None:
@@ -791,3 +980,17 @@ def _git(root: Path, *args: str, ok_codes: tuple[int, ...] = (0,)) -> str | None
     except OSError:
         return None
     return result.stdout.strip() if result.returncode in ok_codes else None
+
+
+TITLES.update(
+    {
+        _identity: "Git identity  the name and email on the agent's commits",
+        _agents: "Agents",
+        _login: "Login  where the agent's login is kept",
+        _base: "Base image",
+        _services: "Services  what it reaches in your compose stack",
+        _internet: "Internet  strict or open",
+        _git_remotes: "Git remotes  credentials for fetching and pushing",
+        _hidden: "Hidden files",
+    }
+)

@@ -85,7 +85,7 @@ named after the folder and a hash of its path. The container drops every
 capability but the few its setup as root takes (switching user, and
 `NET_ADMIN` for the firewall rules, with the proxy or the SSH agent filter
 changing folder owners); the agent and a `docker exec` session as `agent`
-get none. Settings in `agbox.local.yaml` that take a protection away
+get none. Compose settings in `agbox.local.yaml` that take a protection away
 (`privileged`, `cap_add`, the Docker socket, host namespaces, …) are named
 when you approve them.
 

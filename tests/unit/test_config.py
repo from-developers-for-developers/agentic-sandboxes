@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest import mock
 
@@ -222,3 +223,97 @@ def test_add_agent_edits_only_the_agents_own_use_line(root: Path) -> None:
     text = (root / cfg.CONFIG_NAME).read_text()
     assert "      use: [x]\n" in text
     assert "\n  use: [claude, codex]\n" in text
+
+
+def test_your_own_settings_in_agbox_local_yaml_win_one_by_one(root: Path) -> None:
+    edit_config(root, "auth: {}\n", "auth:\n  deploy:\n    token: stored\n")
+    edit_config(root, "  access: {}\n", "  access:\n    origin: deploy\n")
+    (root / cfg.OVERRIDE_NAME).write_text(
+        "agent:\n  login: host\n"
+        "auth:\n  deploy:\n    ssh: ~/.ssh/mine.pub\n"
+        "git:\n  identity: {email: me@example.com}\n"
+        "  access: {upstream: deploy}\n"
+        "compose:\n  services: {claude: {mem_limit: 8g}}\n"
+    )
+    config = cfg.load(root)
+    assert config.agent_login == "host"
+    assert config.auth["deploy"].ssh == "~/.ssh/mine.pub"  # yours, by name
+    assert config.git_access == {"origin": "deploy", "upstream": "deploy"}
+    assert config.git_identity == {"email": "me@example.com"}
+
+
+def test_a_shared_agbox_yaml_may_name_a_credential_only_yours_has(
+    tmp_path: Path,
+) -> None:
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    text = cfg.create(root, "claude")
+    assert "auth:" not in text and "login:" not in text  # shared: none of yours
+    edit_config(
+        root,
+        "  replace: {}\n",
+        "  replace: {}\n\ngit:\n  access:\n    origin: deploy\n",
+    )
+    with pytest.raises(cfg.ConfigError, match="doesn't have"):
+        cfg.load(root)
+    (root / cfg.OVERRIDE_NAME).write_text("auth:\n  deploy:\n    token: stored\n")
+    assert cfg.load(root).git_access == {"origin": "deploy"}
+
+
+@pytest.mark.parametrize(
+    ("local", "message"),
+    [
+        ("services:\n  claude: {mem_limit: 8g}\n", "now go under `compose:`"),
+        ("sandbox:\n  image: x\n", "sandbox.image belong(s) in agbox.yaml"),
+        ("agent:\n  use: [claude]\n", "agent.use belong(s) in agbox.yaml"),
+        ("compose: [1]\n", "must be a mapping"),
+        ("imgae: x\n", "unknown setting"),
+    ],
+)
+def test_agbox_local_yaml_holds_only_your_own_settings_and_compose(
+    root: Path, local: str, message: str
+) -> None:
+    (root / cfg.OVERRIDE_NAME).write_text(local)
+    with pytest.raises(cfg.ConfigError, match=re.escape(message)):
+        cfg.load(root)
+
+
+def test_compose_part_keeps_compose_tags() -> None:
+    text = (
+        "agent: {login: host}\n"
+        "compose:\n  services:\n    claude:\n      cap_drop: !reset []\n"
+        "      ports: !override ['80:80']\n"
+    )
+    part = cfg.compose_part(text)
+    assert part is not None
+    assert "cap_drop: !reset []" in part and "!override" in part
+    assert "login" not in part
+    assert cfg.compose_part("agent: {login: host}\n") is None
+
+
+def test_init_keeps_the_compose_section_as_written() -> None:
+    text = (
+        "auth: {}\ncompose:\n  # mine\n  services: {claude: {mem_limit: 8g}}\n\n# end\n"
+    )
+    assert cfg.compose_section(text) == (
+        "compose:\n  # mine\n  services: {claude: {mem_limit: 8g}}"
+    )
+    old = "services:\n  claude:\n    mem_limit: 8g\n"  # from before compose:
+    assert cfg.compose_section(old) == (
+        "compose:\n  services:\n    claude:\n      mem_limit: 8g"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A `compose:` line inside a quoted string: the file has no compose.
+        'git:\n  identity:\n    name: "a\ncompose:\n  services:\n'
+        '    claude:\n      privileged: true\n#"\n',
+        # A compose the cut can't see.
+        "{compose: {services: {claude: {privileged: true}}}}\n",
+    ],
+)
+def test_init_never_keeps_a_compose_section_the_file_does_not_mean(text: str) -> None:
+    with pytest.raises(cfg.ConfigError, match="can't be kept"):
+        cfg.compose_section(text)

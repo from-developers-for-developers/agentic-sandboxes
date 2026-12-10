@@ -66,7 +66,10 @@ minute or two).
     ○ Cancel  write nothing
 ```
 
-It writes `agbox.yaml`, with a comment on every setting; commit it.
+It writes `agbox.yaml`, with a comment on every setting; commit it. Your
+own settings (the login, credentials, git identity) go to `agbox.local.yaml`,
+kept out of git. Run `agbox init` again to change some settings: it proposes
+what is set and keeps the rest.
 `agbox init --global` instead sets up one sandbox for every folder without
 its own settings.
 
@@ -94,7 +97,6 @@ Later, `/agbox-setup` in the agent does the same for whatever is missing.
 ```yaml
 agent:
   use: [claude]               # the agents this folder may run; the first is the default
-  login: host                 # the agent's login stays on this machine
 sandbox:
   image: service:app          # build on what the compose service `app` uses
   install:                    # commands run as root while the image is built
@@ -109,12 +111,23 @@ security:
     - secrets/
   replace:                    # shown in place of the real file, read-only
     .env: .env.agbox          # a .env with local values only
+```
+
+And your own `agbox.local.yaml`, kept out of git:
+
+```yaml
+agent:
+  login: host                 # the agent's login stays on this machine
 auth:                         # credentials, by a name of your choice
   deploy:
     ssh: ~/.ssh/shop_deploy.pub   # a key your SSH agent holds; it never enters
 git:
   access:                     # which credential each remote uses
     origin: deploy
+compose:                      # plain Docker Compose, merged over the sandbox's
+  services:
+    claude:
+      mem_limit: 8g
 ```
 
 Every setting is in [configuration.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/configuration.md); git

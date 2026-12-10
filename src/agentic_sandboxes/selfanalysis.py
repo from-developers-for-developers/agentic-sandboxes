@@ -18,7 +18,15 @@ from typing import Any
 
 import yaml
 
-from .config import CONFIG_NAME, MOVED, OVERRIDE_NAME, Config, flatten
+from .config import (
+    CONFIG_NAME,
+    MOVED,
+    OVERRIDE_NAME,
+    Config,
+    compose_part,
+    flatten,
+    own_settings,
+)
 
 SKILL = "agbox-self-analysis"
 STATE_NAME = "analysed.json"
@@ -35,7 +43,10 @@ def _settings(config: Config) -> dict[str, Any]:
     raw = yaml.safe_load(config.texts.get(CONFIG_NAME) or "") or {}
     data = flatten(raw, Path(CONFIG_NAME)) if isinstance(raw, dict) else {}
     data.pop("agent.self_analysis", None)
-    data[OVERRIDE_NAME] = config.texts.get(OVERRIDE_NAME)
+    local = config.texts.get(OVERRIDE_NAME)
+    for key, value in own_settings(local, Path(OVERRIDE_NAME)).items():
+        data[f"{OVERRIDE_NAME}: {key}"] = value
+    data[OVERRIDE_NAME] = compose_part(local)
     # As JSON keeps it, so a saved copy compares equal (YAML has dates).
     normal: dict[str, Any] = json.loads(json.dumps(data, default=str))
     return normal
@@ -63,7 +74,7 @@ def reason(config: Config) -> str | None:
         if last.get(key) == now.get(key):
             continue
         if key == OVERRIDE_NAME:
-            changed.append(f"{OVERRIDE_NAME} (plain Docker Compose) changed")
+            changed.append(f"{OVERRIDE_NAME}'s compose: (plain Docker Compose) changed")
         else:
             changed.append(f"{key}: {_show(last.get(key))} -> {_show(now.get(key))}")
     if not changed:

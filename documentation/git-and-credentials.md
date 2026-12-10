@@ -10,7 +10,10 @@ your machine).
 ## Credentials
 
 To fetch and push, a remote needs a credential. `auth:` names each one;
-`git.access` says which remote uses which:
+`git.access` says which remote uses which. Both are your own: `agbox init`
+writes them to `agbox.local.yaml`, kept out of git, where they win over
+`agbox.yaml`'s (a shared `agbox.yaml` can name `origin: deploy`, and each of
+you say which key `deploy` is):
 
 ```yaml
 auth:

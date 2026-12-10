@@ -88,7 +88,9 @@ setting does:
 - Domains: on the outbound list, on the user's machine (`agbox allow
   DOMAIN`).
 - Anything else Docker Compose can do (environment variables, extra mounts)
-  goes in `agbox.local.yaml`, under `services:` and `claude:`.
+  goes under `compose:` in `agbox.local.yaml` (e.g. `compose: {services:
+  {claude: …}}`), the file that also holds the user's own settings (`auth`,
+  `git`, `agent.login`).
 
 @PROPOSAL_FORMAT@
 

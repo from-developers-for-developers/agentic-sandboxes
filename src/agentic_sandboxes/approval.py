@@ -9,8 +9,9 @@ config directory, where the sandbox cannot reach them.
 
 What is compared and stored is the text the settings were loaded from
 (Config.texts), never a second read of the files: an agent changing them in
-between cannot get unapproved settings used. Compose is given the approved
-copy of agbox.local.yaml (approved_override), not the folder's file.
+between cannot get unapproved settings used. Compose is given the `compose:`
+of the approved copy of agbox.local.yaml (approved_override), never the
+folder's file.
 """
 
 from __future__ import annotations
@@ -24,13 +25,25 @@ from typing import TYPE_CHECKING, Any
 
 import yaml
 
-from .config import CONFIG_NAME, OVERRIDE_NAME, Config, ConfigError, config_home
+from .config import (
+    COMPOSE_KEY,
+    CONFIG_NAME,
+    OVERRIDE_NAME,
+    Config,
+    ConfigError,
+    compose_node,
+    compose_part,
+    config_home,
+)
 
 if TYPE_CHECKING:
     from .gitrepos import Remote
 
 FILES = (CONFIG_NAME, OVERRIDE_NAME)
-# Container settings in agbox.local.yaml that take a protection away.
+# The approved `compose:` of agbox.local.yaml, as compose reads it.
+APPROVED_COMPOSE = "compose.yaml"
+# Container settings in agbox.local.yaml's `compose:` that take a protection
+# away.
 HOST_NAMESPACES = ("network_mode", "pid", "ipc", "userns_mode", "uts", "cgroup")
 # Lists of agbox's own protections: compose's `!reset` or `!override` tags
 # on them drop what agbox set (cap_drop ALL, no-new-privileges).
@@ -49,14 +62,26 @@ def store(config: Config) -> Path:
 
 def approved_settings(config: Config) -> str | None:
     """The approved text of agbox.yaml; None before the first approval."""
-    path = store(config) / CONFIG_NAME
-    return path.read_text(encoding="utf-8") if path.is_file() else None
+    return approved_text(config, CONFIG_NAME)
 
 
 def approved_override(config: Config) -> Path | None:
-    """The approved copy of agbox.local.yaml, for compose; None without one."""
-    path = store(config) / OVERRIDE_NAME
-    return path if path.is_file() else None
+    """The `compose:` of the approved copy of agbox.local.yaml, as a file for
+    compose; None without one."""
+    folder = store(config)
+    path = folder / OVERRIDE_NAME
+    if not path.is_file():
+        return None
+    try:
+        text = compose_part(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as error:
+        raise ConfigError(f"{OVERRIDE_NAME} (approved): {error}") from None
+    target = folder / APPROVED_COMPOSE
+    if text is None:
+        target.unlink(missing_ok=True)
+        return None
+    target.write_text(text, encoding="utf-8")
+    return target
 
 
 def check(
@@ -155,14 +180,15 @@ def _confirm_risks(override: str | None, interactive: bool | None) -> None:
 
 
 def risks(text: str | None) -> list[str]:
-    """What agbox.local.yaml (its text) does that takes a protection of the
-    sandbox away, in words, one entry each."""
+    """What agbox.local.yaml (its text) does in its `compose:` that takes a
+    protection of the sandbox away, in words, one entry each."""
     try:
-        node = yaml.compose(text or "", Loader=_ComposeLoader)
+        node = compose_node(text)
         data = yaml.load(text or "", Loader=_ComposeLoader)
     except yaml.YAMLError as error:
         # Fail closed: what can't be read here can't be said to be safe.
         return [f"{OVERRIDE_NAME} could not be checked ({error.__class__.__name__})"]
+    data = data.get(COMPOSE_KEY) if isinstance(data, dict) else None
     services = data.get("services") if isinstance(data, dict) else None
     if not isinstance(services, dict):
         return []
@@ -321,18 +347,19 @@ def approve(
             target.write_text(text, encoding="utf-8")
 
 
-def approve_written(config: Config, written: str) -> bool:
-    """`agbox init`: approve exactly the agbox.yaml text it wrote, `written`,
-    and only while the file still holds it (changed since, by anyone: nothing
-    is approved, and the next start shows it and asks). Never
-    agbox.local.yaml (whatever is there was not written by init, and the next
-    start shows it and asks, with its risks), never the remotes (the next
-    start shows those that get a credential). What git would run is not
-    approved either: an approved baseline stays, and the next start asks about
-    anything new; with none yet (a folder's first start), that start takes
-    what git runs then as yours, as it always has. Returns whether it
-    approved."""
-    path = config.config_dir / CONFIG_NAME
+def approve_written(config: Config, written: str, name: str = CONFIG_NAME) -> bool:
+    """`agbox init`: approve exactly the text it wrote to `name` (agbox.yaml,
+    or agbox.local.yaml), `written`, and only while the file still holds it
+    (changed since, by anyone: nothing is approved, and the next start shows
+    it and asks). The caller approves only what it wrote from what is
+    approved or chosen by you: a kept part (agbox.local.yaml's `compose:`,
+    say) that wasn't approved is shown and asked about at the next start,
+    with its risks. Never the remotes (the next start shows those that get a
+    credential). What git would run is not approved either: an approved
+    baseline stays, and the next start asks about anything new; with none yet
+    (a folder's first start), that start takes what git runs then as yours,
+    as it always has. Returns whether it approved."""
+    path = config.config_dir / name
     try:
         on_disk = path.read_text(encoding="utf-8") if not path.is_symlink() else None
     except OSError:
@@ -342,8 +369,19 @@ def approve_written(config: Config, written: str) -> bool:
     folder = store(config)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "path").write_text(str(config.config_dir) + "\n", encoding="utf-8")
-    (folder / CONFIG_NAME).write_text(written, encoding="utf-8")
+    (folder / name).write_text(written, encoding="utf-8")
     return True
+
+
+def approved_text(config: Config, name: str) -> str | None:
+    """The approved text of one settings file; None if there is none."""
+    path = store(config) / name
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
+def is_approved(config: Config) -> bool:
+    """Whether the settings as loaded are the approved ones, every file."""
+    return _settings_approved(config)
 
 
 def _current(config: Config) -> dict[str, str | None]:

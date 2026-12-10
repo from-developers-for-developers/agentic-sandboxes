@@ -5,7 +5,8 @@ cache, outside the folder, where the agent can neither change them nor turn
 them into links to files on this machine).
 
 The compose file is rewritten on every start so the hidden paths always match
-the config; customize through agbox.local.yaml instead of editing them.
+the config; customize through `compose:` in agbox.local.yaml instead of
+editing them.
 """
 
 from __future__ import annotations
@@ -558,7 +559,8 @@ def compose_yaml(
     service = {
         "build": {
             # Absolute: compose runs with the settings folder as its project
-            # directory (relative paths in agbox.local.yaml resolve from there).
+            # directory (relative paths in agbox.local.yaml's compose: resolve
+            # from there).
             "context": str(config.state_dir),
             "dockerfile": f"{agent.name}.Dockerfile",
             "args": {"AGBOX_UID": str(os.getuid()), "AGBOX_GID": str(os.getgid())},
@@ -577,7 +579,7 @@ def compose_yaml(
         "cap_drop": ["ALL"],
         "cap_add": capabilities(config, git),
         # Enough for any build or test run; stops a fork bomb from freezing
-        # Docker's VM (or a Linux host). Raise it in agbox.local.yaml.
+        # Docker's VM (or a Linux host). Raise it under `compose:` in agbox.local.yaml.
         "pids_limit": PIDS_LIMIT,
         "environment": environment,
         "volumes": volumes,
@@ -598,7 +600,7 @@ def compose_yaml(
             }
         )
     if memory:
-        # Raise it with mem_limit in agbox.local.yaml.
+        # Raise it with mem_limit under `compose:` in agbox.local.yaml.
         service["mem_limit"] = f"{int(memory * MEMORY_SHARE) // 2**20}m"
 
     document = {

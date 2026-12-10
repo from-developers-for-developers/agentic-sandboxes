@@ -257,8 +257,8 @@ if [ "$(id -u)" = 0 ]; then
     --inh-caps=-all --bounding-set=-all \
     -- /usr/local/bin/agbox-entrypoint "$@"
 fi
-# Fail closed: started as another user (say, `user:` in agbox.local.yaml), the
-# network rules and the proxy above were never set up.
+# Fail closed: started as another user (say, `user:` under `compose:` in
+# agbox.local.yaml), the network rules and the proxy above were never set up.
 if [ "${AGBOX_SET_UP:-}" != 1 ]; then
   echo "agbox: the sandbox must start as root to set up its network; not starting" >&2
   exit 1

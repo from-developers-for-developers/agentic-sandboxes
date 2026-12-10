@@ -2,8 +2,10 @@
 
 A folder's settings are `agbox.yaml` in it (or in a parent folder); without
 one, `agbox` uses your global settings, `~/.config/agbox/agbox.yaml`.
-`agbox init` writes either, with a comment on every setting. Anything else
-Docker Compose can do goes in `agbox.local.yaml` (see the end of this page).
+`agbox init` writes either, with a comment on every setting. `agbox.yaml`
+is shared: commit it. Your own settings (`agent.login`, `auth`, `git`) and
+anything else Docker Compose can do go in `agbox.local.yaml`, kept out of
+git (see the end of this page).
 
 ## Setting a folder up
 
@@ -39,13 +41,29 @@ what it proposes from what it found, to take with one key or go through:
   sandbox's limits hold without it;
 - **.gitignore**: whether to add `agbox.local.yaml`.
 
-Without a terminal, or with `agbox init --yes`, it writes the defaults
-without asking.
+In a folder, the shared settings go to `agbox.yaml` and yours (login,
+credentials, git identity, which remote uses which credential) to
+`agbox.local.yaml`. Without a terminal, or with `agbox init --yes`, it writes
+the defaults without asking.
+
+### Changing the settings later
+
+Run `agbox init` again where there are settings. It asks whether to change
+some, start over or keep them. To change some, it shows what is set now and
+you tick what to change; each of those questions proposes what is set, and
+everything else stays as it is, including what no question covers
+(`sandbox.install`, `host_values`, `replace`, `agent.settings`, the
+`compose:` section). It shows the changes to each file before writing them.
+When your own settings are still in `agbox.yaml`, it offers to move them to
+`agbox.local.yaml`. Starting over keeps the `compose:` section too. What it
+writes is approved when the settings it started from were approved; else the
+next start shows the change and asks, as for any change.
 
 ### One sandbox for every folder
 
 `agbox init --global` asks the same questions (minus the project ones:
-services, .gitignore) and keeps the answers in `~/.config/agbox/agbox.yaml`.
+services, .gitignore) and keeps the answers, yours included, in
+`~/.config/agbox/agbox.yaml`.
 From then on, `agbox` in any folder without its own `agbox.yaml` starts the
 agent there, with that folder as its sandbox:
 
@@ -211,8 +229,8 @@ environments) is not searched; list one (`.venv/`) to hide it whole.
 a case-insensitive disk.
 
 `security.replace` wins over `hidden` for the same path, so keep `.env` in
-`hidden` as the fallback. Prefer it to passing values with `env_file:` in
-`agbox.local.yaml`: real environment variables beat what frameworks load from
+`hidden` as the fallback. Prefer it to passing values with `env_file:` under
+`compose:` in `agbox.local.yaml`: real environment variables beat what frameworks load from
 files, so a test run could pick up your development database instead of the
 test one.
 
@@ -260,31 +278,52 @@ reports. `agent.self_analysis: false` turns the automatic runs off. They
 never run when you start the agent with arguments of your own
 (`agbox agent -- …`).
 
-## agbox.local.yaml: everything else
+## agbox.local.yaml: your own settings, and everything else
 
-Everything else is plain Docker Compose. Put it in `agbox.local.yaml`
-(personal, keep it out of git; commit `agbox.yaml`) next to `agbox.yaml`: it
-is merged over the generated file on every run. Relative paths in it resolve
-from the folder it is in. With global settings, it is
-`~/.config/agbox/agbox.local.yaml`. Like `agbox.yaml`, it is used only as you
-approved it, and `${VAR}` in it takes values from your shell environment
-only, not from the folder's `.env`.
+`agbox.local.yaml`, next to `agbox.yaml`, is yours: keep it out of git
+(`agbox init` offers the `.gitignore` line). It holds:
 
-Settings there that take a protection away (`privileged`, `cap_add`, the
+- your own settings, in `agbox.yaml`'s format: `agent.login`, `auth` and
+  `git` (`identity`, `access`). They win over `agbox.yaml`'s one by one: a
+  credential by its name, a remote's credential by the remote, each of
+  `git.identity`'s fields. So a shared `agbox.yaml` can say `origin: deploy`
+  in `git.access` while each of you says in `agbox.local.yaml` which key
+  `deploy` is. Any other agbox setting is refused there: it belongs in
+  `agbox.yaml`;
+- under `compose:`, plain Docker Compose, merged over the generated file on
+  every run. Relative paths in it resolve from the folder.
+
+With global settings, it is `~/.config/agbox/agbox.local.yaml`. Like
+`agbox.yaml`, it is used only as you approved it, and `${VAR}` under
+`compose:` takes values from your shell environment only, not from the
+folder's `.env`. A file from before `compose:` (compose's `services:` at its
+top) is refused with what to change; `agbox init` moves it under `compose:`
+for you.
+
+Compose settings that take a protection away (`privileged`, `cap_add`, the
 Docker socket, `network_mode: host`, `user`, `entrypoint`, an `AGBOX_`
 variable, …) are named when you approve them, and the question says so.
 
 ```yaml
-services:
-  claude:
-    environment:
-      APP_ENV: testing
-    mem_limit: 16g      # more than three quarters of Docker's memory
-    volumes:
-      - type: bind
-        source: /Users/me/Projects/shared-lib
-        target: /Users/me/Projects/shared-lib
-        read_only: true
+agent:
+  login: host
+auth:
+  deploy:
+    ssh: ~/.ssh/app_deploy.pub
+git:
+  access:
+    origin: deploy
+compose:
+  services:
+    claude:
+      environment:
+        APP_ENV: testing
+      mem_limit: 16g      # more than three quarters of Docker's memory
+      volumes:
+        - type: bind
+          source: /Users/me/Projects/shared-lib
+          target: /Users/me/Projects/shared-lib
+          read_only: true
 ```
 
 ## Your project's scripts

@@ -18,10 +18,11 @@ def touch(root: Path, rel: str, text: str = "x") -> Path:
 
 
 def project(tmp_path: Path, name: str = "project") -> Path:
-    """A folder with fresh agbox.yaml for Claude."""
+    """A folder with fresh agbox.yaml for Claude, with every setting in it
+    (your own ones too, as a folder without agbox.local.yaml has them)."""
     root = (tmp_path / name).resolve()
     root.mkdir()
-    cfg.create(root, "claude")
+    cfg.create(root, "claude", shared=False)
     return root
 
 

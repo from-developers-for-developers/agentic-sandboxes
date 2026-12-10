@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""agbox.yaml: only what is needed to bootstrap the sandbox.
+"""agbox.yaml: only what is needed to bootstrap the sandbox, shared by
+everyone who works in the folder.
 
-Anything else is plain Docker Compose and belongs in agbox.local.yaml.
+agbox.local.yaml holds your own settings (agent.login, auth, git), which win
+over agbox.yaml's, and, under `compose:`, plain Docker Compose additions.
 """
 
 from __future__ import annotations
@@ -31,6 +33,13 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "security": ("outbound", "host_access", "hidden", "replace"),
 }
 KEYS = (*GROUPS, "auth", "git")
+# What agbox.local.yaml holds besides `compose:`: your own settings, which
+# win over agbox.yaml's.
+OWN = ("agent.login", "auth", "git")
+COMPOSE_KEY = "compose"
+# Docker Compose's own top-level keys: at the top of agbox.local.yaml, they
+# are from before its `compose:`.
+COMPOSE_TOP = ("services", "networks", "volumes", "configs", "secrets", "include")
 # Settings that were top-level before the groups: where each lives now.
 MOVED = {
     "agents": "agent.use",
@@ -89,26 +98,14 @@ LOGIN_HOST = "host"
 
 TEMPLATE = """\
 # agbox: what the agent's sandbox gets. Only this folder is mounted into it.
-# Anything else is plain Docker Compose: put it in agbox.local.yaml, your
-# personal additions, kept out of git (relative paths there resolve from this
-# folder), such as a higher mem_limit. Settings there that take a protection
-# away (privileged, cap_add, the Docker socket, …) are named when you approve
-# them. Every change to these files is shown to you before the next start.
+{local_note}# Every change to these files is shown to you before the next start.
 
 agent:
   # The coding agents this folder may run (supported: claude); the first one
   # starts with `agbox` alone, any of them with `agbox agent NAME`.
   use: {agents}
 
-  # Where the agent's login is kept:
-  #   sandbox: in the sandbox, where the agent can read it (and send it
-  #     anywhere it may connect).
-  #   host: on this machine only (Keychain, or ~/.config/agbox); agbox adds it
-  #     to the agent's API calls, so the agent can use it but never take it.
-  #     Store it with `agbox token set` (for Claude: `claude setup-token`).
-  login: {agent_login}
-
-  # Settings the agent must run with, in its own format (for Claude, Claude
+{login}  # Settings the agent must run with, in its own format (for Claude, Claude
   # Code's settings.json). They win over the folder's own, the agent can't
   # change them, and a change applies at the next start. E.g.:
   #   settings:
@@ -116,14 +113,14 @@ agent:
   #       model: opus
   #       permissions:
   #         deny: ["Bash(git push:*)"]   # never push
-  settings: {{}}
+  settings:{agent_settings}
 
   # At the first start the agent checks the sandbox has what this project
   # needs and proposes what to add (tools, image, services, domains): agbox
   # shows it when the session ends and applies it only if you agree. After
   # a change here it checks what the change affects. `/agbox-setup` in the
   # agent proposes a fix whenever something is missing.
-  self_analysis: true
+  self_analysis: {self_analysis}
 
 sandbox:
   # Base image. Empty: a small Debian image with the agent's CLI. Or:
@@ -134,7 +131,7 @@ sandbox:
 
   # Shell commands run as root while the image is built. The image is rebuilt
   # by itself when these, `image` or the base image change.
-  install: []
+  install:{install}
 
   # Values read on this machine at every start, usable in `install` as $NAME;
   # the image is rebuilt when one changes, e.g. to match a tool's version:
@@ -142,7 +139,7 @@ sandbox:
   #     NODE_VERSION: node --version
   # The commands run in ~/.config/agbox, not here: don't make them read or run
   # files from this folder, which the agent can change.
-  host_values: {{}}
+  host_values:{host_values}
 
   # This folder's compose services the agent may reach by name (e.g. mysql),
   # over a private network. Each one listed becomes part of what the agent
@@ -163,7 +160,7 @@ security:
 
   # Let the sandbox reach this machine (host.docker.internal, published
   # ports) and the local network.
-  host_access: false
+  host_access: {host_access}
 
   # Hidden from the agent: matching files and folders look empty. Without "/"
   # a pattern matches at any depth; with "/" from this folder; a trailing "/"
@@ -177,8 +174,39 @@ security:
   # with local values only:
   #   replace:
   #     .env: .env.agbox
-  replace: {{}}
+  replace:{replace}
 
+{personal}"""
+
+# agbox.yaml's first lines: where Docker Compose additions and your own
+# settings go. In a folder they are agbox.local.yaml's, kept out of git;
+# your global settings hold them all.
+SHARED_NOTE = """\
+# Shared: commit it. Your own settings (agent.login, auth, git) and plain
+# Docker Compose additions (under `compose:`, e.g. a higher mem_limit) go in
+# agbox.local.yaml, kept out of git. Compose settings there that take a
+# protection away (privileged, cap_add, the Docker socket, …) are named when
+# you approve them.
+"""
+GLOBAL_NOTE = """\
+# Plain Docker Compose additions (e.g. a higher mem_limit) go under
+# `compose:` in agbox.local.yaml next to this file; ones that take a
+# protection away (privileged, cap_add, the Docker socket, …) are named when
+# you approve them.
+"""
+
+LOGIN = """\
+  # Where the agent's login is kept:
+  #   sandbox: in the sandbox, where the agent can read it (and send it
+  #     anywhere it may connect).
+  #   host: on this machine only (Keychain, or ~/.config/agbox); agbox adds it
+  #     to the agent's API calls, so the agent can use it but never take it.
+  #     Store it with `agbox token set` (for Claude: `claude setup-token`).
+  login: {agent_login}
+
+"""
+
+PERSONAL = """\
 # Credentials the sandbox may use, each under a name of your choice; their
 # secrets stay on this machine:
 #   ssh: a key from your SSH agent: its .pub file or `ssh-ed25519 AAAA…` line.
@@ -201,6 +229,28 @@ git:
   #   access:
   #     origin: deploy
   access:{access}
+"""
+
+LOCAL_ONLY_COMPOSE = """\
+# agbox: your own additions for this folder, kept out of git. Every change to
+# it is shown to you before the next start.
+"""
+
+LOCAL_TEMPLATE = """\
+# agbox: your own settings for this folder, on top of agbox.yaml (they win
+# where both set one). Keep this file out of git. Every change to it is shown
+# to you before the next start.
+
+agent:
+{login}{personal}
+# Plain Docker Compose added to the sandbox's (relative paths resolve from
+# this folder), e.g.:
+#   compose:
+#     services:
+#       claude:
+#         mem_limit: 8g
+# Settings that take a protection away (privileged, cap_add, the Docker
+# socket, …) are named when you approve them.
 """
 
 
@@ -411,6 +461,165 @@ def parse(text: str) -> Any:
     return yaml.load(text, Loader=_UniqueKeys)  # noqa: S506 (a SafeLoader)
 
 
+class _LocalKeys(_UniqueKeys):
+    """agbox.local.yaml: its `compose:` may carry compose's tags (`!reset`,
+    `!override`), loaded as the plain value they tag."""
+
+
+def _tagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
+    if isinstance(node, yaml.MappingNode):
+        return loader.construct_mapping(node, deep=True)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node, deep=True)
+    return loader.construct_scalar(node)  # type: ignore[arg-type]
+
+
+_LocalKeys.add_multi_constructor("!", _tagged)
+
+
+def own_settings(text: str | None, path: Path) -> dict[str, Any]:
+    """agbox.local.yaml's own settings (agent.login, auth, git), flattened as
+    agbox.yaml's are; anything else but `compose:` is refused."""
+    if text is None:
+        return {}
+    try:
+        data = yaml.load(text, Loader=_LocalKeys) or {}  # noqa: S506 (a SafeLoader)
+    except yaml.YAMLError as error:
+        raise ConfigError(f"{path}: {error}") from None
+    if not isinstance(data, dict):
+        raise ConfigError(f"{path}: expected a mapping of settings")
+    old = sorted(str(k) for k in data if k in COMPOSE_TOP or str(k).startswith("x-"))
+    if old:
+        raise ConfigError(
+            f"{path}: Docker Compose settings ({', '.join(old)}) now go under "
+            f"`{COMPOSE_KEY}:`; indent them below a `{COMPOSE_KEY}:` line, e.g.\n"
+            f"  {COMPOSE_KEY}:\n    services:\n      claude:\n        mem_limit: 8g"
+        )
+    compose = data.pop(COMPOSE_KEY, None)
+    if compose is not None and not isinstance(compose, dict):
+        raise ConfigError(
+            f"{path}: `{COMPOSE_KEY}` must be a mapping, in Docker Compose's format"
+        )
+    unknown = sorted(str(k) for k in set(data) - set(KEYS))
+    if unknown:
+        raise ConfigError(f"{path}: unknown setting(s): {', '.join(unknown)}")
+    flat = flatten(data, path)
+    shared = sorted(k for k in flat if k not in OWN and flat[k] is not None)
+    if shared:
+        raise ConfigError(
+            f"{path}: {', '.join(shared)} belong(s) in {CONFIG_NAME}, shared with "
+            f"everyone here; {OVERRIDE_NAME} holds only your own settings "
+            f"({', '.join(OWN)}) and `{COMPOSE_KEY}:`"
+        )
+    return flat
+
+
+def compose_part(text: str | None) -> str | None:
+    """agbox.local.yaml's `compose:` as a Docker Compose file of its own,
+    compose's tags kept; None without one."""
+    node = compose_node(text)
+    if not isinstance(node, yaml.MappingNode) or not node.value:
+        return None
+    _block_style(node)
+    return str(yaml.serialize(node, Dumper=yaml.SafeDumper, allow_unicode=True))
+
+
+def _block_style(node: yaml.Node, seen: set[int] | None = None) -> None:
+    """Write `node`'s collections in block style, however they were written
+    (an alias's node, even one inside itself, once)."""
+    seen = set() if seen is None else seen
+    if id(node) in seen:
+        return
+    seen.add(id(node))
+    if isinstance(node, yaml.MappingNode):
+        node.flow_style = False
+        for key, value in node.value:
+            _block_style(key, seen)
+            _block_style(value, seen)
+    elif isinstance(node, yaml.SequenceNode):
+        node.flow_style = False
+        for item in node.value:
+            _block_style(item, seen)
+
+
+def compose_section(text: str | None) -> str | None:
+    """agbox.local.yaml's `compose:` block as written (comments, tags and
+    layout), for `agbox init` to keep when it writes the file again; None
+    without one. A file from before `compose:` (compose's keys at its top)
+    is the block whole. Fails closed (ConfigError) when the block cut out
+    doesn't mean what the file's `compose:` means (a `compose:` line inside
+    a quoted string, say): init must never keep a compose nobody saw."""
+    block = _compose_lines(text)
+    try:
+        cut = compose_part(block and f"{block}\n")
+        meant: str | None = None
+        if _before_compose_key(text):
+            # From before `compose:`: the whole file is compose's.
+            root = yaml.compose(text or "", Loader=yaml.SafeLoader)
+            if root is not None:
+                _block_style(root)
+                meant = str(
+                    yaml.serialize(root, Dumper=yaml.SafeDumper, allow_unicode=True)
+                )
+        else:
+            meant = compose_part(text)
+    except yaml.YAMLError as error:
+        raise ConfigError(
+            f"{OVERRIDE_NAME}: its compose: can't be kept "
+            f"({error.__class__.__name__}); fix or remove the file and try again"
+        ) from None
+    if cut != meant:
+        raise ConfigError(
+            f"{OVERRIDE_NAME}: its compose: can't be kept as it was; fix the file "
+            "(or remove it) and try again"
+        )
+    return block
+
+
+def _compose_lines(text: str | None) -> str | None:
+    """compose_section's cut, unchecked."""
+    lines = (text or "").splitlines()
+    if _before_compose_key(text):
+        # From before `compose:`: the whole file is compose's.
+        return (
+            f"{COMPOSE_KEY}:\n"
+            + "\n".join(f"  {line}" if line.strip() else "" for line in lines).rstrip()
+        )
+    for start, line in enumerate(lines):
+        if re.match(rf"{COMPOSE_KEY}:(\s|$)", line):
+            end = start + 1
+            while end < len(lines) and (
+                not lines[end].strip() or lines[end][0] in " \t#"
+            ):
+                end += 1
+            block = lines[start:end]
+            while block and (not block[-1].strip() or block[-1].startswith("#")):
+                block.pop()
+            return "\n".join(block)
+    return None
+
+
+def _before_compose_key(text: str | None) -> bool:
+    """Whether agbox.local.yaml is from before `compose:`: compose's keys at
+    its top and no `compose:`."""
+    top = {m.group(1) for m in re.finditer(r"^([A-Za-z_][\w.-]*):", text or "", re.M)}
+    return COMPOSE_KEY not in top and any(
+        key in COMPOSE_TOP or key.startswith("x-") for key in top
+    )
+
+
+def compose_node(text: str | None) -> yaml.Node | None:
+    """The node of agbox.local.yaml's `compose:` value, tags as written;
+    raises yaml.YAMLError for text that isn't YAML."""
+    root = yaml.compose(text or "", Loader=yaml.SafeLoader)
+    if not isinstance(root, yaml.MappingNode):
+        return None
+    for key, value in root.value:
+        if isinstance(key, yaml.ScalarNode) and key.value == COMPOSE_KEY:
+            return value if isinstance(value, yaml.Node) else None
+    return None
+
+
 def load(root: Path, settings: Path | None = None, text: str | None = None) -> Config:
     """The settings of `root` (`settings`: the folder agbox.yaml is in, when
     it is not `root`); `text`: agbox.yaml's text to check instead of the
@@ -471,12 +680,30 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
             )
     is_global = settings is not None and settings != root
     scope = GLOBAL_SCOPE if is_global else _folder_id(root)
-    auth = _auth(data, path, scope, where)
+    # agbox.local.yaml's own settings win over agbox.yaml's, one by one.
+    local_path = where / OVERRIDE_NAME
+    local = own_settings(override_text, local_path)
+    auth = {
+        **_auth(data, path, scope, where),
+        **_auth(local, local_path, scope, where),
+    }
     if not is_global:
         # Your global settings' credentials, under the folder's own.
         auth = {**_global_auth(), **auth}
-    git = _git(data, path)
-    access = _access(git, path, auth)
+    git, local_git = _git(data, path), _git(local, local_path)
+    access = {
+        **_access(git, path, auth),
+        **_access(local_git, local_path, auth),
+    }
+    identity = {
+        **_git_identity(git, path),
+        **_git_identity(local_git, local_path),
+    }
+    login = (
+        _agent_login(local, agents, local_path)
+        if local.get("agent.login") not in (None, "")
+        else _agent_login(data, agents, path)
+    )
     return Config(
         settings=settings,
         root=root,
@@ -488,13 +715,13 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         host_access=_bool(data, "security.host_access", path),
         outbound=_choice(data, "security.outbound", ("strict", "open"), path),
         auth=auth,
-        git_identity=_git_identity(git, path),
+        git_identity=identity,
         git_access=access,
         hidden=_str_list(data, "security.hidden", path),
         replace=_str_map(data, "security.replace", path),
         host_values=_host_values(data, path),
         agent_settings=_agent_settings(data, path),
-        agent_login=_agent_login(data, agents, path),
+        agent_login=login,
         install=_str_list(data, "sandbox.install", path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
@@ -513,33 +740,109 @@ def render(
     git_identity: dict[str, str] | None = None,
     outbound: str = "strict",
     agent_login: str = "sandbox",
-    auth: dict[str, dict[str, str]] | None = None,
+    auth: dict[str, dict[str, Any]] | None = None,
     access: dict[str, str] | None = None,
+    install: list[str] | None = None,
+    host_values: dict[str, str] | None = None,
+    replace: dict[str, str] | None = None,
+    agent_settings: dict[str, Any] | None = None,
+    host_access: bool = False,
+    self_analysis: bool = True,
+    shared: bool = False,
 ) -> str:
-    """agbox.yaml with these values and all the explaining comments."""
+    """agbox.yaml with these values and all the explaining comments. shared:
+    a folder's, without your own settings (agent.login, auth, git), which
+    render_local writes to agbox.local.yaml."""
     hidden = DEFAULT_HIDDEN if hidden is None else hidden
+    return (
+        TEMPLATE.format(
+            local_note=SHARED_NOTE if shared else GLOBAL_NOTE,
+            agents="[" + ", ".join(agents) + "]",
+            login="" if shared else LOGIN.format(agent_login=agent_login),
+            agent_settings=_block(agent_settings or {}, 4, "{}"),
+            self_analysis="true" if self_analysis else "false",
+            image=f" {scalar(image)}" if image else "",
+            install=_block(install or [], 4, "[]"),
+            host_values=_block(host_values or {}, 4, "{}"),
+            services="[" + ", ".join(scalar(s) for s in services or []) + "]",
+            network=f" {scalar(network)}" if network else "",
+            hidden="\n".join(f"    - {scalar(p)}" for p in hidden)
+            if hidden
+            else "    []",
+            outbound=outbound,
+            host_access="true" if host_access else "false",
+            replace=_block(replace or {}, 4, "{}"),
+            personal="" if shared else _personal(git_identity, auth, access),
+        )
+        .replace("hidden:\n    []", "hidden: []")
+        .rstrip("\n")
+        + "\n"
+    )
+
+
+def render_local(
+    agent_login: str = "sandbox",
+    auth: dict[str, dict[str, Any]] | None = None,
+    access: dict[str, str] | None = None,
+    git_identity: dict[str, str] | None = None,
+    compose: str | None = None,
+    own: bool = True,
+) -> str:
+    """agbox.local.yaml with your own settings and the explaining comments;
+    compose: its `compose:` section's text, kept as it was. own=False: the
+    compose section alone (your own settings are in agbox.yaml)."""
+    text = LOCAL_TEMPLATE.format(
+        login=LOGIN.format(agent_login=agent_login),
+        personal=_personal(git_identity, auth, access),
+    )
+    if not own:
+        text = LOCAL_ONLY_COMPOSE + text[text.index("\n# Plain Docker Compose") :]
+    return text + (f"\n{compose.rstrip()}\n" if compose else "")
+
+
+def has_own(text: str | None) -> bool:
+    """Whether agbox.yaml's text sets any of your own settings: a login kept
+    here, a credential, a commit identity or a remote's credential."""
+    data = parse(text or "")
+    if not isinstance(data, dict):
+        return False
+    agent: dict[str, Any] = data["agent"] if isinstance(data.get("agent"), dict) else {}
+    git: dict[str, Any] = data["git"] if isinstance(data.get("git"), dict) else {}
+    return bool(
+        agent.get("login") not in (None, "", LOGIN_SANDBOX)
+        or data.get("auth")
+        or git.get("identity")
+        or git.get("access")
+    )
+
+
+def _personal(
+    git_identity: dict[str, str] | None,
+    auth: dict[str, dict[str, Any]] | None,
+    access: dict[str, str] | None,
+) -> str:
     identity = "".join(
         f"\n    {k}: {scalar(v)}" for k, v in (git_identity or {}).items() if v
-    )
-    auth_text = "".join(
-        f"\n  {name}:" + "".join(f"\n    {k}: {scalar(v)}" for k, v in entry.items())
-        for name, entry in (auth or {}).items()
     )
     access_text = "".join(
         f"\n    {scalar(k)}: {scalar(v)}" for k, v in (access or {}).items()
     )
-    return TEMPLATE.format(
-        agents="[" + ", ".join(agents) + "]",
-        image=f" {scalar(image)}" if image else "",
-        services="[" + ", ".join(scalar(s) for s in services or []) + "]",
-        network=f" {scalar(network)}" if network else "",
-        hidden="\n".join(f"    - {scalar(p)}" for p in hidden) if hidden else "    []",
+    return PERSONAL.format(
+        auth=_block(auth or {}, 2, "{}"),
         identity=identity,
-        outbound=outbound,
-        auth=auth_text or " {}",
         access=access_text or " {}",
-        agent_login=agent_login,
-    ).replace("hidden:\n    []", "hidden: []")
+    )
+
+
+def _block(value: Any, indent: int, empty: str) -> str:
+    """A value as the YAML that follows its key: ` []`/` {}` when empty, else
+    a block on the next lines, `indent` spaces in."""
+    if not value:
+        return f" {empty}"
+    text = yaml.safe_dump(
+        value, default_flow_style=False, sort_keys=False, allow_unicode=True
+    )
+    return "".join(f"\n{' ' * indent}{line}" for line in text.splitlines())
 
 
 def scalar(value: str) -> str:
@@ -554,6 +857,13 @@ def scalar(value: str) -> str:
 def create(root: Path, agents: str | Sequence[str], **values: Any) -> str:
     """Write agbox.yaml; agents is a name or a list (the first is the default).
     Returns the text written."""
+    # Shared (your own settings left to agbox.local.yaml) unless given some.
+    own = ("auth", "access", "git_identity")
+    values.setdefault(
+        "shared",
+        not any(values.get(k) for k in own)
+        and values.get("agent_login", LOGIN_SANDBOX) == LOGIN_SANDBOX,
+    )
     text = render([agents] if isinstance(agents, str) else list(agents), **values)
     write_in_folder(root / CONFIG_NAME, text)
     return text

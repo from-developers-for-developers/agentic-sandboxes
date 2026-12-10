@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import difflib
 import getpass
 import re
 import shutil
@@ -64,7 +65,7 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
     if exists:
         print(f"agbox: kept {folder / cfg.CONFIG_NAME}")
         return 0
-    written = cfg.create(folder, name or "claude")
+    written = cfg.create(folder, name or "claude", shared=False)
     approval.approve_written(cfg.load(folder), written)
     print(
         f"agbox: created {folder / cfg.CONFIG_NAME}\n\n"
@@ -81,27 +82,63 @@ def _init_interactive(
     from .. import tui, wizard
 
     ui = tui.Terminal()
+    loaded: cfg.Config | None = None
+    current: wizard.Answers | None = None
     try:
-        if exists and not ui.confirm(
-            f"{cfg.CONFIG_NAME} already exists here. Start over and replace it?", False
-        ):
-            print(
-                f"agbox: kept {cfg.CONFIG_NAME}; `agbox init {name or 'AGENT'} --yes` "
-                "adds an agent to it"
-            )
-            return 0
+        if exists:
+            how, loaded = _existing(ui, root, global_)
+            if how == KEEP:
+                print(
+                    f"agbox: kept {cfg.CONFIG_NAME}; `agbox init "
+                    f"{name or 'AGENT'} --yes` adds an agent to it"
+                )
+                return 0
+            if how == CHANGE and loaded is not None:
+                current = wizard.current(loaded)
+        local_text = _read_local(root)
         answers = wizard.run(
-            root, ui, preselect=name, global_=global_, checks=docker.checks()
+            root,
+            ui,
+            preselect=name,
+            global_=global_,
+            checks=docker.checks(),
+            current=current,
         )
         if answers is not None:
+            if current is None:
+                # Started over: agbox.local.yaml's compose: stays.
+                answers.compose = cfg.compose_section(local_text)
             _set_up_git(ui, answers, root.name)
+            if current is not None and not _confirm_changes(
+                ui, root, wizard.texts(answers, global_)
+            ):
+                answers = None
     except (tui.AbortedError, KeyboardInterrupt):
         print("\nagbox: stopped; nothing was written")
         return 130
     if answers is None:
         print("agbox: nothing was written")
         return 0
-    written = wizard.write(root, answers)
+    written = wizard.write(root, answers, global_)
+    # Approved: what init wrote from what you chose or had approved; a kept
+    # part nobody approved (the agent may have written it) is asked about at
+    # the next start, as any change is.
+    trusted = loaded is None or current is None or approval.is_approved(loaded)
+    approve = {
+        file: text
+        for file, text in written.items()
+        if trusted
+        and (
+            file == cfg.CONFIG_NAME
+            or answers.compose is None
+            or (
+                loaded is not None
+                and approval.approved_text(loaded, cfg.OVERRIDE_NAME) == local_text
+                # The compose it wrote means what the approved one does.
+                and cfg.compose_part(text) == cfg.compose_part(local_text)
+            )
+        )
+    }
     try:
         if answers.agent_login == "host":
             for agent_name in answers.agents:
@@ -121,7 +158,8 @@ def _init_interactive(
     except (tui.AbortedError, KeyboardInterrupt):
         ui.write()
     if global_:
-        approval.approve_written(cfg.load(root), written)
+        for file, text in approve.items():
+            approval.approve_written(cfg.load(root), text, file)
         ui.done(f"wrote {root / cfg.CONFIG_NAME}")
         ui.write()
         ui.write(
@@ -133,9 +171,11 @@ def _init_interactive(
             "once for all folders."
         )
         return 0
-    _write_generated(root, written)
+    _write_generated(root, approve)
     ui.done(
-        f"wrote {cfg.CONFIG_NAME}" + (" and .gitignore" if answers.gitignore else "")
+        "wrote "
+        + " and ".join(written)
+        + (" and .gitignore" if answers.gitignore else "")
     )
     ui.write()
     ui.write(
@@ -148,6 +188,68 @@ def _init_interactive(
         f" {cfg.CONFIG_NAME} for the rest."
     )
     return 0
+
+
+# What to do with settings already there.
+CHANGE, START_OVER, KEEP = "change", "start over", "keep"
+
+
+def _existing(
+    ui: tui.Terminal, root: Path, global_: bool
+) -> tuple[str, cfg.Config | None]:
+    """Ask what to do with the settings there: change some (when they load),
+    start over or keep them; with them as loaded."""
+    loaded = None
+    try:
+        loaded = cfg.load(Path.home(), settings=root) if global_ else cfg.load(root)
+    except AgboxError as error:
+        ui.note(f"⚠ {approval.shown(str(error))}")
+    ui.write(f"   {cfg.CONFIG_NAME} is already here.")
+    options, values = [], []
+    if loaded is not None:
+        options.append("Change some settings  you pick which; the rest stays")
+        values.append(CHANGE)
+    options += [
+        "Start over  replace them with what is proposed from what is here",
+        "Keep them  change nothing",
+    ]
+    values += [START_OVER, KEEP]
+    return values[ui.select(options, 0)], loaded
+
+
+def _read_local(root: Path) -> str | None:
+    """agbox.local.yaml's text as it is now, never through a link."""
+    path = root / cfg.OVERRIDE_NAME
+    cfg.refuse_link(path)
+    try:
+        return path.read_text(encoding="utf-8") if path.is_file() else None
+    except (OSError, UnicodeDecodeError) as error:
+        raise AgboxError(f"{path}: {error}") from None
+
+
+def _confirm_changes(
+    ui: tui.Terminal, root: Path, texts: dict[str, str | None]
+) -> bool:
+    """Show what writing `texts` changes in each file and ask; False when
+    nothing changes or the user says no."""
+    changed = False
+    for name, text in texts.items():
+        if text is None:
+            continue
+        path = root / name
+        cfg.refuse_link(path)  # it is about to be written: never through one
+        before = path.read_text(encoding="utf-8") if path.is_file() else ""
+        if before == text:
+            continue
+        changed = True
+        for line in difflib.unified_diff(
+            before.splitlines(), text.splitlines(), f"{name} (now)", name, lineterm=""
+        ):
+            ui.write(f"   {approval.shown(line)}")
+    if not changed:
+        ui.note("Nothing changes.")
+        return False
+    return ui.confirm("Write these changes?", True)
 
 
 def _set_up_git(ui: tui.Terminal, answers: wizard.Answers, name: str) -> None:
@@ -291,19 +393,22 @@ def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
     ui.done(f"stored the token of `{entry.name}` on this machine")
 
 
-def _write_generated(root: Path, written: str | None) -> Path:
-    """Approve the agbox.yaml text init just wrote (`written`; None: init
-    kept the file, nothing is approved; see approval.approve_written) and
-    generate the files; returns where they went."""
+def _write_generated(root: Path, written: str | dict[str, str] | None) -> Path:
+    """Approve the settings text init just wrote (`written`: agbox.yaml's, or
+    each file's by name; None: init kept the file, nothing is approved; see
+    approval.approve_written) and generate the files; returns where they
+    went."""
     config = cfg.load(root)
-    if written is not None:
-        approval.approve_written(config, written)
+    if isinstance(written, str):
+        written = {cfg.CONFIG_NAME: written}
+    for name, text in (written or {}).items():
+        approval.approve_written(config, text, name)
     # No docker calls here: base image and network are resolved at the first start.
     base = _placeholder_base(config)
     for name in config.agents:
         agent = known_agent(name)
-        text = generate.dockerfile(config, agent, base)[0] if base else None
-        generate.write_all(config, agent, dockerfile_text=text, networks=[])
+        dockerfile = generate.dockerfile(config, agent, base)[0] if base else None
+        generate.write_all(config, agent, dockerfile_text=dockerfile, networks=[])
     return config.state_dir
 
 

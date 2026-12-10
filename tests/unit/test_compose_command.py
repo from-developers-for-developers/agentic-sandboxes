@@ -23,14 +23,16 @@ def test_compose_uses_the_approved_override_never_the_folders(tmp_path: Path) ->
     command = compose_command(config, compose)
     assert str(root / cfg.OVERRIDE_NAME) not in command
     assert command.count("-f") == 1  # created after approval: not used
-    (root / cfg.OVERRIDE_NAME).write_text("x: 1\n")
+    (root / cfg.OVERRIDE_NAME).write_text("compose: {x-note: 1}\n")
     config = cfg.load(root)
     approval.approve(config)
-    (root / cfg.OVERRIDE_NAME).write_text("services: {claude: {privileged: true}}\n")
+    (root / cfg.OVERRIDE_NAME).write_text(
+        "compose: {services: {claude: {privileged: true}}}\n"
+    )
     command = compose_command(config, compose)
-    copy = approval.store(config) / cfg.OVERRIDE_NAME
+    copy = approval.store(config) / approval.APPROVED_COMPOSE
     assert command[command.index(str(compose)) + 1 :] == ["-f", str(copy)]
-    assert copy.read_text() == "x: 1\n"
+    assert copy.read_text() == "x-note: 1\n"  # the approved compose: alone
 
 
 def test_compose_ignores_the_folders_env_and_names_its_project(
