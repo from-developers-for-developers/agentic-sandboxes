@@ -9,3 +9,5 @@ also tried in a real container.
 
 @documentation/AGBOX.md
 @WW_AGENT_INSTRUCTIONS.md
+
+Follow the rules in AGBOX-RULES.md.

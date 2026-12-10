@@ -25,3 +25,4 @@ agbox.local.yaml
 ww-setup.local.yaml
 /ww
 /ww-worktrees
+.venv-sandbox/

@@ -8,3 +8,5 @@ before handing work back; a change to what the sandbox allows or refuses is
 also tried in a real container.
 
 @WW_AGENT_INSTRUCTIONS.md
+
+@AGBOX-RULES.md

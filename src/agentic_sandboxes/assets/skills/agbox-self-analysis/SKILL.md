@@ -63,7 +63,11 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 6. **Files it needs to run.** Settings files that read as empty are hidden by
    agbox: name the ones the project needs, never try to get around it. A
    stand-in with local values (`security.replace`) is the usual answer.
-7. **Scripts that assume the host**: `docker`, `docker compose exec`, `sudo`,
+7. **Git remotes.** `git remote -v`, then one `git ls-remote --heads
+   <remote>` per remote (with a timeout): read-only, never push. An SSH
+   remote needs port 22 to its host and the host on the outbound list; an
+   HTTPS one needs port 443. Name what is missing (domain, key, agent).
+8. **Scripts that assume the host**: `docker`, `docker compose exec`, `sudo`,
    absolute paths of the user's machine, `~`. They need a branch on `AGBOX=1`.
 
 ## agbox's settings, for what you report
@@ -96,15 +100,25 @@ setting does:
 
 ## Your answer
 
-Short, in this order:
+Brief: no prose around the table, no re-listing of what is fine.
 
-1. **Ready**: one line per area that is fine.
-2. **Missing**: one line each: what, and what fails without it.
-3. **Proposed** (when you wrote a proposal): one line per entry, then tell
-   the user to type `/exit` so agbox can ask them about it.
-4. **For you to do**: what the proposal can't hold (settings only the user
-   changes, scripts that assume the host), each with its reason; describe,
-   don't apply.
+1. A table, one row per area checked (toolchain, network, git remotes,
+   services, files, scripts; only the ones that matter here):
 
-Leave out a section with nothing in it. If everything is ready, say so in
-one line.
+   | Area | Status | Detail |
+   |---|---|---|
+   | Python 3.11 | ✅ ready | pip and venv work |
+   | git origin | ❌ missing | what fails without it |
+
+   Detail is a few words; for a ❌ say what fails.
+2. Under the table, only when needed, one line each: **For you to do**
+   (what the proposal can't hold: settings only the user changes, scripts
+   that assume the host), with its reason; describe, don't apply.
+3. When you wrote a proposal, the last thing in your answer, alone on its
+   lines and after everything else, is this block (list the entries in one
+   line each above it):
+
+   > ## 👉 Type `/exit` now
+   > agbox then shows your proposal and asks you; nothing changes if you say no.
+
+If everything is ready, say so in one line, with no table and no block.
