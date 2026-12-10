@@ -28,7 +28,11 @@ changelog and in [limitations.md](limitations.md):
 - Nothing the agent can write decides what the sandbox may do. Settings files,
   `.git/hooks` and `.git/config` are read-only inside; the outbound list and
   the approved settings live on the host; the agent's managed settings are
-  generated there too and mounted read-only. With `agent.login: host`
+  generated there too and mounted read-only. The one folder of agbox's
+  state the agent writes, its proposal, decides nothing: agbox reads it
+  without following links, refuses all but `sandbox.install`,
+  `sandbox.image`, `sandbox.services` and domains, and applies it only after
+  the user agreed on the host. With `agent.login: host`
   the agent's token, and the git tokens of `auth`, are
   readable by the proxy's user alone, never by the agent; the proxy adds a
   git token to the git requests of the repositories `git.access` gives it

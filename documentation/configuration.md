@@ -67,7 +67,7 @@ the top level is refused with what to write instead.
 | `use` | required | The agents this folder may run, e.g. `[claude]`; the first starts with `agbox`, any with `agbox agent NAME`. |
 | `login` | `sandbox` | Where the agent's login is kept: `sandbox` (the agent can read it) or `host` (see below). |
 | `settings` | `{}` | Settings the agent must run with, per agent, in its own format (see below). |
-| `self_analysis` | `true` | The agent checks its own sandbox on the first start and after a change (see below). |
+| `self_analysis` | `true` | The agent checks its own sandbox on the first start, proposing what is missing, and after a change (see below). |
 
 ### sandbox
 
@@ -218,13 +218,44 @@ test one.
 
 On a folder's first start, the agent begins with `/agbox-self-analysis`, a
 skill agbox puts in the sandbox: it checks that the tools, versions, domains,
-services and files the project needs are there, without changing anything,
-and ends with what is missing: a block to paste into `agbox.yaml`, with the
-reason for each line, and the `agbox allow` commands to run on your machine.
-After you change `agbox.yaml` or `agbox.local.yaml`, the next start runs it
-again, told which settings changed. Run it yourself any time with
-`/agbox-self-analysis`; `agent.self_analysis: false` turns the automatic runs
-off. It never runs when you start the agent with arguments of your own
+services and files the project needs are there, and proposes what is
+missing. It can't change the settings itself: it writes a proposal, and
+tells you to type `/exit`. agbox then shows it on your machine and asks:
+
+```
+agbox: the agent proposes these changes to its sandbox:
+  /path/to/project/agbox.yaml:
+    sandbox.install  + apt-get update && apt-get install -y php8.3-cli
+        why: composer.json requires PHP ^8.3; the image has no PHP
+  this folder's outbound list (applies at once, like `agbox allow`):
+    + repo.packagist.org
+        why: composer install downloads packages from there
+agbox: apply them and rebuild the sandbox? [y/N]
+```
+
+On a yes, agbox adds them to `agbox.yaml` itself (keeping your comments,
+each line with its reason as a comment), allows the domains, rebuilds the
+sandbox and starts the agent again to check the result; it can propose
+again what still fails, up to three rounds in one run. If the sandbox won't
+start with the change, `agbox.yaml` goes back as it was and the agent is
+told so; the error stays in your terminal (it can quote files the agent may
+not see), and the agent asks you for it. On a no, nothing changes. A
+proposal holds only additions to `sandbox.install` and `sandbox.services`, a
+new `sandbox.image` (an image by name, or a Dockerfile in the folder), and
+domains:
+anything else (`host_values`, `security`, `auth`, `git`, `agbox.local.yaml`)
+is refused whole, and what is already there is left out. A proposal left
+when there was no terminal is asked about at the next start.
+
+Later, whenever something the work needs is missing, type `/agbox-setup`
+(with what fails, such as `/agbox-setup php is missing`) in the agent: it
+finds the cause and proposes the fix the same way. Only you start it; the
+agent never runs it on its own.
+
+After you change `agbox.yaml` or `agbox.local.yaml` yourself, the next start
+runs the self-analysis again, told which settings changed; it then only
+reports. `agent.self_analysis: false` turns the automatic runs off. They
+never run when you start the agent with arguments of your own
 (`agbox agent -- …`).
 
 ## agbox.local.yaml: everything else

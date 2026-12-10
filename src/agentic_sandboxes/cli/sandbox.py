@@ -20,12 +20,14 @@ from .. import (
     gitrepos,
     hiddenguard,
     outbound,
+    proposal,
     selfanalysis,
     sshkeys,
 )
 from .. import config as cfg
 from ..agents import AGENTS, Agent
 from ..errors import AgboxError
+from . import proposals
 
 
 def install(config: cfg.Config, agent: Agent) -> int:
@@ -268,26 +270,77 @@ def run(
     config: cfg.Config, agent: Agent, command: list[str], analyse: bool = False
 ) -> int:
     """Start `command` in the sandbox. With analyse (the agent itself, no
-    arguments of yours), its first message may be the self-analysis."""
+    arguments of yours), its first message may be the self-analysis, and
+    once you agree to what the agent proposed for its sandbox, the agent
+    starts again in the rebuilt one to check it, up to ROUNDS times."""
+    # One left from before (a session without a terminal, or ended early).
+    applied = proposals.offer(config)
+    rounds = 0
     try:
-        compose = prepare(config, agent)
-        why = selfanalysis.reason(config) if analyse and agent.skills_dir else None
-        if why:
-            print(
-                "agbox: the agent starts by checking this sandbox ("
-                + ("first start" if why.startswith("first") else "settings changed")
-                + "); `agent.self_analysis: false` in agbox.yaml turns it off",
-                file=sys.stderr,
-                flush=True,
-            )
-            command = [*command, selfanalysis.prompt(why)]
-            selfanalysis.record(config)
-        try:
-            return _compose(config, compose, ["run", "--rm", agent.name] + command)
-        finally:
-            gitguard.report(config, approval.store(config))
+        while True:
+            config, compose, why, label = _ready(config, agent, applied)
+            if not (analyse and agent.skills_dir and config.self_analysis):
+                why = None
+            if why:
+                print(
+                    f"agbox: the agent starts by checking this sandbox ({label}); "
+                    "`agent.self_analysis: false` in agbox.yaml turns it off",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                selfanalysis.record(config)
+            started = [*command, selfanalysis.prompt(why)] if why else command
+            try:
+                code = _compose(config, compose, ["run", "--rm", agent.name, *started])
+            finally:
+                gitguard.report(config, approval.store(config))
+            if rounds == ROUNDS:
+                if proposal.pending(config):
+                    print(
+                        "agbox: the agent proposed more; start agbox again to "
+                        "review it",
+                        file=sys.stderr,
+                    )
+                return code
+            applied = proposals.offer(config)
+            if applied is None:
+                return code
+            rounds += 1
+            if not analyse:
+                print("agbox: the next start uses it", file=sys.stderr)
+                return code
     finally:
         _drop_token(config, agent)
+
+
+# How often in one run the agent starts again after a proposal was applied.
+ROUNDS = 3
+
+
+def _ready(
+    config: cfg.Config, agent: Agent, applied: proposal.Applied | None
+) -> tuple[cfg.Config, Path, str | None, str]:
+    """prepare() for a start: the settings, the compose file, why the agent
+    analyses its sandbox (None: it doesn't) and that in a few words. After
+    a proposal was applied, the agent verifies it; when the sandbox won't
+    start with it, agbox.yaml goes back as it was, and the agent is told why."""
+    if applied is None:
+        why = selfanalysis.reason(config)
+        label = "first start" if why == selfanalysis.FIRST else "settings changed"
+        return config, prepare(config, agent), why, label
+    try:
+        compose = prepare(applied.config, agent)
+    except AgboxError as error:
+        print(
+            f"agbox: the sandbox did not start with the proposal ({error}); "
+            f"{cfg.CONFIG_NAME} is back as it was",
+            file=sys.stderr,
+        )
+        config = proposal.undo(applied)
+        why = selfanalysis.failed(applied.summary)
+        return config, prepare(config, agent), why, "the proposal did not start"
+    why = selfanalysis.verify(applied.summary)
+    return applied.config, compose, why, "to verify the proposal"
 
 
 LEGACY_DIR = ".agbox"

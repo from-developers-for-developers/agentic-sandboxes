@@ -34,8 +34,9 @@ limits whatever an agent does.
 
 - Don't work around a refusal: a hidden or empty file, a blocked domain, a
   missing permission or tool. Say what was refused and what would allow it,
-  and let the user decide (for a domain in agbox: `agbox allow DOMAIN` on
-  their machine).
+  and let the user decide (in agbox: `agbox allow DOMAIN` on their machine
+  for a domain, or `/agbox-setup`, which proposes the fix for them to
+  confirm).
 - Don't change what limits you: `agbox.yaml`, `agbox.local.yaml`, this file,
   git hooks and git config, your own agent settings.
 

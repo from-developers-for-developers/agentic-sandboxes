@@ -40,7 +40,8 @@ All under `src/agentic_sandboxes/`:
 | `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`), finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
 | `errors.py` | `AgboxError`, the base of every error reported to the user, and `ConfigError`. |
 | `hidden.py` | Resolving `hidden` patterns (`.gitignore`-like) to the files and folders they match; installed code (node_modules, vendor, Python and conda environments) is not searched. |
-| `selfanalysis.py` | When the agent starts with the agbox-self-analysis skill (`assets/skills/`): on a folder's first start, and after its settings changed, naming the changes; what was analysed is kept in the folder's state. |
+| `selfanalysis.py` | When the agent starts with the agbox-self-analysis skill (`assets/skills/`): on a folder's first start (to propose what is missing), after a proposal was applied (to verify it), and after its settings changed, naming the changes; what was analysed is kept in the folder's state. The agbox-setup skill, which only you start, proposes a fix for what fails; both share `assets/skills/proposal.md`. |
+| `proposal.py` | What the agent proposes for its sandbox: the writable proposal folder in the folder's state, reading it without following links, the allowlist (`install`, `image`, `services`, `domains`, each with a reason), editing `agbox.yaml`'s text with its comments kept (checked: the result means the old settings plus the proposal, nothing else), approving the new text when the old one was approved, and undoing it when the sandbox won't start. `cli/proposals.py` asks you; `cli/sandbox.py` starts the agent again to verify. |
 | `hiddenguard.py` | Hidden files stay hidden when moved: the device and inode of everything covered, kept in the approval store per folder; one moved where nothing covers it stops the next start. |
 | `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
@@ -61,7 +62,7 @@ All under `src/agentic_sandboxes/`:
 | `credentials.py` | The agent's token for `agent.login: host`: kept in the macOS Keychain or a private file, never in the folder. |
 | `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings path. |
 | `assets/` | The shell scripts the image runs: `setup.sh` (build time) and `entrypoint.sh` (every start). |
-| `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell), `domains`. |
+| `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell; starts the agent again after an applied proposal), `proposals` (asks you about the agent's proposal), `domains`. |
 
 ## What a start does
 
@@ -107,6 +108,12 @@ All under `src/agentic_sandboxes/`:
    folder would now run that you have not approved (`gitguard.report`), and
    removes the token's copy from the state folder once no sandbox of the
    folder runs.
+9. Offers the proposal the agent left, if any (`cli.proposals.offer`; also
+   before a start, for one left without a terminal): refused or shown and
+   asked about, applied on a yes, and cleared either way. After one is
+   applied to the agent's own start, it starts again from step 1 to verify,
+   up to `ROUNDS` times; when that start fails, `agbox.yaml` is put back
+   (`proposal.undo`).
 
 ## Generated files
 
@@ -121,6 +128,8 @@ on every start:
 | `<agent>.Dockerfile` | The image recipe, ending in its `agbox.recipe` label. |
 | `setup.sh`, `entrypoint.sh`, `proxy.py`, `ssh_agent.py` | Copied into the image. |
 | `empty` | The empty file mounted over hidden files. |
+| `skills/` | agbox's skills, mounted read-only for the entrypoint to copy where the agent reads them. |
+| `proposal/` | The one folder mounted writable (at `/run/agbox/proposal`): the agent's proposal, read without following links and emptied after you answer. Not written by agbox, so not atomic; `.dockerignore` keeps it out of the build context. |
 
 ## State on the host
 
@@ -148,6 +157,8 @@ on every start:
   outbound list, the approved settings and the generated files live on the
   host, outside the folder; the agent's managed settings are generated there
   and mounted read-only; the firewall is set before privileges are dropped.
+  The one folder of state the agent writes, its proposal, decides nothing
+  until you agree to it on the host.
 - **Nothing in the folder steers the host.** Paths agbox mounts from the
   folder are refused when they are symbolic links; compose runs with the
   approved settings copies and without the folder's `.env`; `host_values`

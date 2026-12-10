@@ -2,11 +2,12 @@
 """The agent checks its own sandbox: on the first start, and after a change.
 
 agbox ships a skill, agbox-self-analysis, that has the agent check the
-sandbox has what the project needs and say what to add to agbox.yaml. It
-starts the agent with that skill on a folder's first start, and again when
-the settings changed since the last run, telling it which ones, so it checks
-only what they affect. What was analysed is kept in the folder's state, out
-of the sandbox's reach.
+sandbox has what the project needs. It starts the agent with that skill on a
+folder's first start, to propose what is missing (see proposal.py), and
+again when the settings changed since the last run, telling it which ones,
+so it checks only what they affect. After you agree to a proposal, agbox
+starts it once more to verify what was applied. What was analysed is kept in
+the folder's state, out of the sandbox's reach.
 """
 
 from __future__ import annotations
@@ -23,6 +24,10 @@ SKILL = "agbox-self-analysis"
 STATE_NAME = "analysed.json"
 # A changed value is shown to the agent up to this length.
 SHOWN = 120
+FIRST = (
+    "first start of this folder's sandbox: check everything, and propose what "
+    "is missing."
+)
 
 
 def _settings(config: Config) -> dict[str, Any]:
@@ -51,7 +56,7 @@ def reason(config: Config) -> str | None:
         last = None
     # A record from before the settings had groups names none of today's.
     if not isinstance(last, dict) or set(last) & set(MOVED):
-        return "first start of this folder's sandbox: check everything."
+        return FIRST
     now = _settings(config)
     changed = []
     for key in sorted(set(last) | set(now)):
@@ -74,6 +79,32 @@ def record(config: Config) -> None:
     config.state_dir.mkdir(parents=True, exist_ok=True)
     path = config.state_dir / STATE_NAME
     path.write_text(json.dumps(_settings(config), sort_keys=True), encoding="utf-8")
+
+
+def verify(applied: str) -> str:
+    """Why it runs after agbox applied the agent's proposal."""
+    return (
+        f"agbox applied your proposal ({_line(applied)}) and rebuilt the "
+        "sandbox: check that it works now, and propose again only what still fails."
+    )
+
+
+def failed(applied: str) -> str:
+    """Why it runs after the sandbox would not start with the proposal. The
+    error stays out: it is this machine's (a build's or compose's output,
+    which can quote a hidden file such as the folder's .env); the user saw it
+    and decides what of it the agent gets."""
+    return (
+        f"agbox could not start the sandbox with your proposal ({_line(applied)}). "
+        "agbox.yaml is back as it was (allowed domains stay). The error is in the "
+        "user's terminal, not here: ask them for it, then find the cause and "
+        "propose a fix."
+    )
+
+
+def _line(text: str, limit: int = 4 * SHOWN) -> str:
+    line = " ".join(text.split())
+    return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
 def prompt(why: str) -> str:

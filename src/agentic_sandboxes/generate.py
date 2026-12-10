@@ -22,7 +22,16 @@ from typing import Any
 
 import yaml
 
-from . import access, credentials, gitguard, hidden, outbound, spellings, sshagent
+from . import (
+    access,
+    credentials,
+    gitguard,
+    hidden,
+    outbound,
+    proposal,
+    spellings,
+    sshagent,
+)
 from .agents import Agent
 from .config import (
     CONFIG_NAME,
@@ -42,14 +51,18 @@ PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="ut
 SSH_AGENT_PY = (Path(__file__).with_name("sandbox_ssh_agent.py")).read_text(
     encoding="utf-8"
 )
-# agbox's own skills (agbox-self-analysis), mounted read-only here; the
-# entrypoint copies them where the agent reads skills.
+# agbox's own skills, mounted read-only here; the entrypoint copies them where
+# the agent reads skills.
 SKILLS_TARGET = "/opt/agbox/skills"
+_SKILL_ASSETS = files("agentic_sandboxes") / "assets" / "skills"
+# How to write a proposal, the same in every skill that writes one.
+_PROPOSAL_FORMAT = (_SKILL_ASSETS / "proposal.md").read_text(encoding="utf-8")
 SKILLS = {
-    name: (
-        files("agentic_sandboxes") / "assets" / "skills" / name / "SKILL.md"
-    ).read_text(encoding="utf-8")
-    for name in ("agbox-self-analysis",)
+    name: (_SKILL_ASSETS / name / "SKILL.md")
+    .read_text(encoding="utf-8")
+    .replace("@PROPOSAL_FORMAT@", _PROPOSAL_FORMAT.rstrip("\n"))
+    .replace("@PROPOSAL_FILE@", f"{proposal.MOUNT_TARGET}/{proposal.FILE_NAME}")
+    for name in ("agbox-self-analysis", "agbox-setup")
 }
 PROXY_PORT = 3128
 # The proxy's port for the agent's API calls (sandbox_proxy.CREDENTIAL_LISTEN),
@@ -171,6 +184,13 @@ def write_all(
     for name, text in SKILLS.items():
         (state / "skills" / name).mkdir(parents=True, exist_ok=True)
         _write(state / "skills" / name / "SKILL.md", text)
+    proposals = proposal.folder(config)
+    if proposals.is_symlink():
+        raise ConfigError(f"{proposals} is a symbolic link; remove it and start again")
+    proposals.mkdir(mode=0o700, exist_ok=True)
+    # The state folder is the image's build context: leave out what the
+    # agent writes.
+    _write(state / ".dockerignore", f"{proposal.FOLDER_NAME}\n")
     managed = managed_settings(config, agent)
     if managed is not None:
         folder, _, text = managed
@@ -438,6 +458,16 @@ def compose_yaml(
                 "read_only": True,
             }
         )
+    # Where the agent writes what it proposes for this sandbox: the one
+    # writable folder of agbox's state, read on this machine only as a
+    # proposal you are asked about (see proposal.py).
+    volumes.append(
+        {
+            "type": "bind",
+            "source": str(proposal.folder(config)),
+            "target": proposal.MOUNT_TARGET,
+        }
+    )
     home_volumes = {}
     for (volume, global_name), d in zip(
         _home_volumes(config, agent), agent.home_dirs, strict=True

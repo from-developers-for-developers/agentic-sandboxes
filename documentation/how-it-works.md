@@ -68,6 +68,10 @@ what happens at a start, and where state is kept.
   opened with `docker exec` none. Started any other way than as root (a
   `user:` in `agbox.local.yaml`), the sandbox refuses to start rather than
   run without its network rules.
+- **One folder to propose in**: `/run/agbox/proposal`, the only writable
+  folder of agbox's state, where the agent writes what it proposes for its
+  sandbox (see below), and agbox's skills: agbox-self-analysis, started by
+  agbox, and `/agbox-setup`, which only you start.
 - **Bounded**: at most 4096 processes and three quarters of Docker's memory,
   so a runaway build can't freeze Docker or the services beside it.
 
@@ -87,6 +91,21 @@ kept in `~/.config/agbox/`, out of the sandbox's reach, and they are what is
 used: compose gets the approved `agbox.local.yaml`, not the folder's file.
 This matters because the settings decide what is hidden, what is mounted,
 and which `sandbox.host_values` commands run on your machine.
+
+The agent can only propose. One folder of agbox's state is mounted writable
+at `/run/agbox/proposal`; what the agent writes there is read when its
+session ends, on your machine, without following links and up to 64 KiB.
+Anything but additions to `sandbox.install` and `sandbox.services`, a
+`sandbox.image` (by name, or a Dockerfile in the folder) and domains, each
+with its reason, is refused whole. agbox shows the rest and asks; only on a
+yes does it edit `agbox.yaml` (checking that the result means the old
+settings plus the proposal, nothing else) and allow the domains. The edited
+file is approved when the one it changed was; otherwise the next start shows
+the whole difference, as for any change. A Dockerfile the proposal names is
+still shown and asked about before it is built. When the sandbox won't start
+with the change, `agbox.yaml` goes back as it was and the agent is told so,
+without the error, which stays in your terminal. The folder is left out of
+the image's build context.
 
 Nor can a link in the folder point agbox elsewhere: the files it generates
 live in `~/.cache/agbox/`, and a `.git`, git directory, `hooks` or `config`

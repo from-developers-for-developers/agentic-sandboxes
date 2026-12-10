@@ -47,6 +47,12 @@ def store(config: Config) -> Path:
     return config_home() / "approved" / key
 
 
+def approved_settings(config: Config) -> str | None:
+    """The approved text of agbox.yaml; None before the first approval."""
+    path = store(config) / CONFIG_NAME
+    return path.read_text(encoding="utf-8") if path.is_file() else None
+
+
 def approved_override(config: Config) -> Path | None:
     """The approved copy of agbox.local.yaml, for compose; None without one."""
     path = store(config) / OVERRIDE_NAME

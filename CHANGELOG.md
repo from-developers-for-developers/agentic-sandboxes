@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-10
+
+- Added: the agent proposes what its sandbox is missing, and agbox applies it once you agree. On a folder's first start the self-analysis writes a proposal (commands for `sandbox.install`, a `sandbox.image`, `sandbox.services`, domains to allow, each with its reason) to `/run/agbox/proposal/proposal.yaml`, the one writable folder of agbox's state; when the session ends agbox shows it and asks, and on a yes edits `agbox.yaml` itself (comments kept, reasons as comments), allows the domains, rebuilds and starts the agent again to verify, up to three rounds. A sandbox that won't start with the change gets the old `agbox.yaml` back. Anything else in a proposal is refused whole, and you never copy YAML by hand. `/agbox-setup`, a skill only you can start (`disable-model-invocation`), proposes a fix the same way whenever something is missing later. After a change you make yourself, the self-analysis still only reports. A proposal can name a Dockerfile in the folder but not outside it, and when the sandbox won't start with one, the error stays in your terminal: the agent is told only that it failed (the error can quote files it may not see, such as a hidden `.env`).
+
 ## 2026-12-08
 
 - Breaking: `agbox.yaml`'s settings are grouped under `agent`, `sandbox` and `security` (`agent.use` replaces `agents` and `default_agent`; the first agent listed is the default), and the old top-level settings are refused with their new place. The README is a short start page with the rest in documentation/, and `agbox init` shows the wordmark alone. `6818994`

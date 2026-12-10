@@ -1,23 +1,33 @@
 ---
 name: agbox-self-analysis
-description: Check that this agbox sandbox has everything the project needs (tools, versions, domains, services, files) and tell the user exactly what to add to agbox.yaml, and why. Use when agbox starts the session with it, or when the user asks whether the sandbox is ready.
-argument-hint: "[why it runs: first start, or which settings changed]"
+description: Check that this agbox sandbox has everything the project needs (tools, versions, domains, services, files) and report what is missing. Use when agbox starts the session with it, or when the user asks whether the sandbox is ready.
+argument-hint: "[why it runs: first start, a proposal applied, or which settings changed]"
 ---
 
 # agbox self-analysis
 
 You run inside agbox, a Docker sandbox that sees only this project folder.
-Find out whether the project can be worked on here, and tell the user what is
-missing in a form they can paste. You only look: don't install anything,
-don't change files, don't fix what you find.
+Find out whether the project can be worked on here. Don't install anything,
+don't change the project's files and don't fix what you find: the only file
+you may write is the proposal, and only when the reason below says so.
 
 Why this runs now: $ARGUMENTS
 
-- **First start** (or no reason given): check everything below.
+- **First start**: check everything below, then write a proposal for what
+  is missing (see "The proposal").
+- **agbox applied your proposal**: check what it names first (each tool's
+  version, each domain once, each service by name), then anything it
+  affects. Propose again only what still fails; if everything works, say so
+  in one line and write no proposal.
+- **agbox could not start with your proposal**: the error is in the user's
+  terminal, not here; ask them to paste it, then find the cause (a package
+  name, a version, an image tag) and propose the fix.
 - **Settings changed**: check only what those changes affect, and say in one
   line what you skipped and why. A new `sandbox.install` line: check that
   tool. A new domain or `security.outbound`: the network. A new
-  `sandbox.image`: the whole toolchain.
+  `sandbox.image`: the whole toolchain. Report only: write no proposal; if
+  something is missing, tell the user that `/agbox-setup` proposes it.
+- **No reason given**: check everything and report only, as above.
 
 If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 
@@ -56,12 +66,11 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 7. **Scripts that assume the host**: `docker`, `docker compose exec`, `sudo`,
    absolute paths of the user's machine, `~`. They need a branch on `AGBOX=1`.
 
-## agbox.yaml, for your suggestions
+## agbox's settings, for what you report
 
 The user's settings are `agbox.yaml` in the folder; if it is not there, they
-use global settings on their machine, which you can't read. You can't change
-either: suggest, the user applies it on their machine. The settings are in
-groups; write a suggestion under its group:
+use global settings on their machine, which you can't read. What each
+setting does:
 
 - `sandbox.image`: the base image (`python:3.12-slim`, a Dockerfile path,
   `service:app` for what a compose service uses). Debian/Ubuntu or Alpine.
@@ -69,25 +78,19 @@ groups; write a suggestion under its group:
   with the whole internet. The usual place for a missing tool or version.
 - `sandbox.host_values`: values read on the host at each start, usable in
   `install` as `$NAME` (e.g. `NODE_VERSION: node --version`, to match the
-  host).
+  host). Only the user can add these.
 - `sandbox.services`: the project's compose services to reach by name.
 - `sandbox.network`: a whole Docker network to join.
 - `security.host_access: true`: reach the host and the local network
   (weakens the sandbox; say so).
 - `security.replace`: show a file in place of a hidden one, e.g.
   `.env: .env.agbox`.
-- Domains are not in agbox.yaml: the user runs `agbox allow DOMAIN` on their
-  machine (it applies at once).
+- Domains: on the outbound list, on the user's machine (`agbox allow
+  DOMAIN`).
 - Anything else Docker Compose can do (environment variables, extra mounts)
   goes in `agbox.local.yaml`, under `services:` and `claude:`.
 
-For example:
-
-```yaml
-sandbox:
-  install:
-    - apt-get update && apt-get install -y php8.3-cli   # the project needs PHP 8.3
-```
+@PROPOSAL_FORMAT@
 
 ## Your answer
 
@@ -95,14 +98,11 @@ Short, in this order:
 
 1. **Ready**: one line per area that is fine.
 2. **Missing**: one line each: what, and what fails without it.
-3. **Add to agbox.yaml**: one YAML block to paste, with a comment on every
-   line saying why it is needed. Merge with what is already there; versions
-   pinned to what the project asks for.
-4. **Run on your machine**: `agbox allow …` and other host commands, one per
-   line, each with its reason.
-5. **In the project** (optional): scripts or settings that should change to
-   work in both places; describe, don't apply.
+3. **Proposed** (when you wrote a proposal): one line per entry, then tell
+   the user to type `/exit` so agbox can ask them about it.
+4. **For you to do**: what the proposal can't hold (settings only the user
+   changes, scripts that assume the host), each with its reason; describe,
+   don't apply.
 
-Leave out a section with nothing in it. End by saying that changed settings
-are asked about at the next start, and the image is rebuilt by itself. If
-everything is ready, say so in one line.
+Leave out a section with nothing in it. If everything is ready, say so in
+one line.

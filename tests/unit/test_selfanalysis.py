@@ -22,7 +22,7 @@ def root(tmp_path: Path) -> Path:
 def test_the_first_start_checks_everything_and_the_next_nothing(root: Path) -> None:
     config = cfg.load(root)
     why = selfanalysis.reason(config)
-    assert why is not None and why.startswith("first start")
+    assert why == selfanalysis.FIRST and "propose" in why
     assert selfanalysis.prompt(why) == f"/agbox-self-analysis {why}"
     selfanalysis.record(config)
     assert selfanalysis.reason(cfg.load(root)) is None
@@ -75,3 +75,11 @@ def test_a_record_from_before_the_groups_counts_as_a_first_start(
     old = {"agents": ["claude"], "outbound": "strict"}
     (config.state_dir / selfanalysis.STATE_NAME).write_text(json.dumps(old))
     assert (selfanalysis.reason(config) or "").startswith("first start")
+
+
+def test_after_a_proposal_it_verifies_or_is_told_it_failed() -> None:
+    why = selfanalysis.verify("sandbox.install + `make`")
+    assert "applied your proposal (sandbox.install + `make`)" in why
+    why = selfanalysis.failed("sandbox.image\n`nope`")
+    assert "\n" not in why and "(sandbox.image `nope`)" in why
+    assert "back as it was" in why and "ask them for it" in why

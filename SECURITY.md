@@ -23,6 +23,10 @@ what the sandbox says it cannot. For example:
 - changing the settings, `.git/hooks`, `.git/config` or the agent's managed
   settings, or getting the host to run or build something it wrote without
   the user approving it;
+- having agbox apply a proposal the user did not agree to, or one that
+  changes anything but `sandbox.install`, `sandbox.image`,
+  `sandbox.services` and the outbound list, or getting agbox to read or
+  write through the proposal folder anything outside it;
 - gaining root or capabilities inside the container;
 - with an `ssh:` key in `auth`, using a key `git.access` doesn't use, or
   doing anything with your SSH agent but listing and signing with those keys;
@@ -47,6 +51,11 @@ them and asks. Review a cloned repository's `agbox.yaml` the way you would
 its CI configuration. What the image is built from (a Dockerfile named in `sandbox.image`, or the build of the
 compose service it names) is approved the same way, and so is what git in the
 folder would run on your machine: hooks and settings that run a command.
+The agent can propose additions to `sandbox.install`, `sandbox.image` and
+`sandbox.services`, and domains to allow, in one file agbox mounts for it;
+agbox shows them, each with the agent's reason, when the session ends, and
+writes them into `agbox.yaml` only if you agree. Read an install command
+before agreeing to it as you would one you were about to run.
 
 **Your SSH agent, when you ask for it.** With an `ssh:` key in `auth`, agbox
 finds the agent that holds it and mounts that agent's socket where only a

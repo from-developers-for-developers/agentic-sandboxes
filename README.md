@@ -70,6 +70,12 @@ It writes `agbox.yaml`, with a comment on every setting; commit it.
 `agbox init --global` instead sets up one sandbox for every folder without
 its own settings.
 
+At the first start the agent checks what the project needs (tools, versions,
+services, domains) and proposes what its sandbox is missing. When you type
+`/exit`, agbox shows the proposal with the agent's reason for each line, and
+applies it, rebuilds and lets the agent check the result only if you agree.
+Later, `/agbox-setup` in the agent does the same for whatever is missing.
+
 ## Everyday commands
 
 | Command | What it does |

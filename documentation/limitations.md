@@ -48,6 +48,15 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   and tests you run on your machine run the agent's changes with your real
   settings. Keep local secrets local-only (a development `.env` with nothing
   worth stealing) and review changes before running them outside the sandbox.
+- **A proposal is the agent's word.** What it proposes, and the reason it
+  gives, come from an agent that may have read planted instructions. agbox
+  limits a proposal to install commands, the base image, services and
+  domains, and applies nothing you didn't agree to, but an install command
+  runs as root while the image is built, with the whole internet (and
+  with any `sandbox.host_values` it names as `$NAME`): read it before
+  agreeing, as you would a command you were about to run. A Dockerfile
+  outside the folder can't be proposed; one in the folder is the agent's
+  and is shown and asked about again before it is built.
 - **The folder is writable.** The agent can change or delete any file in it,
   including uncommitted work and git history it can rewrite. Commit and push
   often; git is the recovery path.

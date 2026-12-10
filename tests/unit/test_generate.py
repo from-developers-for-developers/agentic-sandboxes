@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 import yaml
 
-from agentic_sandboxes import access, auth, generate, gitrepos, outbound
+from agentic_sandboxes import access, auth, generate, gitrepos, outbound, proposal
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from tests.helpers import project, public_key, touch
@@ -121,6 +121,43 @@ def test_agboxs_skills_are_mounted_read_only_and_copied_for_the_agent(
     entrypoint = generate.ENTRYPOINT_SH
     assert '"$AGBOX_SKILLS_DIR/$name"' in entrypoint
     assert "@SKILLS_TARGET@" not in entrypoint
+
+
+def test_the_skills_that_propose_say_where_and_how(root: Path) -> None:
+    target = f"{proposal.MOUNT_TARGET}/{proposal.FILE_NAME}"
+    for name in ("agbox-self-analysis", "agbox-setup"):
+        text = generate.SKILLS[name]
+        assert "@" + "PROPOSAL" not in text
+        assert target in text and "why:" in text and "/exit" in text
+
+
+def test_only_the_user_starts_agbox_setup() -> None:
+    front = generate.SKILLS["agbox-setup"].split("---")[1]
+    assert yaml.safe_load(front)["disable-model-invocation"] is True
+    front = generate.SKILLS["agbox-self-analysis"].split("---")[1]
+    assert "disable-model-invocation" not in yaml.safe_load(front)
+
+
+def test_the_proposal_folder_is_the_one_writable_mount_of_agboxs_state(
+    root: Path,
+) -> None:
+    config, doc = compose(root)
+    volumes = doc["services"]["claude"]["volumes"]
+    mount = next(v for v in volumes if v["target"] == proposal.MOUNT_TARGET)
+    assert "read_only" not in mount
+    assert Path(mount["source"]) == proposal.folder(config)
+    assert proposal.folder(config).is_dir()
+    writable = [
+        v
+        for v in volumes
+        if v["type"] == "bind"
+        and not v.get("read_only")
+        and config.state_dir in Path(v["source"]).parents
+    ]
+    assert writable == [mount]
+    # Left out of the image's build context.
+    ignored = (config.state_dir / ".dockerignore").read_text().split()
+    assert proposal.FOLDER_NAME in ignored
 
 
 def test_host_access_skips_the_block(root: Path) -> None:
@@ -389,7 +426,14 @@ def test_generated_files_are_replaced_whole_and_readable(root: Path) -> None:
     compose(root)
     assert path.read_text() == generate.ENTRYPOINT_SH
     assert path.stat().st_mode & 0o777 == 0o644
-    assert not [p for p in config.state_dir.iterdir() if p.name.startswith(".")]
+    # No temporary file (.<name>.<random>) is left beside the generated ones;
+    # .dockerignore is itself a generated file.
+    leftovers = [
+        p
+        for p in config.state_dir.iterdir()
+        if p.name.startswith(".") and p.name != ".dockerignore"
+    ]
+    assert not leftovers
 
 
 def test_a_linked_git_dir_hooks_or_config_is_refused(

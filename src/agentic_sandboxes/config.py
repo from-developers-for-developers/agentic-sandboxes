@@ -118,8 +118,11 @@ agent:
   #         deny: ["Bash(git push:*)"]   # never push
   settings: {{}}
 
-  # At the first start, and after a change here, the agent checks the
-  # sandbox has what this project needs and tells you what to add here.
+  # At the first start the agent checks the sandbox has what this project
+  # needs and proposes what to add (tools, image, services, domains): agbox
+  # shows it when the session ends and applies it only if you agree. After
+  # a change here it checks what the change affects. `/agbox-setup` in the
+  # agent proposes a fix whenever something is missing.
   self_analysis: true
 
 sandbox:
@@ -408,7 +411,10 @@ def parse(text: str) -> Any:
     return yaml.load(text, Loader=_UniqueKeys)  # noqa: S506 (a SafeLoader)
 
 
-def load(root: Path, settings: Path | None = None) -> Config:
+def load(root: Path, settings: Path | None = None, text: str | None = None) -> Config:
+    """The settings of `root` (`settings`: the folder agbox.yaml is in, when
+    it is not `root`); `text`: agbox.yaml's text to check instead of the
+    file's, as an edit would leave it."""
     where = settings or root
     path = where / CONFIG_NAME
     if (where / "agbox.override.yaml").exists():
@@ -416,7 +422,8 @@ def load(root: Path, settings: Path | None = None) -> Config:
             f"agbox.override.yaml is now called {OVERRIDE_NAME}; rename it"
         )
     try:
-        text = path.read_text(encoding="utf-8")
+        if text is None:
+            text = path.read_text(encoding="utf-8")
         data = parse(text) or {}
         override = where / OVERRIDE_NAME
         override_text = (
@@ -512,21 +519,21 @@ def render(
     """agbox.yaml with these values and all the explaining comments."""
     hidden = DEFAULT_HIDDEN if hidden is None else hidden
     identity = "".join(
-        f"\n    {k}: {_scalar(v)}" for k, v in (git_identity or {}).items() if v
+        f"\n    {k}: {scalar(v)}" for k, v in (git_identity or {}).items() if v
     )
     auth_text = "".join(
-        f"\n  {name}:" + "".join(f"\n    {k}: {_scalar(v)}" for k, v in entry.items())
+        f"\n  {name}:" + "".join(f"\n    {k}: {scalar(v)}" for k, v in entry.items())
         for name, entry in (auth or {}).items()
     )
     access_text = "".join(
-        f"\n    {_scalar(k)}: {_scalar(v)}" for k, v in (access or {}).items()
+        f"\n    {scalar(k)}: {scalar(v)}" for k, v in (access or {}).items()
     )
     return TEMPLATE.format(
         agents="[" + ", ".join(agents) + "]",
-        image=f" {_scalar(image)}" if image else "",
-        services="[" + ", ".join(_scalar(s) for s in services or []) + "]",
-        network=f" {_scalar(network)}" if network else "",
-        hidden="\n".join(f"    - {_scalar(p)}" for p in hidden) if hidden else "    []",
+        image=f" {scalar(image)}" if image else "",
+        services="[" + ", ".join(scalar(s) for s in services or []) + "]",
+        network=f" {scalar(network)}" if network else "",
+        hidden="\n".join(f"    - {scalar(p)}" for p in hidden) if hidden else "    []",
         identity=identity,
         outbound=outbound,
         auth=auth_text or " {}",
@@ -535,7 +542,7 @@ def render(
     ).replace("hidden:\n    []", "hidden: []")
 
 
-def _scalar(value: str) -> str:
+def scalar(value: str) -> str:
     """A YAML scalar, quoted only when it has to be."""
     try:
         plain = yaml.safe_load(value) == value
