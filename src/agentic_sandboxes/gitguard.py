@@ -25,9 +25,11 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Collection
 from pathlib import Path
 
-from .config import Config, ConfigError, config_home
+from . import hidden
+from .config import Config, ConfigError, config_home, replacements
 
 # Not searched for nested repositories: third-party code, slow to walk.
 SKIP_DIRS = {"node_modules", "vendor"}
@@ -50,18 +52,44 @@ _RUNS = re.compile(
 )
 
 
-def git_dirs(root: Path) -> list[Path]:
+def hidden_folders(config: Config) -> list[Path]:
+    """The folders the agent sees empty: nothing in them reaches the host, so
+    git directories there need no protection and are not searched."""
+    # The same list generate.covered makes (a replaced folder shows its
+    # stand-in, so it is searched), so one search serves both.
+    replaced = replacements(config)
+    return [
+        d for d in hidden.resolve(config.root, config.hidden)[1] if d not in replaced
+    ]
+
+
+def git_dirs(root: Path, skip: Collection[Path] = ()) -> list[Path]:
     """Every git directory inside the folder: its own, nested repositories'
     and their submodules' (`modules/**`). A git directory outside the folder
-    is left alone: the agent cannot reach it."""
+    is left alone: the agent cannot reach it. Found once per start (walking a
+    big folder takes seconds)."""
+    return list(
+        hidden.remembered(
+            ("git_dirs", root, frozenset(skip)), lambda: _git_dirs(root, skip)
+        )
+    )
+
+
+def _git_dirs(root: Path, skip: Collection[Path]) -> list[Path]:
     found: set[Path] = set()
+    unseen = {str(path) for path in skip}
     for dirpath, dirnames, filenames in os.walk(root):
-        base = Path(dirpath)
         if ".git" in dirnames or ".git" in filenames:
-            gitdir = _gitdir_of(base, root)
+            gitdir = _gitdir_of(Path(dirpath), root)
             if gitdir is not None:
                 found.add(gitdir)
-        dirnames[:] = [d for d in dirnames if d != ".git" and d not in SKIP_DIRS]
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d != ".git"
+            and d not in SKIP_DIRS
+            and not (unseen and f"{dirpath}{os.sep}{d}" in unseen)
+        ]
     for gitdir in sorted(found):
         modules = gitdir / "modules"
         if modules.is_dir() and not modules.is_symlink():
@@ -84,13 +112,13 @@ def git_dirs(root: Path) -> list[Path]:
     return sorted(found)
 
 
-def protected(root: Path) -> list[Path]:
+def protected(root: Path, skip: Collection[Path] = ()) -> list[Path]:
     """The hooks folders and config files to mount read-only: every git
     directory's `hooks` and `config`. The folder's own `hooks` is created when
     missing, else the agent could create it."""
     own = _gitdir_of(root, root)
     paths: list[Path] = []
-    for gitdir in git_dirs(root):
+    for gitdir in git_dirs(root, skip):
         hooks = gitdir / "hooks"
         if hooks.is_symlink():
             raise ConfigError(_link_refused(hooks))
@@ -106,12 +134,12 @@ def protected(root: Path) -> list[Path]:
     return paths
 
 
-def findings(root: Path) -> list[str]:
+def findings(root: Path, skip: Collection[Path] = ()) -> list[str]:
     """What git would run, per git directory: settings that run commands and
     hook files, one line each, sorted."""
     lines: list[str] = []
     own = _gitdir_of(root, root)
-    for gitdir in git_dirs(root):
+    for gitdir in git_dirs(root, skip):
         where = gitdir.relative_to(root).as_posix()
         for name in CONFIG_FILES:
             path = gitdir / name
@@ -139,7 +167,7 @@ def check(config: Config, store: Path, interactive: bool | None = None) -> None:
     appeared since you last approved; refuse when you don't approve."""
     from .approval import confirm
 
-    current = findings(config.root)
+    current = findings(config.root, hidden_folders(config))
     approved = _load(store)
     if approved is None:  # first start with this check: what is there is yours
         save(store, current)
@@ -157,15 +185,22 @@ def check(config: Config, store: Path, interactive: bool | None = None) -> None:
         save(store, current)
 
 
-def unapproved(config: Config, store: Path) -> list[str]:
-    """What git would run now that you have not approved."""
+def unapproved(
+    config: Config, store: Path, skip: Collection[Path] | None = None
+) -> list[str]:
+    """What git would run now that you have not approved. `skip`: the folders
+    that were hidden during the session (default: the ones hidden now)."""
     approved = _load(store) or []
-    return [line for line in findings(config.root) if line not in approved]
+    if skip is None:
+        skip = hidden_folders(config)
+    return [line for line in findings(config.root, skip) if line not in approved]
 
 
-def report(config: Config, store: Path) -> None:
-    """After a session: say loudly what it added that git would run."""
-    new = unapproved(config, store)
+def report(config: Config, store: Path, skip: Collection[Path] | None = None) -> None:
+    """After a session: say loudly what it added that git would run. `skip`:
+    the folders hidden during it, known from the start, so nothing walks for
+    them again (a new folder the agent made is not among them: it is searched)."""
+    new = unapproved(config, store, skip)
     if not new:
         return
     print(

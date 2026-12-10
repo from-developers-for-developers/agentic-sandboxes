@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Collection
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -364,7 +365,13 @@ def check_spellings(config: Config) -> None:
     without generating anything: run it before the work a refusal would waste
     (approval, an image build)."""
     files, dirs, replaced = covered(config)
-    _other_spellings(config, files, dirs, replaced, git_protected(config.root))
+    _other_spellings(
+        config,
+        files,
+        dirs,
+        replaced,
+        git_protected(config.root, gitguard.hidden_folders(config)),
+    )
 
 
 def compose_yaml(
@@ -383,7 +390,7 @@ def compose_yaml(
     # What git on this machine would run: hooks, and config (core.hooksPath,
     # core.fsmonitor, filter drivers, …). Read-only, so nothing written in the
     # sandbox runs on the host at your next commit or `git status`.
-    protected = git_protected(config.root)
+    protected = git_protected(config.root, gitguard.hidden_folders(config))
     others = _other_spellings(config, files, dirs, replaced, protected)
 
     def over(target: Path, source: str) -> list[dict]:
@@ -674,10 +681,10 @@ def warnings(config: Config, git: access.Setup | None = None) -> list[str]:
     return found
 
 
-def git_protected(root: Path) -> list[Path]:
+def git_protected(root: Path, skip: Collection[Path] = ()) -> list[Path]:
     """The hooks folders and config files of every git directory in the
-    folder, to mount read-only (see gitguard)."""
-    return gitguard.protected(root)
+    folder, to mount read-only (see gitguard); not those in hidden folders."""
+    return gitguard.protected(root, skip)
 
 
 def commit_identity(config: Config) -> dict[str, str]:

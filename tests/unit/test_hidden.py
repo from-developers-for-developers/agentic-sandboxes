@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
+from unittest import mock
 
-from agentic_sandboxes import hidden
+from agentic_sandboxes import gitguard, hidden
 from tests.helpers import touch
 
 
@@ -65,3 +66,50 @@ def test_an_environment_is_not_searched_whatever_its_name(tmp_path: Path) -> Non
     touch(tmp_path, "tools/lib/.env")
     touch(tmp_path, "app/.env")
     assert hidden.resolve(tmp_path, [".env"])[0] == [tmp_path / "app" / ".env"]
+
+
+def test_a_snapshot_finds_the_git_directories_once(tmp_path: Path) -> None:
+    from agentic_sandboxes import gitguard
+
+    touch(tmp_path, "a/.git/HEAD")
+
+    @hidden.snapshotted
+    def twice() -> list[Path]:
+        first = gitguard.git_dirs(tmp_path)
+        touch(tmp_path, "b/.git/HEAD")  # not seen: the same walk serves the rest
+        assert gitguard.git_dirs(tmp_path) == first
+        return first
+
+    assert twice() == [tmp_path / "a" / ".git"]
+    assert len(gitguard.git_dirs(tmp_path)) == 2  # outside: fresh
+
+
+def test_git_directories_in_hidden_folders_are_not_searched(tmp_path: Path) -> None:
+    from agentic_sandboxes import gitguard
+
+    touch(tmp_path, "trees/a/.git/HEAD")
+    touch(tmp_path, "keep/.git/HEAD")
+    found = gitguard.git_dirs(tmp_path, [tmp_path / "trees"])
+    assert found == [tmp_path / "keep" / ".git"]
+    assert len(gitguard.git_dirs(tmp_path)) == 2
+
+
+def test_a_start_finds_the_git_directories_once(tmp_path: Path) -> None:
+    from agentic_sandboxes import config as cfg
+    from agentic_sandboxes import generate
+
+    touch(
+        tmp_path,
+        "agbox.yaml",
+        "agent:\n  use: [claude]\nsecurity:\n  hidden: [trees/]\n",
+    )
+    touch(tmp_path, "trees/a/.git/HEAD")
+    touch(tmp_path, "keep/.git/HEAD")
+    config = cfg.load(tmp_path)
+    with (
+        mock.patch.object(gitguard, "_git_dirs", wraps=gitguard._git_dirs) as walk,
+        hidden.snapshot(),
+    ):
+        generate.git_protected(tmp_path, gitguard.hidden_folders(config))
+        gitguard.findings(tmp_path, gitguard.hidden_folders(config))
+    assert walk.call_count == 1

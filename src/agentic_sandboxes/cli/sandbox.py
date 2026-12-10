@@ -285,7 +285,9 @@ def run(
     rounds = 0
     try:
         while True:
-            config, compose, why, label = _ready(config, agent, applied)
+            with hidden.snapshot():
+                config, compose, why, label = _ready(config, agent, applied)
+                hidden_then = gitguard.hidden_folders(config)
             if not (analyse and agent.skills_dir and config.self_analysis):
                 why = None
             if why:
@@ -300,7 +302,7 @@ def run(
             try:
                 code = _compose(config, compose, ["run", "--rm", agent.name, *started])
             finally:
-                gitguard.report(config, approval.store(config))
+                gitguard.report(config, approval.store(config), hidden_then)
             if rounds == ROUNDS:
                 if proposal.pending(config):
                     print(

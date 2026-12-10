@@ -11,10 +11,12 @@ ignores case (macOS), so does matching: `.env` hides `.ENV`, `secrets/` hides
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import functools
 import os
-from collections.abc import Callable, Iterable
+import re
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
@@ -49,13 +51,15 @@ class _Rule:
     dir_only: bool
     fold: bool = False
 
+    def __post_init__(self) -> None:
+        pattern = self.pattern.casefold() if self.fold else self.pattern
+        object.__setattr__(self, "_match", re.compile(fnmatch.translate(pattern)).match)
+
     def matches(self, rel: str, name: str, is_dir: bool) -> bool:
         if self.dir_only and not is_dir:
             return False
         text = rel if self.anchored else name
-        if self.fold:
-            return fnmatch.fnmatchcase(text.casefold(), self.pattern.casefold())
-        return fnmatch.fnmatchcase(text, self.pattern)
+        return self._match(text.casefold() if self.fold else text) is not None  # type: ignore[attr-defined]
 
 
 def _rules(patterns: Iterable[str], fold: bool = False) -> list[_Rule]:
@@ -83,33 +87,47 @@ _snapshot: dict[tuple[Path, tuple[str, ...]], tuple[list[Path], list[Path]]] | N
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+@contextlib.contextmanager
+def snapshot() -> Iterator[None]:
+    """Inside, `resolve` and the other walks remember their answer; afresh
+    outside. Nested ones share the outer one."""
+    global _snapshot
+    if _snapshot is not None:
+        yield
+        return
+    _snapshot = {}
+    try:
+        yield
+    finally:
+        _snapshot = None
+
+
 def snapshotted(function: F) -> F:
-    """Run `function` with one walk per set of patterns: `resolve` remembers
-    its answer until the function returns."""
+    """Run `function` inside `snapshot()`: one walk per start, not one per step."""
 
     @functools.wraps(function)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        global _snapshot
-        if _snapshot is not None:  # already inside one
+        with snapshot():
             return function(*args, **kwargs)
-        _snapshot = {}
-        try:
-            return function(*args, **kwargs)
-        finally:
-            _snapshot = None
 
     return wrapper  # type: ignore[return-value]
+
+
+def remembered(key: Any, compute: Callable[[], Any]) -> Any:
+    """`compute()`, once per start inside `snapshotted`; always afresh outside."""
+    if _snapshot is None:
+        return compute()
+    if key not in _snapshot:
+        _snapshot[key] = compute()
+    return _snapshot[key]
 
 
 def resolve(root: Path, patterns: Iterable[str]) -> tuple[list[Path], list[Path]]:
     """Return (files, folders) under root that match, as absolute paths."""
     patterns = list(patterns)
-    if _snapshot is None:
-        return _walk(root, patterns)
-    key = (root, tuple(patterns))
-    if key not in _snapshot:
-        _snapshot[key] = _walk(root, patterns)
-    files, dirs = _snapshot[key]
+    files, dirs = remembered(
+        ("resolve", root, tuple(patterns)), lambda: _walk(root, patterns)
+    )
     return list(files), list(dirs)
 
 
@@ -119,28 +137,27 @@ def _walk(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:
     dirs: list[Path] = []
     if not rules:
         return files, dirs
-    for dirpath, dirnames, filenames in os.walk(root):
-        base = Path(dirpath)
-        # An environment is recognised from its own listing: no stat per folder.
-        if base != root and ("pyvenv.cfg" in filenames or "conda-meta" in dirnames):
-            dirnames[:] = []
+    top = str(root)
+    # Strings, not Paths, while walking: a big project has a million files, and
+    # a Path is made only for the ones that match.
+    for dirpath, dirnames, filenames in os.walk(top):
+        if dirpath != top and ("pyvenv.cfg" in filenames or "conda-meta" in dirnames):
+            dirnames[:] = []  # an environment, recognised from its own listing
             continue
-        rel_base = base.relative_to(root)
+        rel_base = "" if dirpath == top else os.path.relpath(dirpath, top)
+        prefix = rel_base.replace(os.sep, "/") + "/" if rel_base else ""
         kept = []
         for name in sorted(dirnames):
             if name == ".git" or name == ".agbox":
                 continue
-            rel = (rel_base / name).as_posix()
             # Installed code can be hidden whole (`.venv/`), never searched inside.
-            if any(rule.matches(rel, name, True) for rule in rules):
-                dirs.append(base / name)
-            elif name in SKIP_DIRS:
-                continue
-            else:
+            if any(rule.matches(prefix + name, name, True) for rule in rules):
+                dirs.append(Path(dirpath, name))
+            elif name not in SKIP_DIRS:
                 kept.append(name)
         dirnames[:] = kept
-        for name in sorted(filenames):
-            rel = (rel_base / name).as_posix()
-            if any(rule.matches(rel, name, False) for rule in rules):
-                files.append(base / name)
+        for name in sorted(
+            n for n in filenames if any(r.matches(prefix + n, n, False) for r in rules)
+        ):
+            files.append(Path(dirpath, name))
     return files, dirs

@@ -334,7 +334,9 @@ def approve(
 
     folder = store(config)
     if git:
-        gitguard.save(folder, gitguard.findings(config.root))
+        gitguard.save(
+            folder, gitguard.findings(config.root, gitguard.hidden_folders(config))
+        )
     if pins:
         _save_pins(config, remotes_text(config, remotes))
     folder.mkdir(parents=True, exist_ok=True)
