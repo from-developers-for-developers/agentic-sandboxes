@@ -16,6 +16,11 @@ git -C ~/tools/agentic-sandboxes checkout dev
 pipx install --editable ~/tools/agentic-sandboxes
 ```
 
+To keep the PyPI `agbox` for your own work, install the clone beside it as
+`agbox-dev` instead (`pipx install --editable --suffix=-dev …`): a separate
+agbox with its own settings, tokens, sandboxes and images (see
+[development-releases.md](development-releases.md#running-the-development-version)).
+
 After a `git pull` in the checkout, the new code is live with no reinstall.
 The sandbox image follows by itself: the next `agbox` rebuilds it when the
 new version builds it differently.

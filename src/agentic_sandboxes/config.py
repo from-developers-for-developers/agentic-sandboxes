@@ -331,7 +331,10 @@ class Config:
     @property
     def image_prefix(self) -> str:
         """Global settings: one set of images for every folder that uses them."""
-        return "global" if self.is_global else self.folder_id
+        if self.is_global:
+            found = instance()
+            return f"{found}-global" if found else "global"
+        return self.folder_id
 
     @property
     def override_file(self) -> Path:
@@ -368,12 +371,38 @@ def refuse_broad(folder: Path) -> None:
         )
 
 
+INSTANCE_VARIABLE = "AGBOX_INSTANCE"
+
+
+def instance() -> str | None:
+    """Which agbox this is, when not the plain one: a second install (a
+    development version as `agbox-dev`: `dev`) keeps its own settings,
+    tokens, sandboxes and images, and never touches the plain one's."""
+    value = os.environ.get(INSTANCE_VARIABLE, "")
+    if not value:
+        return None
+    if not re.fullmatch(r"[a-z0-9]{1,16}", value):
+        raise ConfigError(
+            f"{INSTANCE_VARIABLE}={value!r}: use up to 16 lower case letters or digits"
+        )
+    return value
+
+
+def app_name() -> str:
+    """`agbox`, or `agbox-dev` for the instance `dev`: the name of its
+    folders, Keychain entries and Docker names."""
+    found = instance()
+    return f"agbox-{found}" if found else "agbox"
+
+
 def config_home() -> Path:
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "agbox"
+    return (
+        Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / app_name()
+    )
 
 
 def cache_dir() -> Path:
-    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agbox"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / app_name()
 
 
 def global_dir() -> Path:
@@ -1134,7 +1163,8 @@ def _git_identity(git: dict[str, Any], path: Path) -> dict[str, str]:
 
 def _folder_id(root: Path) -> str:
     digest = hashlib.sha256(str(root).encode()).hexdigest()[:6]
-    return f"{docker_name(root.name)}-{digest}"
+    found = instance()
+    return f"{found + '-' if found else ''}{docker_name(root.name)}-{digest}"
 
 
 def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str, Auth]:

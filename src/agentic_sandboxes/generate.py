@@ -40,6 +40,7 @@ from .config import (
     OVERRIDE_NAME,
     Config,
     ConfigError,
+    app_name,
     replacements,
 )
 from .rules import RULES_NAME
@@ -136,7 +137,8 @@ def _home_volumes(config: Config, agent: Agent) -> list[tuple[str, str | None]]:
     found = []
     for index in range(len(agent.home_dirs)):
         volume = f"{agent.name}-home" + (f"-{index}" if index else "")
-        found.append((volume, f"agbox-global-{volume}" if config.is_global else None))
+        fixed = f"{app_name()}-global-{volume}" if config.is_global else None
+        found.append((volume, fixed))
     return found
 
 

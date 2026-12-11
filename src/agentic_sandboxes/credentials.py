@@ -20,10 +20,13 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .config import config_home
+from .config import app_name, config_home
 from .errors import AgboxError
 
-KEYCHAIN_SERVICE = "agbox"
+
+def keychain_service() -> str:
+    """The Keychain entries' service: agbox's own, or a second install's."""
+    return app_name()
 
 
 def _keychain() -> bool:
@@ -55,7 +58,7 @@ def store(agent: str, token: str) -> None:
                 "add-generic-password",
                 "-U",
                 "-s",
-                KEYCHAIN_SERVICE,
+                keychain_service(),
                 "-a",
                 agent,
                 "-w",
@@ -80,7 +83,7 @@ def load(agent: str) -> str | None:
                 "security",
                 "find-generic-password",
                 "-s",
-                KEYCHAIN_SERVICE,
+                keychain_service(),
                 "-a",
                 agent,
                 "-w",
@@ -104,7 +107,7 @@ def clear(agent: str) -> bool:
                 "security",
                 "delete-generic-password",
                 "-s",
-                KEYCHAIN_SERVICE,
+                keychain_service(),
                 "-a",
                 agent,
             ],

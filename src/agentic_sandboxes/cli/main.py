@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import os
+import re
 import sys
 from pathlib import Path
 
@@ -14,6 +16,8 @@ from .parser import build_parser, split_passthrough
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        _instance_from_command(sys.argv[0])
     argv, passthrough = split_passthrough(list(sys.argv[1:] if argv is None else argv))
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -97,3 +101,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+
+
+def _instance_from_command(command: str) -> None:
+    """A second install's command (pipx's `--suffix=-dev` names it
+    `agbox-dev`) is its own instance, unless AGBOX_INSTANCE says which."""
+    found = re.fullmatch(
+        r"(?:agbox|agentic-sandboxes)-([a-z0-9]{1,16})", Path(command).name
+    )
+    if found and not os.environ.get(cfg.INSTANCE_VARIABLE):
+        os.environ[cfg.INSTANCE_VARIABLE] = found.group(1)

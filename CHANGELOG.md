@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-11
+
+- Added: a second install, `agbox-dev` (pipx's `--suffix=-dev`), is an agbox of its own: its settings, tokens, sandboxes and images never meet the plain `agbox`'s. `AGBOX_INSTANCE` names one by hand. See documentation/development-releases.md.
+
 ## 2026-12-10
 
 - Changed: on a case-insensitive disk, hidden names with too many spellings (see limitations) are refused at the start of `agbox` and `agbox install`, before the settings approval, the token check and any image build, instead of after a rebuild.

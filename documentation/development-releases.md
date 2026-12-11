@@ -62,6 +62,23 @@ The package name is the PyPI one, so remove a PyPI install first with
 `pipx install --editable --suffix=-dev ~/tools/agentic-sandboxes`, which
 installs the clone's commands as `agbox-dev` and `agentic-sandboxes-dev`.
 
+`agbox-dev` is an agbox of its own (the instance `dev`, from its command's
+name): it shares nothing with the plain `agbox`, so trying a development
+version never touches the sandboxes you work in.
+
+| | `agbox` | `agbox-dev` |
+| --- | --- | --- |
+| Settings, approvals, outbound list | `~/.config/agbox` | `~/.config/agbox-dev` |
+| Generated files | `~/.cache/agbox` | `~/.cache/agbox-dev` |
+| Keychain entries (tokens) | service `agbox` | service `agbox-dev` |
+| Containers, networks, volumes | `agbox-<folder>-…` | `agbox-dev-<folder>-…` |
+| Images | `agbox/<folder>-…` | `agbox/dev-<folder>-…` |
+
+So `agbox-dev` asks for its approvals, tokens (`agbox-dev token set`) and
+outbound domains afresh, and builds its own images. `AGBOX_INSTANCE=NAME`
+picks an instance by hand (up to 16 lower case letters or digits); it wins
+over the command's name.
+
 ## One-time publishing setup
 
 1. In the GitHub repository, create the environment `pypi`. Restrict its
