@@ -130,7 +130,10 @@ changelog and in [limitations.md](limitations.md):
   input (parsed YAML) and narrow it before it goes further.
 - Keep comments focused on constraints and reasons. Remove obsolete comments.
 - Add a dependency only when its concrete benefit exceeds the maintenance
-  cost; agbox has one, PyYAML.
+  cost; agbox has one, PyYAML. The SSH gateway's libraries (paramiko and its
+  own) are not dependencies: `agbox enable ssh --gateway` fetches them, after
+  asking, pinned in assets/ssh-requirements.txt, and only sshgateway.py
+  imports them.
 
 ## 9. Handle failures and command data precisely
 

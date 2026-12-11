@@ -47,6 +47,11 @@ failed job: it reuses the built files and the chosen version.
 
 Merge `dev` into `main` and push `main`.
 
+The SSH gateway's libraries are pinned with their checksums in
+`src/agentic_sandboxes/assets/ssh-requirements.txt`. To move a version, read
+its changelog, change `PINS` in `scripts/update-ssh-requirements`, run it,
+and keep the `paramiko` version in `pyproject.toml`'s `dev` extra alike.
+
 ## Running the development version
 
 `dev` is used from a clone, installed in editable mode:
@@ -69,10 +74,12 @@ version never touches the sandboxes you work in.
 | | `agbox` | `agbox-dev` |
 | --- | --- | --- |
 | Settings, approvals, outbound list | `~/.config/agbox` | `~/.config/agbox-dev` |
-| Generated files | `~/.cache/agbox` | `~/.cache/agbox-dev` |
+| Generated files, locks | `~/.cache/agbox` | `~/.cache/agbox-dev` |
+| Fetched libraries | `~/.local/share/agbox` | `~/.local/share/agbox-dev` |
 | Keychain entries (tokens) | service `agbox` | service `agbox-dev` |
 | Containers, networks, volumes | `agbox-<folder>-…` | `agbox-dev-<folder>-…` |
 | Images | `agbox/<folder>-…` | `agbox/dev-<folder>-…` |
+| SSH apps' hosts | `agbox-<folder>` | `agbox-dev-<folder>` |
 
 So `agbox-dev` asks for its approvals, tokens (`agbox-dev token set`) and
 outbound domains afresh, and builds its own images. `AGBOX_INSTANCE=NAME`

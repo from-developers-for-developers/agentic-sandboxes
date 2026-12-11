@@ -95,6 +95,13 @@ GLOBAL_SCOPE = "global"
 # Where the agent's login is kept (`agent.login`).
 LOGIN_SANDBOX = "sandbox"
 LOGIN_HOST = "host"
+# How apps that work over SSH (the Claude desktop app) reach a folder's
+# sandbox, set with `agbox enable ssh` and kept on this machine, never in the
+# folder: the app's own login goes into the sandbox, or a gateway on this
+# machine swaps it for the agent's placeholder first.
+SSH_APP_LOGIN = "app-login"
+SSH_GATEWAY = "gateway"
+SSH_MODES = (SSH_APP_LOGIN, SSH_GATEWAY)
 
 TEMPLATE = """\
 # agbox: what the agent's sandbox gets. Only this folder is mounted into it.
@@ -295,6 +302,8 @@ class Config:
     agent_login: str = LOGIN_SANDBOX
     install: list[str] = field(default_factory=list)
     self_analysis: bool = True
+    # `agbox enable ssh` for this folder (one of SSH_MODES), or None.
+    ssh: str | None = None
     # Where agbox.yaml lives when it is not in the folder: your global settings.
     settings: Path | None = None
     # The settings files exactly as they were read, by name (None: no such
@@ -403,6 +412,74 @@ def config_home() -> Path:
 
 def cache_dir() -> Path:
     return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / app_name()
+
+
+def data_dir() -> Path:
+    return (
+        Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+        / app_name()
+    )
+
+
+def ssh_hosts_file() -> Path:
+    """The folders SSH apps may reach, by host name: written by `agbox enable
+    ssh`, on this machine only."""
+    return config_home() / "ssh" / "hosts.json"
+
+
+def ssh_hosts(strict: bool = False) -> dict[str, dict[str, Any]]:
+    """{host name: {"root": folder, "mode": one of SSH_MODES, "docker":
+    Docker's folder, "env": {name: value} carried into its connections}}, the
+    last two as at its `agbox enable ssh`. A file that
+    can't be read as such: no host when reading for a start, an error when
+    about to rewrite it (`strict`), so no other folder's entry is lost."""
+    path = ssh_hosts_file()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as error:
+        if strict:
+            raise ConfigError(
+                f"{path} can't be read ({error}); fix or remove it"
+            ) from None
+        return {}
+    entries = data if isinstance(data, dict) else None
+    hosts = {
+        name: {
+            "root": entry["root"],
+            "mode": entry["mode"],
+            "docker": entry.get("docker", ""),
+            "env": dict(entry.get("env", {})),
+        }
+        for name, entry in (entries or {}).items()
+        if isinstance(name, str)
+        and isinstance(entry, dict)
+        and isinstance(entry.get("root"), str)
+        and entry.get("mode") in SSH_MODES
+        and isinstance(entry.get("docker", ""), str)
+        and _variables(entry.get("env", {}))
+    }
+    if strict and (entries is None or len(hosts) != len(entries)):
+        raise ConfigError(f"{path} has entries agbox doesn't know; fix or remove it")
+    return hosts
+
+
+def _variables(value: object) -> bool:
+    return isinstance(value, dict) and all(
+        isinstance(k, str)
+        and re.fullmatch(r"[A-Z_][A-Z0-9_]*", k)
+        and isinstance(v, str)
+        for k, v in value.items()
+    )
+
+
+def ssh_mode(root: Path) -> str | None:
+    """How SSH apps reach this folder's sandbox (`agbox enable ssh`), or None."""
+    for entry in ssh_hosts().values():
+        if entry["root"] == str(root):
+            return str(entry["mode"])
+    return None
 
 
 def global_dir() -> Path:
@@ -753,6 +830,7 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         agent_login=login,
         install=_str_list(data, "sandbox.install", path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
+        ssh=ssh_mode(root),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
     )
 

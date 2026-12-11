@@ -8,7 +8,8 @@ what agbox does not do yet, is in
 
 ## 2026-12-11
 
-- Added: a second install, `agbox-dev` (pipx's `--suffix=-dev`), is an agbox of its own: its settings, tokens, sandboxes and images never meet the plain `agbox`'s. `AGBOX_INSTANCE` names one by hand. See documentation/development-releases.md.
+- Added: a second install, `agbox-dev` (pipx's `--suffix=-dev`), is an agbox of its own: its settings, tokens, sandboxes, images and SSH hosts never meet the plain `agbox`'s. `AGBOX_INSTANCE` names one by hand. See documentation/development-releases.md.
+- Added: `agbox enable ssh` lets apps that work over SSH, the Claude desktop app's Code tab first, use a folder's sandbox as host `agbox-<folder>`, with everything the sandbox keeps in a terminal session; `agbox disable ssh` and `agbox stop`. ssh reaches it through one `Include` at the top of `~/.ssh/config` and a pipe, never a port. `--app-login` needs nothing extra, but the app's own Claude login is then readable in the sandbox until it expires; `--gateway` (with `agent.login: host`) swaps it for the placeholder on your machine, in an SSH server inside agbox whose libraries (paramiko and its own) are fetched only when you choose it, after asking, pinned by checksum. A sandbox left running for SSH apps is refused once the folder's settings or its image change (`agbox stop`, then connect again); a session's processes stop with the app's connection under `--gateway`. See documentation/ssh-apps.md.
 
 ## 2026-12-10
 

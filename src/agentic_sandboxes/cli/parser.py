@@ -14,6 +14,9 @@ agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
 agbox token [set|clear] [AGENT]  the agent's token, kept on this machine
+agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
+agbox disable ssh            stop that
+agbox stop                   stop the sandbox SSH apps use here
 agbox auth [set|clear NAME]  the credentials of auth: in your settings
 """
 
@@ -74,6 +77,13 @@ def build_parser() -> argparse.ArgumentParser:
             "the credentials of auth: in your settings: which SSH agent holds each "
             "key, whether each token is stored; `set NAME` stores a token",
         ),
+        (
+            "enable",
+            "let apps that work over SSH (the Claude desktop app) use this "
+            "folder's sandbox, as host agbox-<folder>",
+        ),
+        ("disable", "no longer let SSH apps use this folder's sandbox"),
+        ("stop", "stop the sandbox SSH apps use here (it keeps running otherwise)"),
     ):
         sub = commands.add_parser(
             name,
@@ -124,6 +134,26 @@ def build_parser() -> argparse.ArgumentParser:
                 metavar="[set|clear NAME]",
                 help="nothing: each credential; set or clear a token entry's token",
             )
+        elif name in ("enable", "disable"):
+            sub.add_argument("what", choices=["ssh"], help="what to turn on or off")
+            if name == "enable":
+                how = sub.add_mutually_exclusive_group()
+                how.add_argument(
+                    f"--{cfg.SSH_APP_LOGIN}",
+                    dest="ssh_mode",
+                    action="store_const",
+                    const=cfg.SSH_APP_LOGIN,
+                    help="the app's own login goes into the sandbox (readable "
+                    "there until it expires); nothing extra to install",
+                )
+                how.add_argument(
+                    f"--{cfg.SSH_GATEWAY}",
+                    dest="ssh_mode",
+                    action="store_const",
+                    const=cfg.SSH_GATEWAY,
+                    help="a gateway on this machine swaps the app's login for the "
+                    "placeholder (needs agent.login: host; fetches paramiko once)",
+                )
         elif name not in ("approve", "domains", "blocked", "reset", "auth"):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")
         if name == "bash":
@@ -132,6 +162,9 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="always start a new sandbox container",
             )
+    # Run by your ssh for each connection to an agbox-* host, not by you.
+    connect = commands.add_parser("ssh-connect")
+    connect.add_argument("name")
     return parser
 
 

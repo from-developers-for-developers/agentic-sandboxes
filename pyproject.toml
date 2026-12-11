@@ -45,6 +45,9 @@ dev = [
   # Exact, so local checks and CI format alike; raise it deliberately.
   "ruff==0.17.0",
   "types-PyYAML>=6.0",
+  # For the tests of `agbox enable ssh --gateway`; users get it only by
+  # choosing that, from assets/ssh-requirements.txt (keep the two alike).
+  "paramiko==5.1.0",
 ]
 
 [project.scripts]
@@ -100,3 +103,8 @@ no_implicit_optional = true
 warn_redundant_casts = true
 warn_return_any = true
 warn_unused_ignores = true
+
+# Fetched only for `agbox enable ssh --gateway` (sshlibs.py), and untyped.
+[[tool.mypy.overrides]]
+module = ["paramiko", "paramiko.*"]
+ignore_missing_imports = true

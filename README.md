@@ -89,6 +89,7 @@ Later, `/agbox-setup` in the agent does the same for whatever is missing.
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the login and approvals. |
+| `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
 
 `agbox --help` lists the rest.
 
@@ -153,6 +154,8 @@ agbox does not do yet.
   global settings, `agbox.local.yaml`, the outbound list.
 - [git-and-credentials.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/git-and-credentials.md): remotes,
   SSH keys, tokens, host aliases, several remotes.
+- [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md): the Claude
+  desktop app (or another SSH app) in the sandbox, with or without its login.
 - [how-it-works.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/how-it-works.md): what the agent gets,
   approvals, the proxy, the image.
 - [limitations.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/limitations.md): what the sandbox does not

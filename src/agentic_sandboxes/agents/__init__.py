@@ -30,6 +30,10 @@ class Credential:
     # Relative to /home/agent: where the agent keeps a login of its own, which
     # the agent could read (a warning names it when it is still there).
     stored_login: str
+    # How the app's own token starts, when an SSH app (the Claude desktop app)
+    # sends it to the sandbox: agbox's gateway swaps every such token for
+    # `placeholder` on this machine (`agbox enable ssh --gateway`).
+    token_prefix: str = ""
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,11 @@ class Agent:
     skills_dir: str | None = None
     # How the agent's login can stay out of the sandbox; None: it can't.
     credential: Credential | None = None
+    # The key of its settings whose variables win over the environment the
+    # agent starts with ("env" for Claude Code), or None. An SSH app passes
+    # its own login and API address to the agent it starts; agbox's managed
+    # settings put the placeholder and the proxy back (`agent.login: host`).
+    settings_env: str | None = None
 
 
 from .claude import CLAUDE  # noqa: E402

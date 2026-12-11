@@ -11,7 +11,7 @@ from pathlib import Path
 from .. import approval, buildguard, docker, generate, gitguard, gitrepos, hiddenguard
 from .. import config as cfg
 from ..errors import AgboxError
-from . import auth, domains, initialization, sandbox, token
+from . import auth, domains, initialization, sandbox, ssh, sshconnect, token
 from .parser import build_parser, split_passthrough
 
 
@@ -30,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     if not start.is_dir():
         parser.error(f"-C {args.directory}: no such folder")
     try:
+        if args.command == "ssh-connect":  # stdout is the SSH connection
+            return sshconnect.command(args.name)
         if args.command == "token":  # yours, for every folder: needs none
             return token.command(args.words, start)
         if args.command == "auth":
@@ -88,11 +90,17 @@ def main(argv: list[str] | None = None) -> int:
             return domains.blocked(config)
         if args.command == "reset":
             return sandbox.reset(config, args.everything, args.yes)
+        if args.command == "enable":
+            return ssh.enable(config, args.ssh_mode, terminal)
+        if args.command == "disable":
+            return ssh.disable(config)
         agent = sandbox.agent_for(config, args.agent)
         if args.command == "install":
             return sandbox.install(config, agent)
         if args.command in ("bash", "shell"):
             return sandbox.bash(config, agent, new=args.new)
+        if args.command == "stop":
+            return ssh.stop(config)
         return sandbox.run(
             config, agent, agent.command + passthrough, analyse=not passthrough
         )
