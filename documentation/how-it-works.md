@@ -148,3 +148,11 @@ hosts only. The sandbox resolves the names of its services and containers
 (`mysql`), and with `security.host_access` `host.docker.internal`; every
 other name is "not found", so a lookup can't carry data out. With
 `security.outbound: open`, lookups are not filtered.
+
+Tokens the agent may use but never read (its login with `agent.login: host`,
+git's from `git.access`, and a remote MCP server's from its `auth:`) reach the proxy alone: each
+is mounted into a folder only root may enter, copied at the start where only
+the proxy's user can read it, and added by the proxy to plain-HTTP calls
+made to its own ports, for the hosts, paths and methods the settings give it.
+A remote MCP server's calls come to port 3131 as `/HOST/PATH`, the URL agbox
+writes into the agent's MCP servers; any other host or method is refused.

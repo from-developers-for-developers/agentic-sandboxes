@@ -218,9 +218,13 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `src/agentic_sandboxes/agents/`.
 - Control of a running stack through a filtered Docker API proxy (logs,
   restart; no create, no exec).
-- Other credentials than the agent's and git's (an API key of your app) kept
-  out of the sandbox behind an injecting proxy, as `agent.login: host` and
-  `token: stored` in `auth` do.
+- Hidden tokens for MCP servers started in the sandbox (`command:`): only a
+  remote server's (`auth:` on its entry) is added by the proxy; the agent can
+  read every `agent.mcp` entry, its `headers` and `env` included. Adding a
+  token to HTTPS calls as they are would take a certificate authority the
+  sandbox trusts, for those hosts only.
+- MCP servers that log in in the browser (OAuth), whose callback can't reach
+  the sandbox.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 

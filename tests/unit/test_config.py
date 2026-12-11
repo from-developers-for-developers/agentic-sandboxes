@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -74,6 +75,82 @@ def test_outbound_must_be_strict_or_open(root: Path) -> None:
 def test_agent_settings_for_unknown_agents_are_refused(root: Path) -> None:
     edit_config(root, "settings: {}", "settings:\n    nope: {a: 1}")
     with pytest.raises(cfg.ConfigError):
+        cfg.load(root)
+
+
+def test_agbox_local_yaml_adds_replaces_and_switches_off_mcp_servers(
+    root: Path,
+) -> None:
+    assert cfg.load(root).mcp_servers("claude") is None
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp:\n    claude:\n"
+        "      docs: {type: http, url: 'https://docs.example.com/mcp'}\n"
+        "      browser: {command: npx, args: ['@playwright/mcp']}\n"
+        "      lint: {command: lint-mcp}\n",
+    )
+    (root / cfg.OVERRIDE_NAME).write_text(
+        "agent:\n  mcp:\n    claude:\n"
+        "      browser: null\n"
+        "      lint: {command: lint-mcp, args: [--strict]}\n"
+        "      notes: {command: notes-mcp}\n"
+    )
+    assert cfg.load(root).mcp_servers("claude") == {
+        "docs": {"type": "http", "url": "https://docs.example.com/mcp"},
+        "lint": {"command": "lint-mcp", "args": ["--strict"]},
+        "notes": {"command": "notes-mcp"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("file", "mcp", "message"),
+    [
+        (cfg.CONFIG_NAME, "[docs]", "must map agent names"),
+        (cfg.CONFIG_NAME, "{nope: {}}", "unknown agent nope"),
+        (cfg.CONFIG_NAME, "{claude: [docs]}", "must map server names"),
+        (cfg.CONFIG_NAME, "{claude: {docs: null}}", "agent.mcp.claude.docs must"),
+        (cfg.CONFIG_NAME, "{claude: {docs: {type: http}}}", "a `url`"),
+        (cfg.OVERRIDE_NAME, "{claude: {docs: {args: [x]}}}", "or null"),
+        (cfg.CONFIG_NAME, "{claude: {'my docs': {command: c}}}", "'my docs' must"),
+        (cfg.CONFIG_NAME, "{claude: {a.b: {command: c}}}", "'a.b' must"),
+        (cfg.CONFIG_NAME, "{claude: null}", "({}: no servers)"),
+        (cfg.OVERRIDE_NAME, "{claude: null}", "({}: no servers)"),
+        (cfg.CONFIG_NAME, "{claude: {docs: {url: u}}}", "docs.type must be http"),
+        (cfg.CONFIG_NAME, "{claude: {d: {type: ws, url: u}}}", "d.type must be"),
+        (cfg.CONFIG_NAME, "{claude: {d: {command: c, type: http}}}", "be stdio"),
+        (cfg.CONFIG_NAME, "{claude: {d: {type: http, url: u, header: {}}}}", "header"),
+        (cfg.CONFIG_NAME, "{claude: {d: {command: c, url: u}}}", "command"),
+        (cfg.CONFIG_NAME, "{claude: {d: {command: c, args: x}}}", "d.args must"),
+        (cfg.CONFIG_NAME, "{claude: {d: {command: c, args: [1]}}}", "d.args must"),
+        (cfg.CONFIG_NAME, "{claude: {d: {command: c, env: {S: 2024-01-01}}}}", "d.env"),
+        (cfg.CONFIG_NAME, "{claude: {d: {command: c, env: {1: a, B: b}}}}", "d.env"),
+        (
+            cfg.OVERRIDE_NAME,
+            "{claude: {d: {type: sse, url: u, headers: [x]}}}",
+            "d.headers",
+        ),
+    ],
+)
+def test_malformed_mcp_servers_are_refused(
+    root: Path, file: str, mcp: str, message: str
+) -> None:
+    if file == cfg.CONFIG_NAME:
+        edit_config(root, "  mcp: {}\n", f"  mcp: {mcp}\n")
+    else:
+        (root / file).write_text(f"agent:\n  mcp: {mcp}\n")
+    with pytest.raises(cfg.ConfigError, match=re.escape(message)):
+        cfg.load(root)
+
+
+def test_mcp_servers_of_an_agent_agbox_cant_give_them_are_refused(
+    root: Path,
+) -> None:
+    edit_config(root, "  mcp: {}\n", "  mcp: {claude: {}}\n")
+    with (
+        mock.patch.dict(cfg.AGENTS, {"claude": replace(CLAUDE, managed_mcp=None)}),
+        pytest.raises(cfg.ConfigError, match="can't set claude's MCP servers"),
+    ):
         cfg.load(root)
 
 
@@ -317,3 +394,172 @@ def test_init_keeps_the_compose_section_as_written() -> None:
 def test_init_never_keeps_a_compose_section_the_file_does_not_mean(text: str) -> None:
     with pytest.raises(cfg.ConfigError, match="can't be kept"):
         cfg.compose_section(text)
+
+
+def test_a_remote_mcp_servers_auth_gives_its_host_a_token_yours_winning(
+    root: Path,
+) -> None:
+    edit_config(root, "auth: {}\n", "auth:\n  bb:\n    token: stored\n")
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp:\n    claude:\n"
+        "      atl: {type: http, url: 'https://mcp.atlassian.com/v1/mcp', auth: bb}\n"
+        "      docs: {type: http, url: 'https://docs.example.com/mcp', auth: bb}\n"
+        "      plain: {type: http, url: 'https://plain.example.com/mcp'}\n",
+    )
+    (root / cfg.OVERRIDE_NAME).write_text(
+        "auth:\n  mine:\n    token: stored\n"
+        "agent:\n  mcp:\n    claude:\n"
+        "      docs: {type: http, url: 'https://docs.example.com/v2',"
+        " auth: {name: mine, send: bearer}}\n"
+    )
+    config = cfg.load(root)
+    assert config.api("claude") == {
+        "mcp.atlassian.com": cfg.ApiAccess("mcp.atlassian.com", "bb"),
+        "docs.example.com": cfg.ApiAccess("docs.example.com", "mine", "bearer"),
+    }
+    assert cfg.mcp_auth_names(config.agent_mcp, config.local_mcp) == {"bb", "mine"}
+
+
+def test_a_switched_off_servers_auth_gives_no_token(root: Path) -> None:
+    # A teammate without the shared server's credential switches it off.
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp:\n    claude:\n"
+        "      atl: {type: http, url: 'https://mcp.atlassian.com/v1/mcp',"
+        " auth: jira}\n",
+    )
+    (root / cfg.OVERRIDE_NAME).write_text(
+        "agent:\n  mcp:\n    claude:\n      atl: null\n"
+    )
+    config = cfg.load(root)
+    assert config.api("claude") == {}
+    assert config.mcp_auth == {}
+
+
+def test_mcp_proxied_sends_the_url_through_the_proxy_without_auth() -> None:
+    entry = {
+        "type": "http",
+        "url": "https://mcp.atlassian.com/v1/mcp?x=1",
+        "auth": "bb",
+        "headers": {"X-Team": "a"},
+    }
+    assert cfg.mcp_proxied(entry) == {
+        "type": "http",
+        "url": f"http://127.0.0.1:{cfg.API_PORT}/mcp.atlassian.com/v1/mcp?x=1",
+        "headers": {"X-Team": "a"},
+    }
+    plain = {"type": "http", "url": "https://a.example.com/mcp"}
+    assert cfg.mcp_proxied(plain) is plain
+
+
+@pytest.mark.parametrize(
+    ("entry", "message"),
+    [
+        ("url: 'http://mcp.example.com/mcp', auth: bb", "an https URL"),
+        ("url: 'https://mcp.example.com:8443/mcp', auth: bb", "an https URL"),
+        ("url: 'https://u@mcp.example.com/mcp', auth: bb", "an https URL"),
+        ("url: 'https://MCP.example.com/mcp', auth: bb", "an https URL"),
+        ("url: 'https://localhost/mcp', auth: bb", "an https URL"),
+        ("url: 'https://[x/mcp', auth: bb", "an https URL"),
+        ("url: 'https://mcp.example.com/mcp', auth: [bb]", "an `auth` name"),
+        (
+            "url: 'https://mcp.example.com/mcp', auth: {name: bb, x: 1}",
+            "an `auth` name",
+        ),
+        (
+            "url: 'https://mcp.example.com/mcp', auth: {name: bb, send: digest}",
+            "send: `basic`",
+        ),
+        ("url: 'https://mcp.example.com/mcp', auth: nope", "which `auth` doesn't name"),
+        ("url: 'https://mcp.example.com/mcp', auth: key", "`key` is an SSH key"),
+        (
+            "url: 'https://mcp.example.com/mcp', auth: bb, headers: {authorization: x}",
+            "sets the Authorization header",
+        ),
+        (
+            "url: 'https://mcp.example.com/mcp', auth: bb, headersHelper: h",
+            "sets the Authorization header",
+        ),
+    ],
+)
+def test_malformed_mcp_auth_is_refused(root: Path, entry: str, message: str) -> None:
+    edit_config(
+        root,
+        "auth: {}\n",
+        "auth:\n  bb:\n    token: stored\n  key:\n    ssh: ~/.ssh/k.pub\n",
+    )
+    edit_config(
+        root, "  mcp: {}\n", f"  mcp: {{claude: {{s: {{type: http, {entry}}}}}}}\n"
+    )
+    with pytest.raises(cfg.ConfigError, match=re.escape(message)):
+        cfg.load(root)
+
+
+def test_a_command_server_takes_no_auth(root: Path) -> None:
+    edit_config(root, "  mcp: {}\n", "  mcp: {claude: {s: {command: x, auth: bb}}}\n")
+    with pytest.raises(cfg.ConfigError, match=re.escape("unknown key(s) auth")):
+        cfg.load(root)
+
+
+def test_a_host_gets_one_token(root: Path) -> None:
+    edit_config(
+        root, "auth: {}\n", "auth:\n  a:\n    token: stored\n  b:\n    token: stored\n"
+    )
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp:\n    claude:\n"
+        "      one: {type: http, url: 'https://m.example.com/a', auth: a}\n"
+        "      two: {type: http, url: 'https://m.example.com/b', auth: b}\n",
+    )
+    with pytest.raises(cfg.ConfigError, match="a host gets one token"):
+        cfg.load(root)
+
+
+def test_api_is_no_setting(root: Path) -> None:
+    (root / cfg.OVERRIDE_NAME).write_text("api:\n  api.bitbucket.org: bb\n")
+    with pytest.raises(cfg.ConfigError, match="unknown setting"):
+        cfg.load(root)
+
+
+def test_an_sse_server_takes_no_auth(root: Path) -> None:
+    edit_config(root, "auth: {}\n", "auth:\n  bb:\n    token: stored\n")
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp: {claude: {s: {type: sse, url: 'https://m.example.com/sse',"
+        " auth: bb}}}\n",
+    )
+    with pytest.raises(cfg.ConfigError, match="only a `type: http` server takes"):
+        cfg.load(root)
+
+
+def test_an_agent_gets_only_its_own_servers_tokens(root: Path) -> None:
+    edit_config(root, "auth: {}\n", "auth:\n  bb:\n    token: stored\n")
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp: {claude: {s: {type: http, url: 'https://m.example.com/mcp',"
+        " auth: bb}}}\n",
+    )
+    config = cfg.load(root)
+    assert list(config.api("claude")) == ["m.example.com"]
+    assert config.api("codex") == {}
+
+
+def test_start_over_keeps_the_auth_entries_kept_servers_use(tmp_path: Path) -> None:
+    text = (
+        "auth:\n  jira:\n    token: stored\n  other:\n    token: stored\n"
+        "agent:\n  mcp:\n    claude:\n"
+        "      j: {type: http, url: 'https://m.example.com/mcp', auth: jira}\n"
+        "      g: {type: http, url: 'https://g.example.com/mcp', auth: global}\n"
+    )
+    path = tmp_path / cfg.OVERRIDE_NAME
+    mcp = cfg.local_mcp(text, path)
+    assert cfg.local_mcp_auth(text, path, mcp) == {"jira": {"token": "stored"}}
+    bad = text.replace("  jira:\n    token: stored\n", "  jira:\n    ssh: k.pub\n")
+    with pytest.raises(cfg.ConfigError, match="must be `token: stored` to be kept"):
+        cfg.local_mcp_auth(bad, path, cfg.local_mcp(bad, path))

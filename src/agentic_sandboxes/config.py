@@ -2,8 +2,8 @@
 """agbox.yaml: only what is needed to bootstrap the sandbox, shared by
 everyone who works in the folder.
 
-agbox.local.yaml holds your own settings (agent.login, auth, git), which win
-over agbox.yaml's, and, under `compose:`, plain Docker Compose additions.
+agbox.local.yaml holds your own settings (agent.login, agent.mcp, auth, git),
+which win over agbox.yaml's, and, under `compose:`, plain Docker Compose additions.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import yaml
 
@@ -28,14 +29,14 @@ OVERRIDE_NAME = "agbox.local.yaml"
 
 # agbox.yaml's groups, and the settings in each.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "agent": ("use", "login", "settings", "self_analysis"),
+    "agent": ("use", "login", "settings", "mcp", "self_analysis"),
     "sandbox": ("image", "install", "services", "network", "host_values"),
     "security": ("outbound", "host_access", "hidden", "replace"),
 }
 KEYS = (*GROUPS, "auth", "git")
 # What agbox.local.yaml holds besides `compose:`: your own settings, which
 # win over agbox.yaml's.
-OWN = ("agent.login", "auth", "git")
+OWN = ("agent.login", "agent.mcp", "auth", "git")
 COMPOSE_KEY = "compose"
 # Docker Compose's own top-level keys: at the top of agbox.local.yaml, they
 # are from before its `compose:`.
@@ -89,6 +90,17 @@ AUTH_NAME = re.compile(r"[A-Za-z0-9_-]+")
 EVERY_REMOTE = "*"
 # What `token:` may say: where the token comes from. Only this one yet.
 TOKEN_STORED = "stored"
+# The proxy's port for a remote MCP server's calls that get a token of `auth`
+# (an entry's `auth:`; sandbox_proxy.API_LISTEN).
+API_PORT = 3131
+# How the token is sent (basic: "user:token"; bearer: the token alone), and
+# the methods the proxy passes: those of MCP's HTTP transports.
+API_SEND = ("basic", "bearer")
+MCP_METHODS = ("GET", "POST", "DELETE")
+# The server's host name: lower case, at least two labels.
+API_HOST = re.compile(
+    r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+"
+)
 # Where a token of the global settings' `auth` is stored (auth_token_name).
 GLOBAL_SCOPE = "global"
 
@@ -114,6 +126,21 @@ agent:
   #       permissions:
   #         deny: ["Bash(git push:*)"]   # never push
   settings:{agent_settings}
+
+  # MCP servers, per agent, in the agent's own format (for Claude, the
+  # entries of a .mcp.json). Once an agent is listed here these are its only
+  # servers: the folder's .mcp.json and servers the agent adds are ignored,
+  # and the agent can't change them; a change applies at the next start.
+  # `claude: {{}}`: no servers at all. A remote server needs `type: http` or
+  # `sse`; any key Claude doesn't know is refused, and values are texts.
+  # agbox.local.yaml can add your own, or switch one off with `NAME: null`.
+  # The agent can read every entry, headers and env too: put no secret in
+  # one. A remote server's domain must be on the outbound list. E.g.:
+  #   mcp:
+  #     claude:
+  #       docs: {{type: http, url: "https://docs.example.com/mcp"}}
+  #       browser: {{command: npx, args: ["@playwright/mcp@latest"]}}
+  mcp:{agent_mcp}
 
   # At the first start the agent checks the sandbox has what this project
   # needs and proposes what to add (tools, image, services, domains): agbox
@@ -229,6 +256,21 @@ git:
   #   access:
   #     origin: deploy
   access:{access}
+
+"""
+
+LOCAL_MCP = """\
+  # Your own MCP servers, on top of agbox.yaml's agent.mcp: an entry here
+  # wins over the one of the same name there, `NAME: null` switches that one
+  # off (`claude: {{}}` here takes none away). The agent can read every entry:
+  # put no secret in one; a remote server's token goes in `auth`, by name
+  # (`auth: NAME`, or `{{name: NAME, send: bearer}}`): agbox's proxy adds it,
+  # and the agent never holds it. E.g.:
+  #   mcp:
+  #     claude:
+  #       notes: {{command: my-notes-mcp}}
+  #       jira: {{type: http, url: "https://mcp.example.com/mcp", auth: jira}}
+{agent_mcp}
 """
 
 LOCAL_ONLY_COMPOSE = """\
@@ -242,7 +284,7 @@ LOCAL_TEMPLATE = """\
 # to you before the next start.
 
 agent:
-{login}{personal}
+{login}{mcp}{personal}
 # Plain Docker Compose added to the sandbox's (relative paths resolve from
 # this folder), e.g.:
 #   compose:
@@ -274,6 +316,17 @@ class Auth:
         return f"auth:{self.scope}:{self.name}"
 
 
+@dataclass(frozen=True)
+class ApiAccess:
+    """A host that gets a token of `auth` from the proxy, on its API port:
+    a remote MCP server's with `auth:`, for these methods only."""
+
+    host: str
+    auth: str
+    send: str = "basic"
+    methods: tuple[str, ...] = MCP_METHODS
+
+
 @dataclass
 class Config:
     root: Path
@@ -288,10 +341,17 @@ class Config:
     auth: dict[str, Auth] = field(default_factory=dict)
     git_identity: dict[str, str] = field(default_factory=dict)  # git.identity
     git_access: dict[str, str] = field(default_factory=dict)  # remote/pattern -> auth
+    # Remote MCP servers' `auth:`, agent -> host -> which token the proxy
+    # adds to its requests, and how (see `api`).
+    mcp_auth: dict[str, dict[str, ApiAccess]] = field(default_factory=dict)
     hidden: list[str] = field(default_factory=list)
     replace: dict[str, str] = field(default_factory=dict)
     host_values: dict[str, str] = field(default_factory=dict)
     agent_settings: dict[str, dict] = field(default_factory=dict)
+    # agent.mcp, agent -> server name -> entry: agbox.yaml's, and
+    # agbox.local.yaml's, where None switches off a server of agbox.yaml's.
+    agent_mcp: dict[str, dict[str, dict]] = field(default_factory=dict)
+    local_mcp: dict[str, dict[str, dict | None]] = field(default_factory=dict)
     agent_login: str = LOGIN_SANDBOX
     install: list[str] = field(default_factory=list)
     self_analysis: bool = True
@@ -305,6 +365,22 @@ class Config:
     @property
     def config_dir(self) -> Path:
         return self.settings or self.root
+
+    def mcp_servers(self, agent: str) -> dict[str, dict] | None:
+        """The agent's MCP servers, agbox.local.yaml's over agbox.yaml's by
+        name; None when neither file lists the agent under agent.mcp."""
+        if agent not in self.agent_mcp and agent not in self.local_mcp:
+            return None
+        merged: dict[str, dict | None] = {
+            **self.agent_mcp.get(agent, {}),
+            **self.local_mcp.get(agent, {}),
+        }
+        return {name: entry for name, entry in merged.items() if entry is not None}
+
+    def api(self, agent: str) -> dict[str, ApiAccess]:
+        """The hosts the agent's remote MCP servers get a token for, through
+        the proxy's API port; no other agent's."""
+        return self.mcp_auth.get(agent, {})
 
     @property
     def login_on_host(self) -> bool:
@@ -478,8 +554,8 @@ _LocalKeys.add_multi_constructor("!", _tagged)
 
 
 def own_settings(text: str | None, path: Path) -> dict[str, Any]:
-    """agbox.local.yaml's own settings (agent.login, auth, git), flattened as
-    agbox.yaml's are; anything else but `compose:` is refused."""
+    """agbox.local.yaml's own settings (agent.login, agent.mcp, auth, git),
+    flattened as agbox.yaml's are; anything else but `compose:` is refused."""
     if text is None:
         return {}
     try:
@@ -695,6 +771,8 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         **_access(git, path, auth),
         **_access(local_git, local_path, auth),
     }
+    agent_mcp = _agent_mcp(data, path, local=False)
+    local_mcp_ = _agent_mcp(local, local_path, local=True)
     identity = {
         **_git_identity(git, path),
         **_git_identity(local_git, local_path),
@@ -717,10 +795,13 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         auth=auth,
         git_identity=identity,
         git_access=access,
+        mcp_auth=_mcp_auth(((agent_mcp, path), (local_mcp_, local_path)), auth),
         hidden=_str_list(data, "security.hidden", path),
         replace=_str_map(data, "security.replace", path),
         host_values=_host_values(data, path),
         agent_settings=_agent_settings(data, path),
+        agent_mcp=agent_mcp,
+        local_mcp=local_mcp_,
         agent_login=login,
         install=_str_list(data, "sandbox.install", path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
@@ -746,6 +827,7 @@ def render(
     host_values: dict[str, str] | None = None,
     replace: dict[str, str] | None = None,
     agent_settings: dict[str, Any] | None = None,
+    agent_mcp: dict[str, Any] | None = None,
     host_access: bool = False,
     self_analysis: bool = True,
     shared: bool = False,
@@ -760,6 +842,7 @@ def render(
             agents="[" + ", ".join(agents) + "]",
             login="" if shared else LOGIN.format(agent_login=agent_login),
             agent_settings=_block(agent_settings or {}, 4, "{}"),
+            agent_mcp=_block(agent_mcp or {}, 4, "{}"),
             self_analysis="true" if self_analysis else "false",
             image=f" {scalar(image)}" if image else "",
             install=_block(install or [], 4, "[]"),
@@ -786,17 +869,27 @@ def render_local(
     access: dict[str, str] | None = None,
     git_identity: dict[str, str] | None = None,
     compose: str | None = None,
+    local_mcp: dict[str, Any] | None = None,
     own: bool = True,
 ) -> str:
     """agbox.local.yaml with your own settings and the explaining comments;
-    compose: its `compose:` section's text, kept as it was. own=False: the
-    compose section alone (your own settings are in agbox.yaml)."""
+    compose: its `compose:` section's text, kept as it was. own=False: your
+    MCP servers and the compose section alone (your other own settings are in
+    agbox.yaml)."""
+    mcp = LOCAL_MCP.format(
+        agent_mcp=f"  mcp:{_block(local_mcp, 4, '{}')}\n" if local_mcp else ""
+    )
     text = LOCAL_TEMPLATE.format(
         login=LOGIN.format(agent_login=agent_login),
+        mcp=mcp,
         personal=_personal(git_identity, auth, access),
     )
     if not own:
-        text = LOCAL_ONLY_COMPOSE + text[text.index("\n# Plain Docker Compose") :]
+        text = (
+            LOCAL_ONLY_COMPOSE
+            + (f"\nagent:\n{mcp.rstrip()}\n" if local_mcp else "")
+            + text[text.index("\n# Plain Docker Compose") :]
+        )
     return text + (f"\n{compose.rstrip()}\n" if compose else "")
 
 
@@ -1046,6 +1139,284 @@ def _agent_settings(data: dict[str, Any], path: Path) -> dict[str, dict]:
             f"{path}: agent.settings: unknown agent(s): {', '.join(unknown)}"
         )
     return value
+
+
+def _agent_mcp(data: dict[str, Any], path: Path, local: bool) -> dict[str, Any]:
+    """agent.mcp: agent -> server name -> its entry, as the agent reads it;
+    local: agbox.local.yaml's, where an entry may be null (switched off)."""
+    value = data.get("agent.mcp")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: `agent.mcp` must map agent names to their servers")
+    servers: dict[str, Any] = {}
+    for agent, entries in value.items():
+        where = f"{path}: agent.mcp.{agent}"
+        if agent not in AGENTS:
+            raise ConfigError(
+                f"{path}: agent.mcp: unknown agent {agent}; available: "
+                f"{', '.join(AGENTS)}"
+            )
+        if AGENTS[agent].managed_mcp is None:
+            raise ConfigError(f"{where}: agbox can't set {agent}'s MCP servers")
+        # A bare `claude:` would take every server away: say so with `{}`.
+        if not isinstance(entries, dict):
+            raise ConfigError(
+                f"{where} must map server names to their entries ({{}}: no servers)"
+            )
+        for name, entry in entries.items():
+            if not isinstance(name, str) or not MCP_NAME.fullmatch(name):
+                raise ConfigError(
+                    f"{where}: server name {name!r} must be letters, digits, "
+                    "`-` and `_` (Claude builds its tool names from it)"
+                )
+            if entry is None and local:
+                continue
+            _mcp_entry(entry, f"{where}.{name}", local)
+        servers[agent] = entries
+    return servers
+
+
+# The keys of a .mcp.json entry (Claude's format; the only agent with
+# managed_mcp): a server started in the sandbox, or a remote one.
+MCP_LOCAL_KEYS = {"type", "command", "args", "env"}
+MCP_REMOTE_KEYS = {"type", "url", "headers", "headersHelper", "auth"}
+MCP_REMOTE_TYPES = ("http", "sse")
+MCP_NAME = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def _mcp_entry(entry: Any, where: str, local: bool) -> None:
+    """Refuse an MCP server entry Claude wouldn't read as written; what passes
+    is plain JSON."""
+    if not isinstance(entry, dict) or not (
+        _text(entry.get("command")) or _text(entry.get("url"))
+    ):
+        raise ConfigError(
+            f"{where} must be a mapping with a `command` (a server started in "
+            f"the sandbox) or a `url` and a `type` ({' or '.join(MCP_REMOTE_TYPES)}, "
+            "a remote one)" + (", or null to switch it off" if local else "")
+        )
+    remote = "url" in entry
+    keys = MCP_REMOTE_KEYS if remote else MCP_LOCAL_KEYS
+    unknown = sorted(str(key) for key in set(entry) - keys)
+    if unknown:
+        raise ConfigError(
+            f"{where}: unknown key(s) {', '.join(unknown)}; a "
+            f"{'remote' if remote else 'started'} server takes "
+            f"{', '.join(sorted(keys))}"
+        )
+    if remote and entry.get("type") not in MCP_REMOTE_TYPES:
+        raise ConfigError(
+            f"{where}.type must be {' or '.join(MCP_REMOTE_TYPES)} for a server "
+            "with a `url`"
+        )
+    if not remote and entry.get("type", "stdio") != "stdio":
+        raise ConfigError(f"{where}.type must be stdio for a server with a `command`")
+    for key in ("command", "url", "headersHelper"):
+        if key in entry and not _text(entry[key]):
+            raise ConfigError(f"{where}.{key} must be a text")
+    args = entry.get("args", [])
+    if not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
+        raise ConfigError(f"{where}.args must be a list of texts")
+    for key in ("env", "headers"):
+        value = entry.get(key, {})
+        if not isinstance(value, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+        ):
+            raise ConfigError(
+                f"{where}.{key} must map names to texts (quote numbers and dates)"
+            )
+    if "auth" in entry:
+        _mcp_auth_entry(entry, where)
+
+
+def _mcp_auth_entry(entry: dict[str, Any], where: str) -> None:
+    """A remote server's `auth:`: `NAME` or `{name: NAME, send: basic|bearer}`,
+    on an https URL the proxy can stand in for, with no other credential."""
+    value = entry["auth"]
+    name, send = _mcp_auth_value(value)
+    if name is None or not AUTH_NAME.fullmatch(name):
+        raise ConfigError(
+            f"{where}.auth: an `auth` name, or `{{name: NAME, send: basic|bearer}}`"
+        )
+    if send not in API_SEND:
+        raise ConfigError(
+            f"{where}.auth.send: `basic` (the stored user:token) or `bearer` "
+            "(the token alone)"
+        )
+    if entry.get("type") != "http":
+        raise ConfigError(
+            f"{where}.auth: only a `type: http` server takes `auth` (an sse "
+            "server's message endpoint can't be sent through the proxy)"
+        )
+    if mcp_token_host(entry["url"]) is None:
+        raise ConfigError(
+            f"{where}.url: with `auth`, an https URL on a host name without a "
+            "port or user (https://mcp.example.com/mcp)"
+        )
+    if "headersHelper" in entry or any(
+        k.lower() == "authorization" for k in entry.get("headers", {})
+    ):
+        raise ConfigError(
+            f"{where}: `auth` sets the Authorization header; leave out "
+            "headersHelper and an Authorization header"
+        )
+
+
+def _mcp_auth_value(value: Any) -> tuple[str | None, Any]:
+    """An `auth:` value's name and how it is sent (unchecked)."""
+    if isinstance(value, str):
+        return value, "basic"
+    if isinstance(value, dict) and not set(value) - {"name", "send"}:
+        name = value.get("name")
+        return (name if isinstance(name, str) else None), value.get("send", "basic")
+    return None, None
+
+
+def mcp_auth_names(*servers: dict[str, Any] | None) -> set[str]:
+    """The `auth` names MCP entries (agent -> name -> entry) use."""
+    return {
+        name
+        for each in servers
+        for entries in (each or {}).values()
+        for entry in entries.values()
+        if isinstance(entry, dict) and "auth" in entry
+        for name in [_mcp_auth_value(entry["auth"])[0]]
+        if name is not None
+    }
+
+
+def mcp_token_host(url: str) -> str | None:
+    """The host of an https URL the proxy can stand in for, else None."""
+    try:
+        parts = urlsplit(url)
+        parts.port  # noqa: B018 (raises on a malformed port)
+    except ValueError:
+        return None
+    if (
+        parts.scheme != "https"
+        or parts.username is not None
+        or parts.password is not None
+        or parts.netloc != parts.hostname
+        or not API_HOST.fullmatch(parts.netloc)
+    ):
+        return None
+    return parts.netloc
+
+
+def mcp_proxied(entry: dict[str, Any]) -> dict[str, Any]:
+    """An MCP entry as the agent gets it: with `auth`, its URL through the
+    proxy's API port (http://127.0.0.1:PORT/HOST/PATH) and no `auth` key."""
+    if "auth" not in entry:
+        return entry
+    parts = urlsplit(entry["url"])
+    target = parts.path or "/"
+    if parts.query:
+        target += "?" + parts.query
+    proxied = {k: v for k, v in entry.items() if k != "auth"}
+    proxied["url"] = f"http://127.0.0.1:{API_PORT}/{parts.netloc}{target}"
+    return proxied
+
+
+def _mcp_auth(
+    files: tuple[tuple[dict[str, Any], Path], ...],
+    auth: dict[str, Auth],
+) -> dict[str, dict[str, ApiAccess]]:
+    """Per agent, the hosts its remote MCP servers' `auth:` gives a token, of
+    the servers it gets (agbox.local.yaml's over agbox.yaml's, so one
+    switched off or replaced asks for nothing): each name must be a stored
+    token, and a host gets one token, sent one way."""
+    found: dict[str, dict[str, ApiAccess]] = {}
+    for agent in dict.fromkeys(a for servers, _ in files for a in servers):
+        merged: dict[str, tuple[Any, Path]] = {}
+        for servers, path in files:
+            merged.update((k, (v, path)) for k, v in servers.get(agent, {}).items())
+        hosts: dict[str, ApiAccess] = {}
+        for server, (entry, path) in merged.items():
+            if entry is None or "auth" not in entry:
+                continue
+            where = f"{path}: agent.mcp.{agent}.{server}.auth"
+            name, send = _mcp_auth_value(entry["auth"])
+            host = mcp_token_host(entry["url"])
+            assert name is not None and host is not None
+            if name not in auth:
+                raise ConfigError(
+                    f"{where}: uses `{name}`, which `auth` doesn't name "
+                    f"({', '.join(auth) or 'none'})"
+                )
+            if not auth[name].token:
+                raise ConfigError(
+                    f"{where}: `{name}` is an SSH key; a server needs a "
+                    f"`token: {TOKEN_STORED}` entry"
+                )
+            access = ApiAccess(host, name, send)
+            if hosts.setdefault(host, access) != access:
+                raise ConfigError(
+                    f"{where}: {host} already gets `{hosts[host].auth}` "
+                    f"({hosts[host].send}) from another server; a host gets one "
+                    "token, sent one way"
+                )
+        if hosts:
+            found[agent] = hosts
+    return found
+
+
+def _text(value: Any) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def local_mcp(text: str | None, path: Path) -> dict[str, Any]:
+    """agbox.local.yaml's agent.mcp, from its text, for `agbox init` to keep
+    when it starts over; what else is wrong in the file doesn't matter here
+    (starting over is how it gets fixed), a malformed agent.mcp is refused."""
+    mcp = _local_node(text, path, "agent", "mcp")
+    return _agent_mcp({"agent.mcp": mcp}, path, local=True)
+
+
+def local_mcp_auth(text: str | None, path: Path, mcp: dict[str, Any]) -> dict:
+    """The `auth` entries of agbox.local.yaml's text that its MCP servers
+    (`mcp`, as local_mcp read it) name, as written, for `agbox init` to keep
+    with them; one that isn't a stored token is refused (names it lacks are
+    your global settings'). The rest of the file isn't read."""
+    entries = _local_node(text, path, "auth")
+    entries = entries if isinstance(entries, dict) else {}
+    kept: dict[str, Any] = {}
+    for name in sorted(mcp_auth_names(mcp)):
+        if name not in entries:
+            continue
+        entry = entries[name]
+        if not isinstance(entry, dict) or entry != {"token": TOKEN_STORED}:
+            raise ConfigError(
+                f"{path}: auth: `{name}`, used by an MCP server, must be "
+                f"`token: {TOKEN_STORED}` to be kept"
+            )
+        kept[name] = entry
+    return kept
+
+
+def _local_node(text: str | None, path: Path, *keys: str) -> Any:
+    """The value at `keys` in a YAML text, read alone; None without one."""
+    try:
+        node: yaml.Node | None = yaml.compose(text or "", Loader=yaml.SafeLoader)
+        for key in keys:
+            node = _child(node, key)
+        return (
+            None
+            if node is None
+            else yaml.load(yaml.serialize(node), Loader=_UniqueKeys)  # noqa: S506 (a SafeLoader)
+        )
+    except yaml.YAMLError as error:
+        raise ConfigError(f"{path}: {error}") from None
+
+
+def _child(node: yaml.Node | None, key: str) -> yaml.Node | None:
+    """The value node of `key` in a mapping node; None without one."""
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    for key_node, value in node.value:
+        if isinstance(key_node, yaml.ScalarNode) and key_node.value == key:
+            return value if isinstance(value, yaml.Node) else None
+    return None
 
 
 def flatten(data: dict[str, Any], path: Path) -> dict[str, Any]:

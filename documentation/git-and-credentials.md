@@ -47,7 +47,9 @@ git:
   then the token). In the sandbox, git sends the remote to agbox's proxy,
   which adds the token to its git requests only (fetch and push) and passes
   them on over HTTPS; the agent never sees the token, and the proxy adds it
-  for the repositories `git.access` gives it alone, never for the host's API.
+  for the repositories `git.access` gives it alone, never for the host's API
+  (a remote MCP server's token takes `auth:` on its entry: see
+  [configuration.md](configuration.md#a-remote-servers-token-kept-on-your-machine)).
   The remote keeps its URL, SSH or HTTPS. A token goes to remotes you name or
   a pattern matches, never to `"*"`. A token is kept per folder (`auth:` in
   your global settings: one for all folders). A host off the outbound list (a

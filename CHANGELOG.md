@@ -6,6 +6,12 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-11
+
+- Added: `auth:` on a remote MCP server's entry (`type: http`) gives its calls a token of `auth` that never enters the sandbox: the agent gets the server's URL through agbox's proxy (`http://127.0.0.1:3131/HOST/PATH`), which sends each call on to the real `https://` URL with the token, as Basic `user:token` or, with `send: bearer`, the token alone; GET, POST and DELETE only, one token per host, and each agent gets only its own servers' tokens. The agent can use the server while the sandbox runs but can't read the token.
+
+- Added: `agent.mcp` gives each agent its MCP servers, in its own format (for Claude, `.mcp.json` entries), written as its managed MCP servers (`/etc/claude-code/managed-mcp.json`) and mounted read-only: once an agent is listed, they are its only servers, so the folder's `.mcp.json` and servers the agent adds are ignored. `agbox.local.yaml` can add your own, replace a shared one by name or switch one off with `NAME: null`. Each entry is checked: a server name is letters, digits, `-` and `_`, a remote server needs `type: http` or `sse`, unknown keys are refused, and values must be text. Entries are readable by the agent: a remote server's token goes in `auth:` (above), and a started server's secrets aren't hidden yet.
+
 ## 2026-12-10
 
 - Changed: on a case-insensitive disk, hidden names with too many spellings (see limitations) are refused at the start of `agbox` and `agbox install`, before the settings approval, the token check and any image build, instead of after a rebuild.

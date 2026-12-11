@@ -3,7 +3,8 @@
 A folder's settings are `agbox.yaml` in it (or in a parent folder); without
 one, `agbox` uses your global settings, `~/.config/agbox/agbox.yaml`.
 `agbox init` writes either, with a comment on every setting. `agbox.yaml`
-is shared: commit it. Your own settings (`agent.login`, `auth`, `git`) and
+is shared: commit it. Your own settings (`agent.login`, your MCP servers
+under `agent.mcp`, `auth`, `git`) and
 anything else Docker Compose can do go in `agbox.local.yaml`, kept out of
 git (see the end of this page).
 
@@ -52,10 +53,11 @@ Run `agbox init` again where there are settings. It asks whether to change
 some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
-(`sandbox.install`, `host_values`, `replace`, `agent.settings`, the
-`compose:` section). It shows the changes to each file before writing them.
+(`sandbox.install`, `host_values`, `replace`, `agent.settings`, `agent.mcp`
+in both files, the `compose:` section). It shows the changes to each file before writing them.
 When your own settings are still in `agbox.yaml`, it offers to move them to
-`agbox.local.yaml`. Starting over keeps the `compose:` section too. What it
+`agbox.local.yaml`. Starting over keeps `agbox.local.yaml`'s `compose:`
+section and its MCP servers (`agent.mcp`) too. What it
 writes is approved when the settings it started from were approved; else the
 next start shows the change and asks, as for any change.
 
@@ -110,9 +112,11 @@ the top level is refused with what to write instead.
 
 ### auth and git
 
-`auth` names the credentials git may use, `git.access` says which remote
-uses which, and `git.identity` sets the name and email on the agent's
-commits (empty: yours). See [git-and-credentials.md](git-and-credentials.md).
+`auth` names the credentials git and remote MCP servers may use (see
+[MCP servers](#a-remote-servers-token-kept-on-your-machine)), `git.access`
+says which remote uses which, and `git.identity` sets the
+name and email on the agent's commits (empty: yours). See
+[git-and-credentials.md](git-and-credentials.md).
 
 ## The base image and install
 
@@ -219,6 +223,100 @@ agent:
         deny: ["Bash(git push:*)"]   # never push
 ```
 
+## MCP servers
+
+`agent.mcp` gives an agent its MCP servers, each under a name, in the agent's
+own format (for Claude, the entries of a `.mcp.json`: `command`, `args`,
+`env` and optionally `type: stdio` for a server started in the sandbox;
+`type` (`http` or `sse`), `url`, `headers`, `headersHelper` for a remote
+one). A server's name is letters, digits, `-` and `_`. Any other key is refused, as is a value that isn't text: quote a
+number or a date in `env` or `headers`. agbox writes them as the agent's managed MCP servers (for
+Claude: `/etc/claude-code/managed-mcp.json`), outside the folder at each
+start and mounted read-only beside the managed settings.
+
+```yaml
+agent:
+  mcp:
+    claude:
+      docs: {type: http, url: "https://docs.example.com/mcp"}
+      browser: {command: npx, args: ["@playwright/mcp@latest"]}
+```
+
+Once an agent is listed under `agent.mcp`, these are its only servers: Claude
+ignores the folder's `.mcp.json`, your user-level servers and any the agent
+adds with `claude mcp add`, and the agent can't change the list. `claude: {}`
+leaves it with none; a bare `claude:` is refused, so that a list whose
+entries are all commented out doesn't do that unnoticed. Without `agent.mcp`, nothing changes: a committed
+`.mcp.json` works as before, and the agent can edit it like any file in the
+folder.
+
+`agbox.local.yaml` can list your own servers under the same key. They are
+matched by name: yours is added, or replaces the shared one of the same name,
+and `NAME: null` switches a shared one off for you; `claude: {}` there takes
+none away.
+
+```yaml
+# agbox.local.yaml
+agent:
+  mcp:
+    claude:
+      notes: {command: notes-mcp}
+      browser: null
+```
+
+What a server needs is up to you to give the sandbox: its command in the
+image (`sandbox.install`, e.g. Node.js for `npx`) and, with
+`outbound: strict`, its domains (`agbox allow DOMAIN`); package registries
+such as npm's are on the list from the start. The agent can read every
+entry, `headers` and `env` included, so put no token or password in one; a
+remote server's token goes in `auth` instead (below). A login in the browser
+(OAuth) isn't supported yet.
+
+### A remote server's token, kept on your machine
+
+`auth:` on a remote server's entry (`type: http`) names a token of
+`auth` that agbox's proxy adds to the server's calls, as `agent.login: host`
+does for the agent's own login. The token is stored on your machine (`agbox
+auth set NAME`; the Keychain, elsewhere ~/.config/agbox) and never enters the
+sandbox:
+
+```yaml
+# agbox.local.yaml
+auth:
+  atlassian:
+    token: stored
+agent:
+  mcp:
+    claude:
+      atlassian:
+        type: http
+        url: "https://mcp.atlassian.com/v1/mcp"
+        auth: atlassian                  # the stored user:token, as Basic
+        # or: auth: {name: atlassian, send: bearer}   the token alone
+```
+
+- The agent gets the entry with its URL through the proxy
+  (`http://127.0.0.1:3131/mcp.atlassian.com/v1/mcp`) and no token; the proxy
+  sends each call on to the real URL over HTTPS with the token.
+- The URL must be `https://` on a host name, without a port; the entry takes
+  no `headersHelper` and no `Authorization` header of its own. A `type: sse`
+  server can't take `auth`: its message endpoint can't go through the proxy.
+- A host gets one token, sent one way, whichever of an agent's servers use
+  it; only GET, POST and DELETE (MCP's HTTP calls) pass, and any host none of
+  them names is refused. Each agent gets the tokens of its own servers alone.
+- A shared server switched off in `agbox.local.yaml` (`NAME: null`) asks for
+  no token, so a teammate without that credential can still start.
+- `agbox init`, starting over, keeps your servers and the `auth` entries they
+  use.
+- With `outbound: strict` the host must also be on the outbound list
+  (`agbox allow mcp.atlassian.com`), or the sandbox doesn't start.
+
+The agent can call the server through the proxy's port while the sandbox
+runs, but can never read the token or take it elsewhere. Give the token the
+least it needs. A server started in the sandbox (`command:`) that calls an API
+itself can't get a token this way yet: its secrets stay in `env`, where the
+agent can read them.
+
 ## Hidden and replaced files
 
 `security.hidden` patterns work like `.gitignore`'s: without `/` a pattern
@@ -283,10 +381,10 @@ never run when you start the agent with arguments of your own
 `agbox.local.yaml`, next to `agbox.yaml`, is yours: keep it out of git
 (`agbox init` offers the `.gitignore` line). It holds:
 
-- your own settings, in `agbox.yaml`'s format: `agent.login`, `auth` and
-  `git` (`identity`, `access`). They win over `agbox.yaml`'s one by one: a
-  credential by its name, a remote's credential by the remote, each of
-  `git.identity`'s fields. So a shared `agbox.yaml` can say `origin: deploy`
+- your own settings, in `agbox.yaml`'s format: `agent.login`, `agent.mcp`,
+  `auth` and `git` (`identity`, `access`). They win over `agbox.yaml`'s one
+  by one: an MCP server or a credential by its name, a remote's credential by
+  the remote, each of `git.identity`'s fields. So a shared `agbox.yaml` can say `origin: deploy`
   in `git.access` while each of you says in `agbox.local.yaml` which key
   `deploy` is. Any other agbox setting is refused there: it belongs in
   `agbox.yaml`;

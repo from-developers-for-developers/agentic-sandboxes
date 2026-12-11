@@ -118,6 +118,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     # Before a build: a missing token stops the start at once.
     token = _token(config, agent)
     git = _git(config, remotes)
+    api_tokens = _api_tokens(config, agent.name)
     reason = _outdated(config, agent)
     if reason:
         print(
@@ -147,6 +148,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         memory=docker.memory_total(),
         token=token,
         git=git,
+        api_tokens=api_tokens,
     )
     files, dirs, replaced = generate.covered(config)
     hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
@@ -183,7 +185,9 @@ def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
     tokens: dict[str, str] = {}
     for entry in access.used(config):
         if entry.token:
-            tokens[entry.name] = auth.token(entry) or _ask_token(entry)
+            tokens[entry.name] = auth.token(entry) or _ask_token(
+                entry, gitrepos.HOW_TO_GET
+            )
     git = access.plan(
         config,
         remotes,
@@ -216,7 +220,25 @@ def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
     return git
 
 
-def _ask_token(entry: cfg.Auth) -> str:
+def _api_tokens(config: cfg.Config, agent: str) -> list[str]:
+    """The stored "user:token" of each host remote MCP servers' `auth:` gives
+    the agent a token (config.api), in order; one not stored yet is asked for in a
+    terminal. Stops when a host is off a strict outbound list: the proxy
+    would refuse every call."""
+    secrets = []
+    for api in config.api(agent).values():
+        if config.outbound == "strict" and not outbound.reaches(config, api.host):
+            raise AgboxError(
+                f"an MCP server gets a token for {api.host}, which is not on this "
+                f"sandbox's outbound list: run `agbox allow {api.host}` on this "
+                "machine"
+            )
+        entry = config.auth[api.auth]
+        secrets.append(auth.token(entry) or _ask_token(entry, auth.MCP_HOW_TO_GET))
+    return secrets
+
+
+def _ask_token(entry: cfg.Auth, hint: str) -> str:
     """A token entry's secret, asked for now in a terminal and stored."""
     from .auth import ask_secret
 
@@ -225,7 +247,7 @@ def _ask_token(entry: cfg.Auth) -> str:
             f"auth: `{entry.name}` needs its token, and none is stored: run "
             f"`agbox auth set {entry.name}` on this machine"
         )
-    print(f"agbox: auth `{entry.name}` has no token stored yet: {gitrepos.HOW_TO_GET}")
+    print(f"agbox: auth `{entry.name}` has no token stored yet: {hint}")
     secret = ask_secret(entry.name)
     if secret is None:
         raise AgboxError(f"not started: no token for auth `{entry.name}`")
@@ -262,7 +284,8 @@ def _drop_token(config: cfg.Config, agent: Agent) -> None:
     as it started."""
     path = generate.credential_file(config, agent)
     git = generate.git_token_folder(config)
-    if not path.exists() and not git.exists():
+    api = generate.api_token_folder(config)
+    if not path.exists() and not git.exists() and not api.exists():
         return
     try:
         running = docker.running_containers(generate.project_name(config), agent.name)
@@ -271,6 +294,7 @@ def _drop_token(config: cfg.Config, agent: Agent) -> None:
     if not running:
         path.unlink(missing_ok=True)
         shutil.rmtree(git, ignore_errors=True)
+        shutil.rmtree(api, ignore_errors=True)
 
 
 def run(

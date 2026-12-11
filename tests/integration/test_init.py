@@ -445,6 +445,36 @@ def test_init_again_changes_what_you_pick_and_keeps_the_rest(
     assert approval.is_approved(config)  # it started from approved settings
 
 
+def test_init_again_keeps_the_mcp_servers_of_both_files(configured: Path) -> None:
+    edit_config(
+        configured,
+        "  mcp: {}\n",
+        "  mcp:\n    claude:\n      a: {type: http, url: u}\n",
+    )
+    local = (configured / cfg.OVERRIDE_NAME).read_text()
+    (configured / cfg.OVERRIDE_NAME).write_text(
+        "agent:\n  mcp: {claude: {a: null, b: {command: b}}}\n" + local
+    )
+    approval.approve(cfg.load(configured))
+    _again(configured, None, _picked("Internet"), 1, None)  # open; write
+    config = cfg.load(configured)
+    assert config.agent_mcp == {"claude": {"a": {"type": "http", "url": "u"}}}
+    assert config.local_mcp == {"claude": {"a": None, "b": {"command": "b"}}}
+    assert config.mcp_servers("claude") == {"b": {"command": "b"}}
+    assert "mem_limit: 8g  # more" in (config.texts[cfg.OVERRIDE_NAME] or "")
+
+
+def test_your_mcp_servers_stay_in_agbox_local_yaml_wherever_the_rest_goes() -> None:
+    mcp = {"claude": {"b": {"command": "b"}}}
+    for local in (True, False):  # False: your other settings are in agbox.yaml
+        answers = wizard.Answers(agents=["claude"], local_mcp=mcp, local=local)
+        for global_ in (False, True):
+            mine = wizard.texts(answers, global_=global_)[cfg.OVERRIDE_NAME]
+            assert mine is not None
+            own = cfg.own_settings(mine, Path(cfg.OVERRIDE_NAME))
+            assert own["agent.mcp"] == mcp
+
+
 def test_init_again_approves_nothing_it_did_not_start_approved_from(
     configured: Path,
 ) -> None:
@@ -492,6 +522,63 @@ def test_starting_over_keeps_compose_but_approves_only_what_was(
         approval.check(config, interactive=False)
 
 
+@pytest.mark.parametrize("approved", [True, False])
+def test_starting_over_keeps_your_mcp_servers(configured: Path, approved: bool) -> None:
+    (configured / cfg.OVERRIDE_NAME).write_text(
+        "agent:\n  mcp: {claude: {notes: {command: notes-mcp}}}\n"
+    )
+    if approved:
+        approval.approve(cfg.load(configured))
+    _again(configured, 1, None)  # start over; use the proposals
+    config = cfg.load(configured)
+    assert config.local_mcp == {"claude": {"notes": {"command": "notes-mcp"}}}
+    # Kept as it was: approved only if it already was.
+    assert approval.is_approved(config) is approved
+
+
+def test_starting_over_keeps_the_credentials_mcp_servers_use(configured: Path) -> None:
+    (configured / cfg.OVERRIDE_NAME).write_text(
+        "auth:\n  jira:\n    token: stored\n"
+        "agent:\n  mcp:\n    claude:\n"
+        "      j: {type: http, url: 'https://m.example.com/mcp', auth: jira}\n"
+    )
+    _again(configured, 1, None)  # start over; use the proposals
+    config = cfg.load(configured)
+    assert config.auth["jira"].token
+    assert list(config.api("claude")) == ["m.example.com"]
+
+
+def test_starting_over_reads_only_agent_mcp_and_before_any_question(
+    configured: Path,
+) -> None:
+    (configured / cfg.OVERRIDE_NAME).write_text(
+        "agent:\n  mcp: {claude: {notes: {command: notes-mcp}}}\n"
+        "compose:\n  services:\n    claude:\n      mem_limit: 8g\n      mem_limit: 4g\n"
+    )
+    path = configured / cfg.OVERRIDE_NAME
+    assert cfg.local_mcp(path.read_text(), path) == {
+        "claude": {"notes": {"command": "notes-mcp"}}
+    }
+    path.write_text("agent:\n  mcp: {claude: {'my notes': {command: n}}}\n")
+    with pytest.raises(cfg.ConfigError, match="'my notes' must"):
+        _again(configured, 0)  # it can't load: start over, refused before any question
+
+
+def test_starting_over_shows_the_kept_mcp_servers(configured: Path) -> None:
+    (configured / cfg.OVERRIDE_NAME).write_text(
+        "agent:\n  mcp: {claude: {notes: {command: notes-mcp}}}\n"
+    )
+    ui = _again(configured, 1, None)
+    assert any("MCP servers, kept" in line for line in ui.summary)
+
+
+def test_no_mcp_servers_write_no_mcp_key_to_agbox_local_yaml() -> None:
+    answers = wizard.Answers(agents=["claude"], agent_login="host")
+    mine = wizard.texts(answers)[cfg.OVERRIDE_NAME]
+    assert mine is not None
+    assert "agent.mcp" not in cfg.own_settings(mine, Path(cfg.OVERRIDE_NAME))
+
+
 def test_init_moves_an_old_agbox_local_yaml_under_compose(configured: Path) -> None:
     (configured / cfg.OVERRIDE_NAME).write_text(
         "services:\n  claude:\n    mem_limit: 8g\n"
@@ -520,3 +607,19 @@ def test_your_own_settings_go_to_agbox_local_yaml() -> None:
     everything = wizard.texts(answers, global_=True)
     assert everything[cfg.OVERRIDE_NAME] is None
     assert "login: host" in everything[cfg.CONFIG_NAME]
+
+
+def test_init_again_keeps_the_credentials_mcp_servers_use(configured: Path) -> None:
+    (configured / cfg.OVERRIDE_NAME).write_text(
+        "auth:\n  bb:\n    token: stored\n"
+        "agent:\n  mcp:\n    claude:\n"
+        "      atl: {type: http, url: 'https://mcp.atlassian.com/v1/mcp',"
+        " auth: {name: bb, send: bearer}}\n"
+    )
+    approval.approve(cfg.load(configured))
+    _again(configured, None, _picked("Internet"), 1, None)  # open; write
+    config = cfg.load(configured)
+    assert config.api("claude") == {
+        "mcp.atlassian.com": cfg.ApiAccess("mcp.atlassian.com", "bb", "bearer")
+    }
+    assert config.auth["bb"].token

@@ -137,6 +137,23 @@ take_git_tokens() {
   done
 }
 
+# The tokens remote MCP servers' `auth:` gives hosts, for the proxy's API
+# port alone.
+take_api_tokens() {
+  mkdir -p /run/agbox-proxy/api
+  chmod 700 /run/agbox-proxy/api
+  n=0
+  for entry in $AGBOX_API_HOSTS; do
+    n=$((n + 1))
+    if [ ! -s "@API_TOKENS_TARGET@/$n" ]; then
+      echo "agbox: the API token for ${entry%%:*} did not reach the sandbox; not starting" >&2
+      exit 1
+    fi
+    cp "@API_TOKENS_TARGET@/$n" "/run/agbox-proxy/api/$n"
+    chmod 600 "/run/agbox-proxy/api/$n"
+  done
+}
+
 # The folder's remotes: those with a token go to the proxy's git port, SSH
 # ones through an alias of your ssh config to the host it names. In the
 # system's git config, which the agent can't change (it can only send a URL
@@ -223,7 +240,8 @@ start_ssh_agent() {
 }
 
 if [ "$(id -u)" = 0 ]; then
-  if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] || [ -n "${AGBOX_GIT_REPOS:-}" ]; then
+  if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] || [ -n "${AGBOX_GIT_REPOS:-}" ] \
+    || [ -n "${AGBOX_API_HOSTS:-}" ]; then
     lock_credentials
   fi
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
@@ -231,6 +249,9 @@ if [ "$(id -u)" = 0 ]; then
   fi
   if [ -n "${AGBOX_GIT_REPOS:-}" ]; then
     take_git_tokens
+  fi
+  if [ -n "${AGBOX_API_HOSTS:-}" ]; then
+    take_api_tokens
   fi
   if [ -n "${AGBOX_GIT_REWRITES:-}" ]; then
     rewrite_git_urls
@@ -243,7 +264,7 @@ if [ "$(id -u)" = 0 ]; then
     block_local
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
-    || [ -n "${AGBOX_GIT_REPOS:-}" ]; then
+    || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ]; then
     start_proxy
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then

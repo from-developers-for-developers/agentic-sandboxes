@@ -15,7 +15,7 @@ import yaml
 from agentic_sandboxes import access, auth, generate, gitrepos, outbound, proposal
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
-from tests.helpers import project, public_key, touch
+from tests.helpers import edit_config, project, public_key, touch
 
 
 @pytest.fixture
@@ -336,6 +336,33 @@ def test_claude_settings_are_enforced_with_prompts_on_by_default(root: Path) -> 
         "permissions": {"defaultMode": "bypassPermissions"},
         "sandbox": {"enabled": False, "autoAllowBashIfSandboxed": True},
     }
+
+
+def test_agent_mcp_becomes_claudes_only_servers_and_goes_when_removed(
+    root: Path,
+) -> None:
+    folder = cfg.load(root).state_dir / "managed" / "claude"
+    compose(root)
+    assert not (folder / "managed-mcp.json").exists()  # .mcp.json stays in charge
+
+    docs = {"type": "http", "url": "https://docs.example.com/mcp"}
+    config, doc = compose(
+        root,
+        agent_mcp={"claude": {"docs": docs}},
+        local_mcp={"claude": {"docs": None, "mine": {"command": "my-mcp"}}},
+    )
+    assert bind(folder, "/etc/claude-code") in doc["services"]["claude"]["volumes"]
+    written = json.loads((folder / "managed-mcp.json").read_text())
+    assert written == {"mcpServers": {"mine": {"command": "my-mcp"}}}
+
+    compose(root, agent_mcp={"claude": {}})  # listed, no servers: none at all
+    assert json.loads((folder / "managed-mcp.json").read_text()) == {"mcpServers": {}}
+
+    (folder / ".managed-mcp.json.tmp").write_text("")  # another run writing
+    compose(root)
+    assert not (folder / "managed-mcp.json").exists()
+    assert (folder / "managed-settings.json").exists()
+    assert (folder / ".managed-mcp.json.tmp").exists()
 
 
 def test_changing_agent_settings_keeps_the_image(root: Path) -> None:
@@ -695,3 +722,69 @@ def test_the_entrypoint_writes_a_host_per_remote() -> None:
     assert "IdentitiesOnly yes" in text
     assert "Host * !agbox-*" in text  # "*"'s key: not for a remote's own host
     assert 'rm -f "$HOME"/.ssh/agbox_key_*' in text  # an earlier start's keys
+
+
+def _api_config(root: Path) -> cfg.Config:
+    edit_config(root, "auth: {}\n", "auth:\n  bb:\n    token: stored\n")
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp:\n    claude:\n"
+        "      atl: {type: http, url: 'https://mcp.atlassian.com/v1/mcp', auth: bb}\n"
+        "      docs: {type: http, url: 'https://docs.example.com/mcp',"
+        " auth: {name: bb, send: bearer}}\n",
+    )
+    return cfg.load(root)
+
+
+def test_mcp_servers_with_auth_go_through_the_proxys_api_port(root: Path) -> None:
+    config = _api_config(root)
+    path = generate.write_all(
+        config,
+        CLAUDE,
+        dockerfile_text=None,
+        networks=[],
+        git_identity={},
+        api_tokens=["user:tok-1-test", "x:tok-2-test"],
+    )
+    service = yaml.safe_load(path.read_text())["services"]["claude"]
+    assert service["environment"]["AGBOX_API_HOSTS"] == (
+        "mcp.atlassian.com:basic:GET,POST,DELETE "
+        "docs.example.com:bearer:GET,POST,DELETE"
+    )
+    assert {
+        "type": "bind",
+        "source": str(generate.api_token_folder(config)),
+        "target": generate.API_TOKENS_TARGET,
+        "read_only": True,
+    } in service["volumes"]
+    assert {"CHOWN", "DAC_OVERRIDE"} <= set(service["cap_add"])
+    folder = generate.api_token_folder(config)
+    assert (folder / "1").read_text() == "user:tok-1-test\n"
+    assert (folder / "2").read_text() == "x:tok-2-test\n"
+    assert (folder / "1").stat().st_mode & 0o777 == 0o600
+    managed = config.state_dir / "managed" / "claude" / "managed-mcp.json"
+    assert json.loads(managed.read_text())["mcpServers"]["atl"] == {
+        "type": "http",
+        "url": f"http://127.0.0.1:{cfg.API_PORT}/mcp.atlassian.com/v1/mcp",
+    }
+    # Neither the compose file nor anything the agent reads holds a token.
+    assert "tok-" not in path.read_text()
+    assert "tok-" not in managed.read_text()
+
+
+def test_without_api_no_api_port_and_no_token_mount(root: Path) -> None:
+    config = cfg.load(root)
+    path = generate.write_all(
+        config, CLAUDE, dockerfile_text=None, networks=[], git_identity={}
+    )
+    service = yaml.safe_load(path.read_text())["services"]["claude"]
+    assert "AGBOX_API_HOSTS" not in service["environment"]
+    sources = [v.get("source") for v in service["volumes"] if isinstance(v, dict)]
+    assert str(generate.api_token_folder(config)) not in sources
+
+
+def test_the_entrypoint_knows_where_the_api_tokens_are() -> None:
+    text = generate.ENTRYPOINT_SH
+    assert "@API_TOKENS_TARGET@" not in text
+    assert generate.API_TOKENS_TARGET in text

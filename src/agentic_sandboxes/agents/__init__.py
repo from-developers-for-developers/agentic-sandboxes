@@ -46,6 +46,10 @@ class Agent:
     # and agbox's defaults there.
     managed_settings: str | None = None
     default_settings: dict[str, Any] = field(default_factory=dict)
+    # Where the agent reads the MCP servers an administrator sets, its only
+    # ones (agent.mcp), as {"mcpServers": {...}}; in managed_settings' folder.
+    # None: agent.mcp can't name this agent.
+    managed_mcp: str | None = None
     # Files or folders in a project that show it is used there (for `agbox init`).
     markers: list[str] = field(default_factory=list)
     # Relative to /home/agent: where the agent reads its personal skills.

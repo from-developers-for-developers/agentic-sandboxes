@@ -9,7 +9,8 @@ An entry names a key or a token, never its secret:
   through a filter that offers only the keys in use. A private key file
   works too, but is copied into the sandbox, where the agent can read it.
 - `token: stored`: a token kept in the Keychain (elsewhere ~/.config/agbox),
-  set with `agbox auth set NAME`, which agbox's proxy adds to git requests.
+  set with `agbox auth set NAME`, which agbox's proxy adds to git requests
+  (`git.access`) and to remote MCP servers' calls (`agent.mcp`'s `auth:`).
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import credentials, sshagent, sshkeys
+from . import credentials, gitrepos, sshagent, sshkeys
 from .config import Auth, Config, ConfigError
 from .errors import AgboxError
 
@@ -161,6 +162,24 @@ def explain(found: Found) -> str:
     if os.environ.get("SSH_AUTH_SOCK") is None and not found.asked:
         hint = "start your SSH agent (or 1Password's), then start again"
     return f"no SSH agent here holds the key of {names} (asked: {asked}); {hint}"
+
+
+MCP_HOW_TO_GET = (
+    "best one allowed only what the MCP server needs (read-only where you can); "
+    "sent as Basic, it goes with your user name there (often your email), "
+    "with `send: bearer` alone"
+)
+
+
+def how_to_get(config: Config, name: str) -> str:
+    """What kind of token to give `auth: NAME`, by what uses it."""
+    if name in config.git_access.values():
+        return gitrepos.HOW_TO_GET
+    if any(
+        a.auth == name for hosts in config.mcp_auth.values() for a in hosts.values()
+    ):
+        return MCP_HOW_TO_GET
+    return "best one allowed only what it is used for"
 
 
 def require_token(entry: Auth) -> str:

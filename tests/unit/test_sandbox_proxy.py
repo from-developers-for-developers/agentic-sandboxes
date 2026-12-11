@@ -990,3 +990,170 @@ def test_the_most_specific_entry_wins_in_any_spelling(tmp_path: Path) -> None:
         _refs(address, "Team/app.git")
         [sent] = upstream.requests
         assert b"Authorization: Basic github.com/team/True\r\n" in sent
+
+
+@pytest.fixture
+def api_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
+    """The proxy's API port for api.bitbucket.org (Basic, GET and POST) and
+    api.example.com (Bearer, GET only), sending on to a local web server in
+    place of the hosts."""
+    upstream = Upstream()
+
+    class Handler(sandbox_proxy.ApiHandler):
+        apis = {
+            "api.bitbucket.org": ("Basic dXNlcjpzZWNyZXQ=", ("GET", "POST")),
+            "api.example.com": ("Bearer secret", ("GET",)),
+        }
+
+        def open_upstream(self, host: str) -> socket.socket:
+            assert host in self.apis
+            return socket.create_connection(("127.0.0.1", upstream.port))
+
+    with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
+        server = sandbox_proxy.Server(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server.server_address[:2], upstream
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize(
+    ("request_line", "sent_line", "host", "authorization"),
+    [
+        (
+            "GET /api.bitbucket.org/2.0/repositories/team?q=x",
+            "GET /2.0/repositories/team?q=x",
+            "api.bitbucket.org",
+            "Basic dXNlcjpzZWNyZXQ=",
+        ),
+        (
+            "POST /API.Bitbucket.org/2.0/pullrequests",
+            "POST /2.0/pullrequests",
+            "api.bitbucket.org",
+            "Basic dXNlcjpzZWNyZXQ=",
+        ),
+        ("GET /api.example.com/v1", "GET /v1", "api.example.com", "Bearer secret"),
+    ],
+)
+def test_a_listed_apis_calls_get_its_token(
+    api_port: tuple[tuple[str, int], Upstream],
+    request_line: str,
+    sent_line: str,
+    host: str,
+    authorization: str,
+) -> None:
+    address, upstream = api_port
+    response = exchange(
+        address,
+        f"{request_line} HTTP/1.1\r\nHost: 127.0.0.1:3131\r\n"
+        "Authorization: Basic bm9wZQ==\r\nContent-Length: 4\r\n\r\nbody".encode(),
+    )
+    assert response.startswith(b"HTTP/1.1 200")
+    [sent] = upstream.requests
+    head = sent.split(b"\r\n\r\n")[0].decode()
+    assert head.startswith(sent_line + " HTTP/1.1\r\n")
+    assert f"Host: {host}" in head
+    assert f"Authorization: {authorization}" in head
+    assert "bm9wZQ" not in head
+
+
+@pytest.mark.parametrize(
+    ("request_line", "status"),
+    [
+        ("GET /api.github.com/user", b"403"),
+        ("GET //evil.example/x", b"403"),
+        ("GET /api.bitbucket.org@evil.example/x", b"403"),
+        ("GET /evil.example/api.bitbucket.org/x", b"403"),
+        ("GET http://api.bitbucket.org/2.0/user", b"403"),
+        ("GET /api.bitbucket.org/2.0/../../evil", b"403"),
+        ("GET /api.bitbucket.org/%2e%2e/x", b"403"),
+        ("DELETE /api.bitbucket.org/2.0/repositories/team/app", b"405"),
+        ("POST /api.example.com/v1", b"405"),  # GET only
+        ("TRACE /api.bitbucket.org/2.0/user", b"405"),
+        ("OPTIONS /api.bitbucket.org/2.0/user", b"405"),
+        ("CONNECT api.bitbucket.org:443", b"405"),
+    ],
+)
+def test_nothing_else_goes_through_the_api_port(
+    api_port: tuple[tuple[str, int], Upstream], request_line: str, status: bytes
+) -> None:
+    address, upstream = api_port
+    response = exchange(address, f"{request_line} HTTP/1.1\r\n\r\n".encode())
+    assert response.startswith(b"HTTP/1.1 " + status)
+    assert upstream.requests == []
+
+
+def test_a_refused_api_says_how_to_allow_it(
+    api_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, _ = api_port
+    response = exchange(address, b"GET /api.github.com/user HTTP/1.1\r\n\r\n")
+    assert b"api.github.com gets no token" in response
+    assert b"give its MCP server `auth:`" in response
+    assert b"api.bitbucket.org, api.example.com" in response
+    response = exchange(address, b"POST /api.example.com/v1 HTTP/1.1\r\n\r\n")
+    assert b"only GET go to api.example.com" in response
+
+
+def test_a_head_another_parser_could_split_is_refused_at_the_api_port(
+    api_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = api_port
+    response = exchange(
+        address,
+        b"GET /api.bitbucket.org/x HTTP/1.1\r\nX: a\rGET /evil HTTP/1.1\r\n\r\n",
+    )
+    assert response.startswith(b"HTTP/1.1 400")
+    assert upstream.requests == []
+
+
+def test_strict_outbound_keeps_a_denied_api_host_denied(
+    api_port: tuple[tuple[str, int], Upstream], tmp_path: Path
+) -> None:
+    address, upstream = api_port
+    listed = tmp_path / "list"
+    listed.write_text("-api.bitbucket.org\n")
+    rules = sandbox_proxy.Rules(str(listed))
+    with (
+        mock.patch.object(sandbox_proxy.ApiHandler, "strict", True),
+        mock.patch.object(sandbox_proxy.ApiHandler, "rules", rules, create=True),
+    ):
+        response = exchange(address, b"GET /api.bitbucket.org/x HTTP/1.1\r\n\r\n")
+    assert response.startswith(b"HTTP/1.1 403")
+    assert upstream.requests == []
+
+
+def test_api_tokens_become_basic_or_bearer_authorization(tmp_path: Path) -> None:
+    # One file per host, numbered in AGBOX_API_HOSTS's order.
+    (tmp_path / "1").write_text("user:secret\n")
+    (tmp_path / "2").write_text("x-token-auth:abc:def\n")
+    (tmp_path / "3").write_text("user:\n")
+    basic = ("api.bitbucket.org", "basic", ("GET",))
+    bearer = ("api.example.com", "bearer", ("GET", "POST"))
+    with mock.patch.object(sandbox_proxy, "API_TOKENS", str(tmp_path)):
+        assert sandbox_proxy.api_tokens([basic, bearer]) == {
+            "api.bitbucket.org": ("Basic dXNlcjpzZWNyZXQ=", ("GET",)),
+            "api.example.com": ("Bearer abc:def", ("GET", "POST")),
+        }
+        with pytest.raises(SystemExit):
+            sandbox_proxy.api_tokens([basic, bearer, basic])  # 3: empty token
+        with pytest.raises(SystemExit):
+            sandbox_proxy.api_tokens([basic, bearer, basic, basic])  # 4: missing
+        with pytest.raises(SystemExit):
+            sandbox_proxy.api_tokens([("a.example", "digest", ("GET",))])
+
+
+def test_api_hosts_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(
+        "AGBOX_API_HOSTS", "api.bitbucket.org:basic:GET,POST api.example.com:bearer:GET"
+    )
+    assert sandbox_proxy.api_hosts() == [
+        ("api.bitbucket.org", "basic", ("GET", "POST")),
+        ("api.example.com", "bearer", ("GET",)),
+    ]
+
+
+def test_the_api_port_is_the_one_the_settings_name() -> None:
+    from agentic_sandboxes import config
+
+    assert sandbox_proxy.API_LISTEN == ("127.0.0.1", config.API_PORT)

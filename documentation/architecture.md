@@ -37,7 +37,7 @@ All under `src/agentic_sandboxes/`:
 
 | Module | Owns |
 | --- | --- |
-| `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`); `agbox.local.yaml`'s own settings (`agent.login`, `auth`, `git`, merged over `agbox.yaml`'s) and its `compose:` section; finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
+| `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`); `agbox.local.yaml`'s own settings (`agent.login`, `agent.mcp`, `auth`, `git`, merged over `agbox.yaml`'s) and its `compose:` section; finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
 | `errors.py` | `AgboxError`, the base of every error reported to the user, and `ConfigError`. |
 | `hidden.py` | Resolving `hidden` patterns (`.gitignore`-like) to the files and folders they match; installed code (node_modules, vendor, Python and conda environments) is not searched. |
 | `selfanalysis.py` | When the agent starts with the agbox-self-analysis skill (`assets/skills/`): on a folder's first start (to propose what is missing), after a proposal was applied (to verify it), and after its settings changed, naming the changes; what was analysed is kept in the folder's state. The agbox-setup skill, which only you start, proposes a fix for what fails; both share `assets/skills/proposal.md`. |
@@ -45,7 +45,7 @@ All under `src/agentic_sandboxes/`:
 | `hiddenguard.py` | Hidden files stay hidden when moved: the device and inode of everything covered, kept in the approval store per folder; one moved where nothing covers it stops the next start. |
 | `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
-| `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings (mounted, not in the image), the git identity. |
+| `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings and MCP servers (mounted, not in the image), the git identity. |
 | `docker.py` | Talking to Docker: the base image (including `sandbox.image: service:…`), networks, the services network, running containers, exposure warnings, and Docker Desktop's (file sharing that holds your home folder, an old build). |
 | `approval.py` | Approved copies of the settings, and the prompt when they changed; `approved_override` hands compose the approved `agbox.local.yaml`'s `compose:` alone (`compose.yaml` in the store); `risks` names what that `compose:` takes away (`privileged`, `cap_add`, a Docker socket, host namespaces, compose's `!reset` of `cap_drop`, …) before asking; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
@@ -60,7 +60,7 @@ All under `src/agentic_sandboxes/`:
 | `wizard.py` | The questions `agbox init` asks, against a `UI` protocol; it changes nothing itself. Run again where there are settings, it starts from them (`current`) and asks only about what you pick; `texts` splits the answers into `agbox.yaml` and `agbox.local.yaml`. |
 | `tui.py` | The terminal widgets the wizard uses. |
 | `credentials.py` | The agent's token for `agent.login: host`: kept in the macOS Keychain or a private file, never in the folder. |
-| `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings path. |
+| `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings and MCP paths. |
 | `assets/` | The shell scripts the image runs: `setup.sh` (build time) and `entrypoint.sh` (every start). |
 | `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell; starts the agent again after an applied proposal), `proposals` (asks you about the agent's proposal), `domains`. |
 
@@ -85,7 +85,7 @@ All under `src/agentic_sandboxes/`:
 4. Publishes the effective outbound list.
 5. Connects the listed services to the sandbox's private network.
 6. Writes the compose file again, so newly matching hidden paths are covered,
-   and the agent's managed settings, which the sandbox mounts read-only (a
+   and the agent's managed settings and MCP servers, which the sandbox mounts read-only (a
    change needs no rebuild), and warns about reachable containers that mount a hidden path,
    and about a Docker Desktop that shares your home folder with its VM or is
    more than 6 months old.

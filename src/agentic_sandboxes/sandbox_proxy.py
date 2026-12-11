@@ -27,6 +27,11 @@ agent's API calls, in plain HTTP: it sends each one on to the agent's API
 over HTTPS with the agent's token, which only the proxy's user can read, in
 place of the placeholder the agent holds.
 
+With remote MCP servers given a token (`auth:` on an agent.mcp entry) it
+listens on another port for their calls, in plain HTTP as /HOST/PATH: it sends
+each on to https://HOST/PATH with that host's token, for the methods given
+only.
+
   agbox-proxy serve               run the proxy (as its own user, from the entrypoint)
   agbox-proxy wait                return once the proxy accepts connections
   agbox-proxy connect HOST PORT   tunnel stdin/stdout through it (ssh ProxyCommand)
@@ -87,6 +92,11 @@ CREDENTIAL_FILE = "/run/agbox-proxy/credential"
 # requests, and each repository's token ("user:token") in GIT_TOKENS/<n>.
 GIT_LISTEN = ("127.0.0.1", 3130)
 GIT_TOKENS = "/run/agbox-proxy/git"
+# The hosts remote MCP servers' `auth:` gives a token (config.API_PORT,
+# AGBOX_API_HOSTS: "host:send:METHOD,METHOD …"), and each one's token
+# ("user:token") in API_TOKENS/<n>.
+API_LISTEN = ("127.0.0.1", 3131)
+API_TOKENS = "/run/agbox-proxy/api"
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
 DNS_TIMEOUT = 5
@@ -709,6 +719,9 @@ class TokenHandler(Handler):
     # reachable (a denied one stays denied).
     strict = False
     port_name = "agbox's credential port"
+    # What may go through at all; `route` may narrow it. Never TRACE, which
+    # would echo the token back, nor CONNECT or OPTIONS.
+    methods = ("GET", "POST")  # type: tuple[str, ...]
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
         """(host, Authorization value) for this request, or None after
@@ -731,10 +744,12 @@ class TokenHandler(Handler):
             self.reply(400, malformed)
             return
         method, target, version = lines[0].split(" ")
-        # Only what the clients use: no TRACE, which would echo the token
-        # back, and no dot segments, which could lead off the allowed paths.
-        if method not in ("GET", "POST"):
-            self.reply(405, "only GET and POST go through " + self.port_name)
+        # Only what the clients use (`methods`), and no dot segments, which
+        # could lead off the allowed paths.
+        if method not in self.methods:
+            self.reply(
+                405, f"only {', '.join(self.methods)} go through {self.port_name}"
+            )
             return
         path = target.split("?", 1)[0]
         segments = path.lower().replace("%2e", ".").split("/")
@@ -922,6 +937,41 @@ class GitHandler(TokenHandler):
         return "/" + target.lstrip("/").partition("/")[2]
 
 
+class ApiHandler(TokenHandler):
+    """One call to a host that gets a token: /HOST/PATH, sent on to
+    https://HOST/PATH with that host's token, for its methods only."""
+
+    port_name = "agbox's API port"
+    methods = ("GET", "POST", "DELETE")  # MCP's HTTP calls (config.MCP_METHODS)
+    # host -> (Authorization value, the methods it may use)
+    apis = {}  # type: dict[str, tuple[str, tuple[str, ...]]]
+
+    def route(self, method: str, path: str) -> tuple[str, str] | None:
+        host = path.lstrip("/").partition("/")[0].lower()
+        api = self.apis.get(host)
+        if api is not None and method in api[1]:
+            return host, api[0]
+        self.log_blocked(f"{host} {method} (API port)")
+        if api is None:
+            self.reply(
+                403,
+                "agbox's API port: {} gets no token ({}); on your machine, give "
+                "its MCP server `auth:` in agbox.local.yaml".format(
+                    host, ", ".join(self.apis) or "none"
+                ),
+            )
+        else:
+            self.reply(
+                405,
+                "agbox's API port: only {} go to {}".format(", ".join(api[1]), host),
+            )
+        return None
+
+    def upstream_target(self, target: str) -> str:
+        """/HOST/PATH… on the port is /PATH… on the host."""
+        return "/" + target.lstrip("/").partition("/")[2]
+
+
 # A header name (RFC 9110 token), with nothing between it and its colon.
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 # Characters no request line or header line may hold: control characters
@@ -1063,6 +1113,12 @@ def serve() -> None:
         GitHandler.rules = Handler.rules
         GitHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(GIT_LISTEN, GitHandler))
+    apis = api_hosts()
+    if apis:
+        ApiHandler.apis = api_tokens(apis)
+        ApiHandler.rules = Handler.rules
+        ApiHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
+        servers.append(Server(API_LISTEN, ApiHandler))
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     with Server(LISTEN, Handler) as server:
@@ -1120,6 +1176,42 @@ def git_tokens(
     return tokens
 
 
+def api_hosts() -> list[tuple[str, str, tuple[str, ...]]]:
+    """Each entry of AGBOX_API_HOSTS ("host:send:METHOD,METHOD …"): (host,
+    send, methods)."""
+    found = []
+    for entry in os.environ.get("AGBOX_API_HOSTS", "").split():
+        host, _, rest = entry.partition(":")
+        send, _, methods = rest.partition(":")
+        found.append((host.lower(), send, tuple(m for m in methods.split(",") if m)))
+    return found
+
+
+def api_tokens(
+    apis: Iterable[tuple[str, str, tuple[str, ...]]],
+) -> dict[str, tuple[str, tuple[str, ...]]]:
+    """Each API host's Authorization value and methods, its token from
+    API_TOKENS/<n>, n counting the hosts from 1: "user:token" sent as Basic,
+    or its token alone as Bearer. A missing or empty token, or anything
+    unexpected, stops the proxy, and with it the sandbox."""
+    found = {}
+    for number, (host, send, methods) in enumerate(apis, 1):
+        try:
+            secret = Path(API_TOKENS, str(number)).read_text().strip()
+        except OSError:
+            secret = ""
+        user, _, token = secret.partition(":")
+        if not user or not token or send not in ("basic", "bearer") or not methods:
+            sys.exit(f"agbox: the API token for {host} is missing")
+        found[host] = (
+            "Basic " + base64.b64encode(secret.encode()).decode()
+            if send == "basic"
+            else "Bearer " + token,
+            methods,
+        )
+    return found
+
+
 def wait(seconds: float = 10) -> None:
     deadline = time.monotonic() + seconds
     while True:
@@ -1130,6 +1222,8 @@ def wait(seconds: float = 10) -> None:
                 socket.create_connection(CREDENTIAL_LISTEN, timeout=1).close()
             if git_repos():
                 socket.create_connection(GIT_LISTEN, timeout=1).close()
+            if api_hosts():
+                socket.create_connection(API_LISTEN, timeout=1).close()
             return
         except OSError:
             if time.monotonic() > deadline:

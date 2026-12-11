@@ -24,6 +24,9 @@ CLAUDE = Agent(
     },
     home_dirs=[".claude"],
     managed_settings="/etc/claude-code/managed-settings.json",
+    # Once this file exists Claude Code uses its servers alone: no .mcp.json,
+    # no `claude mcp add`.
+    managed_mcp="/etc/claude-code/managed-mcp.json",
     # Claude's own command sandbox only gets in the way inside agbox, which is
     # the sandbox. Permission prompts stay as they are unless agbox.yaml says otherwise.
     default_settings={"sandbox": {"enabled": False}},

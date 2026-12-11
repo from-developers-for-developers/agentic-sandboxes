@@ -22,7 +22,14 @@ from typing import Any, Protocol
 from . import detect, gitrepos, rules, spellings, sshkeys
 from . import hidden as hiding
 from .agents import AGENTS, Agent
-from .config import CONFIG_NAME, DEFAULT_HIDDEN, GLOBAL_SCOPE, OVERRIDE_NAME, Config
+from .config import (
+    CONFIG_NAME,
+    DEFAULT_HIDDEN,
+    GLOBAL_SCOPE,
+    OVERRIDE_NAME,
+    Config,
+    mcp_auth_names,
+)
 from .docker import DEFAULT_IMAGE, Check
 from .errors import ConfigError
 
@@ -133,13 +140,15 @@ class Answers:
     auth: dict[str, dict[str, Any]] = field(default_factory=dict)
     access: dict[str, str] = field(default_factory=dict)
     # Run again: what no step asks about, kept as it was (agent.settings,
-    # agent.self_analysis, sandbox.install, sandbox.host_values,
+    # agent.mcp, agent.self_analysis, sandbox.install, sandbox.host_values,
     # security.host_access, security.replace), and agbox.local.yaml's
-    # `compose:` as written.
+    # agent.mcp and `compose:` as written.
     kept: dict[str, Any] = field(default_factory=dict)
     compose: str | None = None
+    local_mcp: dict[str, Any] = field(default_factory=dict)
     # Your own settings (agent.login, auth, git) go to agbox.local.yaml; your
     # global settings, or a folder that keeps them in agbox.yaml, say False.
+    # local_mcp goes to agbox.local.yaml either way.
     local: bool = True
 
     @property
@@ -203,6 +212,8 @@ class Answers:
             lines.append(f"install    {len(self.kept['install'])} command(s), kept")
         if self.compose:
             lines.append(f"compose    {OVERRIDE_NAME}'s compose:, kept")
+        if self.local_mcp:
+            lines.append(f"mcp        {OVERRIDE_NAME}'s MCP servers, kept")
         if self.rules:
             lines.append(f"rules      {rules.RULES_NAME}, from {', '.join(self.rules)}")
         return lines
@@ -215,12 +226,18 @@ def run(
     global_: bool = False,
     checks: Sequence[Check] = (),
     current: Answers | None = None,
+    kept_compose: str | None = None,
+    kept_mcp: dict[str, Any] | None = None,
+    kept_auth: dict[str, Any] | None = None,
 ) -> Answers | None:
     """Propose settings from what is found, and ask each only when the user
     wants to go through them; None when the user chose not to write the
     result. global_: your default settings, for no folder in particular.
     checks: whether Docker is ready, shown first. current: the settings there
-    are (see `current`): each kept unless the user picks it to change."""
+    are (see `current`): each kept unless the user picks it to change.
+    kept_compose, kept_mcp, kept_auth: agbox.local.yaml's `compose:`,
+    agent.mcp and the `auth` entries its servers use, kept when starting
+    over."""
     has_git = shutil.which("git") is not None
     in_repo = (
         not global_
@@ -273,7 +290,9 @@ def run(
     )
     if current is not None:
         return _review(steps, ui, context, current, has_git)
-    answers = _answer(steps, _Proposals(), context)
+    answers = _kept(
+        _answer(steps, _Proposals(), context), kept_compose, kept_mcp, kept_auth
+    )
     ui.box("proposed from what is here", answers.summary(has_git))
     choice = ui.select(
         [
@@ -287,10 +306,24 @@ def run(
         return None
     if choice == USE_THESE:
         return answers
-    answers = _answer(steps, ui, context)
+    answers = _kept(_answer(steps, ui, context), kept_compose, kept_mcp, kept_auth)
     ui.box("your sandbox", answers.summary(has_git))
     if not ui.confirm("Write agbox.yaml with these settings?", True):
         return None
+    return answers
+
+
+def _kept(
+    answers: Answers,
+    compose: str | None,
+    mcp: dict[str, Any] | None,
+    auth: dict[str, Any] | None = None,
+) -> Answers:
+    answers.compose = compose
+    answers.local_mcp = dict(mcp or {})
+    # The tokens the kept servers use; a credential of the same name the
+    # git steps just set is theirs.
+    answers.auth = {**(auth or {}), **answers.auth}
     return answers
 
 
@@ -313,8 +346,11 @@ def _review(
     picked = ui.checkbox([TITLES[step] for step in asked], [False] * len(asked))
     chosen = [asked[i] for i in picked]
     if _git_remotes in chosen:
-        # Chosen again for every remote: the credentials they had go.
-        answers.auth, answers.access = {}, {}
+        # Chosen again for every remote: the credentials they had go, but
+        # for those MCP servers use.
+        used = mcp_auth_names(answers.kept.get("agent_mcp"), answers.local_mcp)
+        answers.auth = {n: a for n, a in answers.auth.items() if n in used}
+        answers.access = {}
     for number, step in enumerate(chosen, 1):
         step(ui, number, len(chosen), answers, context)
     moving = not answers.local and not context.is_global
@@ -917,6 +953,7 @@ def current(config: Config) -> Answers:
         access=dict(config.git_access),
         kept={
             "agent_settings": config.agent_settings,
+            "agent_mcp": config.agent_mcp,
             "self_analysis": config.self_analysis,
             "install": list(config.install),
             "host_values": dict(config.host_values),
@@ -924,13 +961,15 @@ def current(config: Config) -> Answers:
             "replace": dict(config.replace),
         },
         compose=compose_section(config.texts.get(OVERRIDE_NAME)),
+        local_mcp=config.local_mcp,
         local=not config.is_global and not has_own(config.texts.get(CONFIG_NAME)),
     )
 
 
 def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
     """The files the answers make, by name: agbox.yaml, and agbox.local.yaml
-    (None: not written) with your own settings and the kept `compose:`."""
+    (None: not written) with your own settings and the kept agent.mcp and
+    `compose:`."""
     from . import config
 
     local = answers.local and not global_
@@ -951,12 +990,13 @@ def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
         **({} if local else own),
         **answers.kept,
     )
-    if global_ and not answers.compose:
+    mcp = answers.local_mcp
+    if global_ and not answers.compose and not mcp:
         return {CONFIG_NAME: shared, OVERRIDE_NAME: None}
-    if local and (answers.has_own or answers.compose):
-        mine = config.render_local(**own, compose=answers.compose)
-    elif answers.compose:
-        mine = config.render_local(compose=answers.compose, own=False)
+    if local and (answers.has_own or answers.compose or mcp):
+        mine = config.render_local(**own, compose=answers.compose, local_mcp=mcp)
+    elif answers.compose or mcp:
+        mine = config.render_local(compose=answers.compose, local_mcp=mcp, own=False)
     else:
         mine = None
     return {CONFIG_NAME: shared, OVERRIDE_NAME: mine}

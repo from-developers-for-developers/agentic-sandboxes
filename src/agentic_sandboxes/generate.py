@@ -40,6 +40,7 @@ from .config import (
     OVERRIDE_NAME,
     Config,
     ConfigError,
+    mcp_proxied,
     replacements,
 )
 from .rules import RULES_NAME
@@ -73,6 +74,9 @@ PROXY_PORT = 3128
 CREDENTIAL_PORT = 3129
 CREDENTIAL_TARGET = "/run/agbox-credential/token"
 GIT_TOKENS_TARGET = "/run/agbox-credential/git"
+# The tokens remote MCP servers' `auth:` gives hosts, for the proxy's API port
+# (config.API_PORT).
+API_TOKENS_TARGET = "/run/agbox-credential/api"
 # The proxy's DNS responder (sandbox_proxy.DNS_LISTEN).
 DNS_PORT = 3053
 PIDS_LIMIT = 4096
@@ -114,6 +118,7 @@ def _asset(name: str) -> str:
         .replace("@DNS_PORT@", str(DNS_PORT))
         .replace("@CREDENTIAL_TARGET@", CREDENTIAL_TARGET)
         .replace("@GIT_TOKENS_TARGET@", GIT_TOKENS_TARGET)
+        .replace("@API_TOKENS_TARGET@", API_TOKENS_TARGET)
     )
 
 
@@ -168,12 +173,14 @@ def write_all(
     memory: int | None = None,
     token: str | None = None,
     git: access.Setup | None = None,
+    api_tokens: list[str] | None = None,
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
     share of (None: no limit); `token`: the agent's, with `agent.login:
     host`, to mount for the proxy; `git`: what the folder's remotes get (their
-    tokens, rewrites, host keys)."""
+    tokens, rewrites, host keys); `api_tokens`: the "user:token" of each of
+    config.api(agent)'s hosts, in its order, to mount for the proxy."""
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
     if state.is_symlink():
@@ -193,11 +200,19 @@ def write_all(
     # The state folder is the image's build context: leave out what the
     # agent writes.
     _write(state / ".dockerignore", f"{proposal.FOLDER_NAME}\n")
-    managed = managed_settings(config, agent)
+    managed = managed_files(config, agent)
     if managed is not None:
-        folder, _, text = managed
+        folder, _, files = managed
+        if folder.is_symlink():
+            raise ConfigError(f"{folder} is a symbolic link; remove it and start again")
         folder.mkdir(parents=True, exist_ok=True)
-        _write(folder / PurePosixPath(str(agent.managed_settings)).name, text)
+        # One that is no longer wanted (agent.mcp removed) must not linger;
+        # only the agent's own names: another run may be writing there.
+        for known in (agent.managed_settings, agent.managed_mcp):
+            if known and PurePosixPath(known).name not in files:
+                (folder / PurePosixPath(known).name).unlink(missing_ok=True)
+        for name, text in files.items():
+            _write(folder / name, text)
     if token is not None:
         credentials.write_private(credential_file(config, agent), token + "\n")
     if git is not None and git.tokens:
@@ -205,6 +220,13 @@ def write_all(
         for number, route in enumerate(git.tokens, 1):
             credentials.write_private(
                 git_token_folder(config) / str(number), route.secret + "\n"
+            )
+    if api_tokens is not None:
+        assert len(api_tokens) == len(config.api(agent.name))
+        shutil.rmtree(api_token_folder(config), ignore_errors=True)
+        for number, secret in enumerate(api_tokens, 1):
+            credentials.write_private(
+                api_token_folder(config) / str(number), secret + "\n"
             )
     if dockerfile_text is not None:
         _write(state / f"{agent.name}.Dockerfile", dockerfile_text)
@@ -295,24 +317,49 @@ def git_token_folder(config: Config) -> Path:
     return config.state_dir / "credentials" / "git"
 
 
+def api_token_folder(config: Config) -> Path:
+    """Where remote MCP servers' tokens are copied at each start, mounted for the proxy
+    and removed once no sandbox of the folder runs."""
+    return config.state_dir / "credentials" / "api"
+
+
 def credential_file(config: Config, agent: Agent) -> Path:
     """Where the agent's token waits, on this machine, to be mounted."""
     return config.state_dir / "credentials" / agent.name
 
 
-def managed_settings(config: Config, agent: Agent) -> tuple[Path, str, str] | None:
-    """(folder on the host, folder in the sandbox, file text) of the agent's
-    managed settings, or None when it has none. The folder is mounted
-    read-only, so a change applies at the next start without a rebuild and the
-    agent can read the settings but never change them."""
+def managed_files(
+    config: Config, agent: Agent
+) -> tuple[Path, str, dict[str, str]] | None:
+    """(folder on the host, folder in the sandbox, file name -> text) of what
+    the agent reads as an administrator's: its managed settings, and its
+    managed MCP servers when agent.mcp names it. None: nothing to write. The
+    folder is mounted read-only, so a change applies at the next start
+    without a rebuild and the agent can read the files but never change
+    them."""
+    files: dict[str, str] = {}
+    folders: set[str] = set()
     settings = agent_settings(config, agent)
-    if not agent.managed_settings or not settings:
+    if agent.managed_settings and settings:
+        path = PurePosixPath(agent.managed_settings)
+        files[path.name] = json.dumps(settings, indent=2, sort_keys=True) + "\n"
+        folders.add(str(path.parent))
+    servers = config.mcp_servers(agent.name)
+    if agent.managed_mcp and servers is not None:
+        path = PurePosixPath(agent.managed_mcp)
+        files[path.name] = (
+            json.dumps(
+                {"mcpServers": {n: mcp_proxied(e) for n, e in servers.items()}},
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n"
+        )
+        folders.add(str(path.parent))
+    if not files:
         return None
-    return (
-        config.state_dir / "managed" / agent.name,
-        str(PurePosixPath(agent.managed_settings).parent),
-        json.dumps(settings, indent=2, sort_keys=True) + "\n",
-    )
+    assert len(folders) == 1, f"{agent.name}: managed files in more than one folder"
+    return config.state_dir / "managed" / agent.name, folders.pop(), files
 
 
 def agent_settings(config: Config, agent: Agent) -> dict:
@@ -442,7 +489,7 @@ def compose_yaml(
         )
     # The whole folder, not the file: a file mount keeps the file it found, so
     # a sandbox still running would hold on to settings since replaced.
-    managed = managed_settings(config, agent)
+    managed = managed_files(config, agent)
     if managed is not None:
         source, target, _ = managed
         volumes.append(
@@ -563,6 +610,22 @@ def compose_yaml(
                 "read_only": True,
             }
         )
+    api = config.api(agent.name)
+    if api:
+        # The proxy's API port passes these hosts' requests only (remote MCP
+        # servers with `auth:`), the methods given, each with the token of the
+        # same number.
+        environment["AGBOX_API_HOSTS"] = " ".join(
+            f"{a.host}:{a.send}:{','.join(a.methods)}" for a in api.values()
+        )
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(api_token_folder(config)),
+                "target": API_TOKENS_TARGET,
+                "read_only": True,
+            }
+        )
     if ssh_keys:
         # Each key by number: a public key (signed with through your agent)
         # or a private key file (mounted above).
@@ -602,7 +665,7 @@ def compose_yaml(
         "entrypoint": ["/usr/local/bin/agbox-entrypoint"],
         "security_opt": ["no-new-privileges:true"],
         "cap_drop": ["ALL"],
-        "cap_add": capabilities(config, git),
+        "cap_add": capabilities(config, git, agent),
         # Enough for any build or test run; stops a fork bomb from freezing
         # Docker's VM (or a Linux host). Raise it under `compose:` in agbox.local.yaml.
         "pids_limit": PIDS_LIMIT,
@@ -644,7 +707,9 @@ def compose_yaml(
     return f"# {HEADER}\n{body}"
 
 
-def capabilities(config: Config, git: access.Setup | None = None) -> list[str]:
+def capabilities(
+    config: Config, git: access.Setup | None = None, agent: Agent | None = None
+) -> list[str]:
     """What root needs while the entrypoint sets this sandbox up."""
     needed = list(START_CAPABILITIES)
     if not config.host_access or config.outbound == "strict":
@@ -654,6 +719,7 @@ def capabilities(config: Config, git: access.Setup | None = None) -> list[str]:
         or (git is not None and git.agent_socket is not None)
         or config.login_on_host
         or (git is not None and git.tokens)
+        or (agent is not None and config.api(agent.name))
     ):
         needed += FILE_CAPABILITIES
     return needed

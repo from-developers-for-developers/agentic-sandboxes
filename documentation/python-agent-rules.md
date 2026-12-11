@@ -36,7 +36,8 @@ changelog and in [limitations.md](limitations.md):
   the agent's token, and the git tokens of `auth`, are
   readable by the proxy's user alone, never by the agent; the proxy adds a
   git token to the git requests of the repositories `git.access` gives it
-  only. An SSH key from the user's agent is reached only through the
+  only. So are the tokens remote MCP servers' `auth:` gives hosts: the proxy
+  adds each to calls to its host alone, for MCP's methods. An SSH key from the user's agent is reached only through the
   filtering agent, which offers and signs with the keys `git.access` uses.
   A credential goes only to the remotes and patterns `git.access` names, and
   every remote that gets a credential (by name, pattern or "*") is pinned

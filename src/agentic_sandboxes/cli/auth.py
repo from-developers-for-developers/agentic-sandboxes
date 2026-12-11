@@ -46,7 +46,9 @@ def command(words: list[str], start: Path) -> int:
             print(f"agbox: no token of `{entry.name}` was stored")
         return 0
     if sys.stdin.isatty():
-        print(f"agbox: the token of `{entry.name}`: {gitrepos.HOW_TO_GET}")
+        print(
+            f"agbox: the token of `{entry.name}`: {auth.how_to_get(config, entry.name)}"
+        )
         secret = ask_secret(entry.name)
     else:  # "user:token", or a token alone
         secret = secret_line(sys.stdin.readline())
@@ -61,13 +63,15 @@ def _status(config: cfg.Config) -> int:
     if not config.auth:
         print("agbox: no credentials in auth")
         return 0
-    used = set(config.git_access.values())
+    used = set(config.git_access.values()) | {
+        a.auth for hosts in config.mcp_auth.values() for a in hosts.values()
+    }
     code = 0
     agents = [
         (a, {k.fingerprint for k in sshkeys.agent_keys(a)}) for a in sshkeys.agents()
     ]
     for name, entry in config.auth.items():
-        note = "" if name in used else "; git.access doesn't use it"
+        note = "" if name in used else "; neither git.access nor an MCP server uses it"
         if entry.token:
             stored = auth.token(entry) is not None
             code = code if stored else 1

@@ -204,3 +204,33 @@ def test_a_key_in_no_agent_names_the_agents_asked() -> None:
 def test_key_files_need_no_agent() -> None:
     private = auth.SshKey("deploy", None, None, private_file=Path("/k"))
     assert auth.find_agent([private]) == auth.Found(None)
+
+
+def test_an_api_token_is_read_only_for_a_host_the_outbound_list_reaches(
+    tmp_path: Path,
+) -> None:
+    from agentic_sandboxes import outbound
+    from agentic_sandboxes.cli import sandbox
+    from agentic_sandboxes.errors import AgboxError
+
+    root = project(tmp_path)
+    edit_config(root, "auth: {}\n", "auth:\n  bb:\n    token: stored\n")
+    edit_config(
+        root,
+        "  mcp: {}\n",
+        "  mcp: {claude: {bb: {type: http, url: 'https://api.bitbucket.org/mcp',"
+        " auth: bb}}}\n",
+    )
+    config = cfg.load(root)
+    with (
+        mock.patch.object(auth, "token", return_value="user:tok-test") as token,
+        mock.patch.object(outbound, "reaches", return_value=False),
+        pytest.raises(AgboxError, match="agbox allow api.bitbucket.org"),
+    ):
+        sandbox._api_tokens(config, "claude")
+    token.assert_not_called()
+    with (
+        mock.patch.object(auth, "token", return_value="user:tok-test"),
+        mock.patch.object(outbound, "reaches", return_value=True),
+    ):
+        assert sandbox._api_tokens(config, "claude") == ["user:tok-test"]

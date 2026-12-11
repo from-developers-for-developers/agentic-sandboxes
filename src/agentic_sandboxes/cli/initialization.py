@@ -96,6 +96,15 @@ def _init_interactive(
             if how == CHANGE and loaded is not None:
                 current = wizard.current(loaded)
         local_text = _read_local(root)
+        # Starting over: agbox.local.yaml's compose:, agent.mcp and the auth
+        # entries its servers use stay; read first, so a file they can't be
+        # kept from fails before any question.
+        kept_compose, kept_mcp, kept_auth = None, None, None
+        if current is None:
+            local_path = root / cfg.OVERRIDE_NAME
+            kept_compose = cfg.compose_section(local_text)
+            kept_mcp = cfg.local_mcp(local_text, local_path)
+            kept_auth = cfg.local_mcp_auth(local_text, local_path, kept_mcp)
         answers = wizard.run(
             root,
             ui,
@@ -103,11 +112,11 @@ def _init_interactive(
             global_=global_,
             checks=docker.checks(),
             current=current,
+            kept_compose=kept_compose,
+            kept_mcp=kept_mcp,
+            kept_auth=kept_auth,
         )
         if answers is not None:
-            if current is None:
-                # Started over: agbox.local.yaml's compose: stays.
-                answers.compose = cfg.compose_section(local_text)
             _set_up_git(ui, answers, root.name)
             if current is not None and not _confirm_changes(
                 ui, root, wizard.texts(answers, global_)
@@ -130,7 +139,7 @@ def _init_interactive(
         if trusted
         and (
             file == cfg.CONFIG_NAME
-            or answers.compose is None
+            or (answers.compose is None and not answers.local_mcp)
             or (
                 loaded is not None
                 and approval.approved_text(loaded, cfg.OVERRIDE_NAME) == local_text
