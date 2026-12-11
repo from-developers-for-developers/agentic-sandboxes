@@ -47,6 +47,11 @@ failed job: it reuses the built files and the chosen version.
 
 Merge `dev` into `main` and push `main`.
 
+The SSH gateway's libraries are pinned with their checksums in
+`src/agentic_sandboxes/assets/ssh-requirements.txt`. To move a version, read
+its changelog, change `PINS` in `scripts/update-ssh-requirements`, run it,
+and keep the `paramiko` version in `pyproject.toml`'s `dev` extra alike.
+
 ## Running the development version
 
 `dev` is used from a clone, installed in editable mode:
@@ -61,6 +66,25 @@ The package name is the PyPI one, so remove a PyPI install first with
 `pipx uninstall agentic-sandboxes`, or keep both with
 `pipx install --editable --suffix=-dev ~/tools/agentic-sandboxes`, which
 installs the clone's commands as `agbox-dev` and `agentic-sandboxes-dev`.
+
+`agbox-dev` is an agbox of its own (the instance `dev`, from its command's
+name): it shares nothing with the plain `agbox`, so trying a development
+version never touches the sandboxes you work in.
+
+| | `agbox` | `agbox-dev` |
+| --- | --- | --- |
+| Settings, approvals, outbound list | `~/.config/agbox` | `~/.config/agbox-dev` |
+| Generated files, locks | `~/.cache/agbox` | `~/.cache/agbox-dev` |
+| Fetched libraries | `~/.local/share/agbox` | `~/.local/share/agbox-dev` |
+| Keychain entries (tokens) | service `agbox` | service `agbox-dev` |
+| Containers, networks, volumes | `agbox-<folder>-…` | `agbox-dev-<folder>-…` |
+| Images | `agbox/<folder>-…` | `agbox/dev-<folder>-…` |
+| SSH apps' hosts | `agbox-<folder>` | `agbox-dev-<folder>` |
+
+So `agbox-dev` asks for its approvals, tokens (`agbox-dev token set`) and
+outbound domains afresh, and builds its own images. `AGBOX_INSTANCE=NAME`
+picks an instance by hand (up to 16 lower case letters or digits); it wins
+over the command's name.
 
 ## One-time publishing setup
 

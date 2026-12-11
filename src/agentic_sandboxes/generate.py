@@ -38,8 +38,10 @@ from .agents import Agent
 from .config import (
     CONFIG_NAME,
     OVERRIDE_NAME,
+    SSH_APP_LOGIN,
     Config,
     ConfigError,
+    app_name,
     mcp_proxied,
     replacements,
 )
@@ -56,6 +58,13 @@ SSH_AGENT_PY = (Path(__file__).with_name("sandbox_ssh_agent.py")).read_text(
 )
 # agbox's own skills, mounted read-only here; the entrypoint copies them where
 # the agent reads skills.
+SSH_SESSION_PY = (Path(__file__).with_name("sandbox_ssh_session.py")).read_text(
+    encoding="utf-8"
+)
+# With `agbox enable ssh`: sshd's settings and host key, and the key your ssh
+# logs in with (app-login).
+SSH_DIR = "/etc/agbox/ssh"
+SSH_AUTHORIZED_TARGET = f"{SSH_DIR}/authorized_keys"
 SKILLS_TARGET = "/opt/agbox/skills"
 _SKILL_ASSETS = files("agentic_sandboxes") / "assets" / "skills"
 # How to write a proposal, the same in every skill that writes one.
@@ -141,7 +150,8 @@ def _home_volumes(config: Config, agent: Agent) -> list[tuple[str, str | None]]:
     found = []
     for index in range(len(agent.home_dirs)):
         volume = f"{agent.name}-home" + (f"-{index}" if index else "")
-        found.append((volume, f"agbox-global-{volume}" if config.is_global else None))
+        fixed = f"{app_name()}-global-{volume}" if config.is_global else None
+        found.append((volume, fixed))
     return found
 
 
@@ -173,14 +183,17 @@ def write_all(
     memory: int | None = None,
     token: str | None = None,
     git: access.Setup | None = None,
+    ssh_client_key: str | None = None,
     api_tokens: list[str] | None = None,
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
     share of (None: no limit); `token`: the agent's, with `agent.login:
     host`, to mount for the proxy; `git`: what the folder's remotes get (their
-    tokens, rewrites, host keys); `api_tokens`: the "user:token" of each of
-    config.api(agent)'s hosts, in its order, to mount for the proxy."""
+    tokens, rewrites, host keys); `ssh_client_key`: with `agbox enable ssh
+    --app-login`, the public key your ssh logs in to the sandbox's sshd with;
+    `api_tokens`: the "user:token" of each of config.api(agent)'s hosts, in
+    its order, to mount for the proxy."""
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
     if state.is_symlink():
@@ -190,6 +203,7 @@ def write_all(
     _write(state / "entrypoint.sh", ENTRYPOINT_SH)
     _write(state / "proxy.py", PROXY_PY)
     _write(state / "ssh_agent.py", SSH_AGENT_PY)
+    _write(state / "ssh_session.py", SSH_SESSION_PY)
     for name, text in SKILLS.items():
         (state / "skills" / name).mkdir(parents=True, exist_ok=True)
         _write(state / "skills" / name / "SKILL.md", text)
@@ -198,8 +212,16 @@ def write_all(
         raise ConfigError(f"{proposals} is a symbolic link; remove it and start again")
     proposals.mkdir(mode=0o700, exist_ok=True)
     # The state folder is the image's build context: leave out what the
-    # agent writes.
-    _write(state / ".dockerignore", f"{proposal.FOLDER_NAME}\n")
+    # agent writes, the tokens copied for a start, and the SSH apps' state.
+    ignored = [
+        proposal.FOLDER_NAME,
+        "credentials",
+        "ssh_authorized_keys",
+        "ssh.lock",
+        "ssh-started-*",
+        "ssh-checked-*",
+    ]
+    _write(state / ".dockerignore", "".join(f"{line}\n" for line in ignored))
     managed = managed_files(config, agent)
     if managed is not None:
         folder, _, files = managed
@@ -213,6 +235,10 @@ def write_all(
                 (folder / PurePosixPath(known).name).unlink(missing_ok=True)
         for name, text in files.items():
             _write(folder / name, text)
+    if config.ssh == SSH_APP_LOGIN and ssh_client_key is not None:
+        # From agbox's state, which Docker Desktop shares (~/.config/agbox
+        # as a whole needn't be).
+        _write(ssh_authorized_file(config), ssh_client_key)
     if token is not None:
         credentials.write_private(credential_file(config, agent), token + "\n")
     if git is not None and git.tokens:
@@ -270,6 +296,8 @@ def dockerfile(
         f"# {agent.title}",
         "RUN set -e; " + " && ".join(agent.install),
     ]
+    if config.ssh:
+        lines += ["", "# agbox enable ssh: what SSH apps connect to", *_ssh_steps()]
     if values:
         lines += ["", f"# sandbox.host_values: from {CONFIG_NAME}, read on the host"]
         for name, value in values.items():
@@ -305,16 +333,64 @@ def dockerfile(
         "CMD " + json.dumps(agent.command),
     ]
     body = "\n".join(lines) + "\n"
-    digest = hashlib.sha256(
-        (body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY).encode()
-    ).hexdigest()[:16]
+    recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY
+    if config.ssh:
+        recipe += SSH_SESSION_PY
+    digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
     return body + f'LABEL agbox.recipe="{digest}"\n', digest
+
+
+def _ssh_steps() -> list[str]:
+    """sshd for SSH apps: run by the agent user itself, only ever through
+    `docker exec` (no port), every session through agbox-ssh-session."""
+    settings = [
+        f"HostKey {SSH_DIR}/host_ed25519",
+        f"AuthorizedKeysFile {SSH_AUTHORIZED_TARGET}",
+        "AuthenticationMethods publickey",
+        "PasswordAuthentication no",
+        "KbdInteractiveAuthentication no",
+        "UsePAM no",
+        "PidFile none",
+        "StrictModes no",
+        "PermitUserEnvironment no",
+        "AllowTcpForwarding no",
+        "AllowStreamLocalForwarding no",
+        "AllowAgentForwarding no",
+        "X11Forwarding no",
+        "PermitTunnel no",
+        "DisableForwarding yes",
+        "ForceCommand python3 -I /usr/local/bin/agbox-ssh-session",
+    ]
+    config_lines = " ".join(json.dumps(line) for line in settings)
+    return [
+        "RUN if command -v apt-get >/dev/null 2>&1; then"
+        " apt-get update && apt-get install -y --no-install-recommends"
+        " openssh-server && rm -rf /var/lib/apt/lists/*;"
+        " else apk add --no-cache openssh-server openssh-sftp-server; fi",
+        "COPY ssh_session.py /usr/local/bin/agbox-ssh-session",
+        f"RUN mkdir -p {SSH_DIR} /run/sshd"
+        " && chmod 755 /usr/local/bin/agbox-ssh-session"
+        " && sftp=$(for p in /usr/lib/openssh/sftp-server /usr/lib/ssh/sftp-server;"
+        ' do [ -x "$p" ] && echo "$p" && break; done)'
+        ' && [ -n "$sftp" ]'
+        f' && printf "%s\\n" "$sftp" > {SSH_DIR}/sftp-server'
+        f" && printf '%s\\n' {config_lines}"
+        f' "Subsystem sftp $sftp" > {SSH_DIR}/sshd_config'
+        f" && ssh-keygen -q -t ed25519 -N '' -f {SSH_DIR}/host_ed25519"
+        f' && chown "$AGBOX_UID:$AGBOX_GID" {SSH_DIR}/host_ed25519',
+    ]
 
 
 def git_token_folder(config: Config) -> Path:
     """Where the remotes' tokens are copied at each start, mounted for the
     proxy and removed once no sandbox of the folder runs."""
     return config.state_dir / "credentials" / "git"
+
+
+def ssh_authorized_file(config: Config) -> Path:
+    """The public key your ssh logs in to the sandbox's sshd with
+    (`agbox enable ssh --app-login`), copied where it is mounted from."""
+    return config.state_dir / "ssh_authorized_keys"
 
 
 def api_token_folder(config: Config) -> Path:
@@ -363,8 +439,22 @@ def managed_files(
 
 
 def agent_settings(config: Config, agent: Agent) -> dict:
-    """agbox's defaults for the agent, with agbox.yaml's agent.settings on top."""
-    return _merge(agent.default_settings, config.agent_settings.get(agent.name, {}))
+    """agbox's defaults for the agent, with agbox.yaml's agent.settings on top.
+    With `agbox enable ssh` and `agent.login: host`, the placeholder login and
+    the proxy's address too: an SSH app starts the agent with its own."""
+    settings = _merge(agent.default_settings, config.agent_settings.get(agent.name, {}))
+    credential = agent.credential
+    if config.ssh and config.login_on_host and credential and agent.settings_env:
+        settings = _merge(
+            settings,
+            {
+                agent.settings_env: {
+                    credential.base_url_variable: f"http://127.0.0.1:{CREDENTIAL_PORT}",
+                    credential.token_variable: credential.placeholder,
+                }
+            },
+        )
+    return settings
 
 
 def _merge(base: dict, extra: dict) -> dict:
@@ -581,6 +671,16 @@ def compose_yaml(
                 "type": "bind",
                 "source": str(credential_file(config, agent)),
                 "target": CREDENTIAL_TARGET,
+                "read_only": True,
+            }
+        )
+    if config.ssh == SSH_APP_LOGIN:
+        # The key your ssh logs in with to the sandbox's own sshd.
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(ssh_authorized_file(config)),
+                "target": SSH_AUTHORIZED_TARGET,
                 "read_only": True,
             }
         )

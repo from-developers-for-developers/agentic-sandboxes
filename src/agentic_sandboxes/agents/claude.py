@@ -42,5 +42,7 @@ CLAUDE = Agent(
         paths=("/v1/messages", "/v1/models"),
         how_to_get="run `claude setup-token` on this machine, then `agbox token set`",
         stored_login=".claude/.credentials.json",
+        token_prefix="sk-ant-",
     ),
+    settings_env="env",
 )

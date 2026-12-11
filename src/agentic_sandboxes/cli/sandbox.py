@@ -6,6 +6,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import (
@@ -23,7 +24,9 @@ from .. import (
     outbound,
     proposal,
     selfanalysis,
+    sshhost,
     sshkeys,
+    startlock,
 )
 from .. import config as cfg
 from ..agents import AGENTS, Agent
@@ -38,6 +41,23 @@ def install(config: cfg.Config, agent: Agent) -> int:
     approval.check(config)
     buildguard.check(config, approval.store(config))
     return _build(config, agent)
+
+
+def ssh_client_key(config: cfg.Config) -> str | None:
+    """The public key for the sandbox's sshd (`agbox enable ssh --app-login`)."""
+    if config.ssh != cfg.SSH_APP_LOGIN:
+        return None
+    return sshhost.client_public_key()
+
+
+def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
+    """The tokens a start gives the sandbox, as stored now (to tell a running
+    sandbox's from them: never shown or written as they are)."""
+    given: dict[str, str | None] = {"agent": _token(config, agent)}
+    for entry in access.used(config):
+        if entry.token:
+            given[f"auth.{entry.name}"] = auth.token(entry)
+    return given
 
 
 def _build(config: cfg.Config, agent: Agent) -> int:
@@ -55,6 +75,7 @@ def _build(config: cfg.Config, agent: Agent) -> int:
         agent,
         dockerfile_text=text,
         networks=networks,
+        ssh_client_key=ssh_client_key(config),
         # No gateways: the services network may not exist before the first
         # start, and prepare() writes the file the sandbox runs from.
     )
@@ -148,6 +169,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         memory=docker.memory_total(),
         token=token,
         git=git,
+        ssh_client_key=ssh_client_key(config),
         api_tokens=api_tokens,
     )
     files, dirs, replaced = generate.covered(config)
@@ -278,23 +300,28 @@ def _add_to_agent(missing: tuple[auth.SshKey, ...]) -> bool:
     return added
 
 
-def _drop_token(config: cfg.Config, agent: Agent) -> None:
+def drop_token(config: cfg.Config, agent: Agent) -> None:
     """Remove the copies of tokens mounted at the start (the agent's, the git
-    hosts'), once no sandbox of this folder runs: each one took its own copy
-    as it started."""
+    hosts', the MCP servers'), once no sandbox of this folder runs: each one
+    took its own copy as it started."""
     path = generate.credential_file(config, agent)
     git = generate.git_token_folder(config)
     api = generate.api_token_folder(config)
     if not path.exists() and not git.exists() and not api.exists():
         return
-    try:
-        running = docker.running_containers(generate.project_name(config), agent.name)
-    except OSError:  # no Docker: no sandbox runs either
-        running = []
-    if not running:
-        path.unlink(missing_ok=True)
-        shutil.rmtree(git, ignore_errors=True)
-        shutil.rmtree(api, ignore_errors=True)
+    with startlock.tokens_unused(config) as unused:
+        if not unused:
+            return  # a start wrote them and mounts them now: its end removes them
+        try:
+            running = docker.running_containers(
+                generate.project_name(config), agent.name
+            )
+        except OSError:  # no Docker: no sandbox runs either
+            running = []
+        if not running:
+            path.unlink(missing_ok=True)
+            shutil.rmtree(git, ignore_errors=True)
+            shutil.rmtree(api, ignore_errors=True)
 
 
 def run(
@@ -309,9 +336,15 @@ def run(
     rounds = 0
     try:
         while True:
-            with hidden.snapshot():
-                config, compose, why, label = _ready(config, agent, applied)
-                hidden_then = gitguard.hidden_folders(config)
+            # From writing the tokens it mounts until its container runs.
+            tokens = startlock.Tokens(config)
+            try:
+                with hidden.snapshot():
+                    config, compose, why, label = _ready(config, agent, applied)
+                    hidden_then = gitguard.hidden_folders(config)
+            except BaseException:
+                tokens.release()
+                raise
             if not (analyse and agent.skills_dir and config.self_analysis):
                 why = None
             if why:
@@ -323,9 +356,11 @@ def run(
                 )
                 selfanalysis.record(config)
             started = [*command, selfanalysis.prompt(why)] if why else command
+            tokens.release_when(_new_container(config, agent))
             try:
                 code = _compose(config, compose, ["run", "--rm", agent.name, *started])
             finally:
+                tokens.release()
                 gitguard.report(config, approval.store(config), hidden_then)
             if rounds == ROUNDS:
                 if proposal.pending(config):
@@ -343,7 +378,19 @@ def run(
                 print("agbox: the next start uses it", file=sys.stderr)
                 return code
     finally:
-        _drop_token(config, agent)
+        drop_token(config, agent)
+
+
+def _new_container(config: cfg.Config, agent: Agent) -> Callable[[], bool]:
+    """Whether a container of the agent runs that didn't before now."""
+    project = generate.project_name(config)
+    try:
+        before = {cid for cid, _ in docker.running_containers(project, agent.name)}
+    except OSError:  # no Docker: the start says so itself
+        before = set()
+    return lambda: any(
+        cid not in before for cid, _ in docker.running_containers(project, agent.name)
+    )
 
 
 # How often in one run the agent starts again after a proposal was applied.
@@ -412,6 +459,16 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             f"the approved settings ({approval.store(config)}): asked again",
         ]
     lines.append("kept: your outbound domains, agbox.yaml and the folder itself")
+    if config.ssh:
+        lines.append(
+            "kept: SSH apps' access (`agbox disable ssh` removes it); the next "
+            "connection rebuilds"
+            + (
+                ", once the settings are approved again (`agbox approve`)"
+                if everything
+                else ""
+            )
+        )
     print("agbox: reset removes:", file=sys.stderr)
     sys.stderr.writelines(f"  {line}\n" for line in lines)
     if config.is_global:
@@ -424,11 +481,13 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     if not yes and not _asked("reset?"):
         print("agbox: nothing removed", file=sys.stderr)
         return 0
-    failed = docker.remove("container", containers)
-    failed += docker.remove("network", [docker.services_network(config)])
-    failed += docker.remove("image", images)
-    failed += docker.remove("volume", volumes)
-    shutil.rmtree(config.state_dir, ignore_errors=True)
+    # Not while a connection of an SSH app starts the sandbox.
+    with startlock.starting(config):
+        failed = docker.remove("container", containers)
+        failed += docker.remove("network", [docker.services_network(config)])
+        failed += docker.remove("image", images)
+        failed += docker.remove("volume", volumes)
+        shutil.rmtree(config.state_dir, ignore_errors=True)
     if old:
         if legacy.is_symlink():  # never what it points to
             legacy.unlink()

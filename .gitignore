@@ -26,3 +26,4 @@ ww-setup.local.yaml
 /ww
 /ww-worktrees
 .venv-sandbox/
+.claude/worktrees/

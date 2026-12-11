@@ -212,6 +212,22 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   Docker Desktop is more than 6 months old: the VM's kernel gets its security
   fixes with Docker Desktop's updates.
 
+- **An SSH app's own login, with `agbox enable ssh --app-login`.** The
+  Claude desktop app passes its Claude login to the Claude Code it starts in
+  the sandbox, where the agent can read it until it expires. `--gateway`
+  keeps it out by swapping it on your machine, which depends on how the app
+  sends it today; an update of the app could change that. The swap also
+  changes any `sk-ant-…` text the app sends, a file it uploads included.
+  See [ssh-apps.md](ssh-apps.md).
+- **Sessions started with `docker exec` keep the container's capability
+  bounding set.** `agbox bash` and SSH apps' sessions start beside the
+  agent, not under agbox's entrypoint, which empties that set for the agent.
+  The session still runs as the agent with no capabilities, and
+  `no-new-privileges` keeps it from gaining any.
+- **The gateway's libraries run on your machine.** `agbox enable ssh
+  --gateway` fetches paramiko and the libraries it needs (pinned by checksum)
+  and runs them as you while an app is connected.
+
 ## Not yet
 
 - Other agents (Codex, Cursor CLI, …): one small module each in

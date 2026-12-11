@@ -3,17 +3,21 @@
 
 from __future__ import annotations
 
+import os
+import re
 import sys
 from pathlib import Path
 
 from .. import approval, buildguard, docker, generate, gitguard, gitrepos, hiddenguard
 from .. import config as cfg
 from ..errors import AgboxError
-from . import auth, domains, initialization, sandbox, token
+from . import auth, domains, initialization, sandbox, ssh, sshconnect, token
 from .parser import build_parser, split_passthrough
 
 
 def main(argv: list[str] | None = None) -> int:
+    if argv is None:
+        _instance_from_command(sys.argv[0])
     argv, passthrough = split_passthrough(list(sys.argv[1:] if argv is None else argv))
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -26,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     if not start.is_dir():
         parser.error(f"-C {args.directory}: no such folder")
     try:
+        if args.command == "ssh-connect":  # stdout is the SSH connection
+            return sshconnect.command(args.name)
         if args.command == "token":  # yours, for every folder: needs none
             return token.command(args.words, start)
         if args.command == "auth":
@@ -84,11 +90,17 @@ def main(argv: list[str] | None = None) -> int:
             return domains.blocked(config)
         if args.command == "reset":
             return sandbox.reset(config, args.everything, args.yes)
+        if args.command == "enable":
+            return ssh.enable(config, args.ssh_mode, terminal)
+        if args.command == "disable":
+            return ssh.disable(config)
         agent = sandbox.agent_for(config, args.agent)
         if args.command == "install":
             return sandbox.install(config, agent)
         if args.command in ("bash", "shell"):
             return sandbox.bash(config, agent, new=args.new)
+        if args.command == "stop":
+            return ssh.stop(config)
         return sandbox.run(
             config, agent, agent.command + passthrough, analyse=not passthrough
         )
@@ -97,3 +109,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt:
         return 130
+
+
+def _instance_from_command(command: str) -> None:
+    """A second install's command (pipx's `--suffix=-dev` names it
+    `agbox-dev`) is its own instance, unless AGBOX_INSTANCE says which."""
+    found = re.fullmatch(
+        r"(?:agbox|agentic-sandboxes)-([a-z0-9]{1,16})", Path(command).name
+    )
+    if found and not os.environ.get(cfg.INSTANCE_VARIABLE):
+        os.environ[cfg.INSTANCE_VARIABLE] = found.group(1)

@@ -56,6 +56,7 @@ def isolated_agbox_home(tmp_path: Path) -> Iterator[Path]:
     }
     with patch.dict(os.environ, environment):
         os.environ.pop("NO_COLOR", None)
+        os.environ.pop("AGBOX_INSTANCE", None)  # the plain agbox, unless a test says
         yield tmp_path
 
 
