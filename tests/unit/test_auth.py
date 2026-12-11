@@ -55,7 +55,15 @@ def test_the_template_round_trips(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("auth_yaml", "access_yaml", "message"),
     [
-        ("  a:\n    token: abc123\n", "", "only kind yet"),
+        ("  a:\n    token: abc123\n", "", "the token itself is never written here"),
+        ("  a:\n    token: 'op://v/i'\n", "", "the token itself is never written here"),
+        ("  a:\n    token: stored\n    user: me\n", "", "`user` goes with a 1Password"),
+        (
+            "  a:\n    token: 'op://v/i/f'\n    user: 'a b'\n",
+            "",
+            "user: a user name or email",
+        ),
+        ("  a:\n    token: 'op://v/i/f'\n    ssh: k.pub\n", "", "exactly one of"),
         ("  a:\n    ssh: x\n    token: stored\n", "", "exactly one"),
         ("  a b:\n    token: stored\n", "", "a name is"),
         ("  a:\n    ssh: {key: x, port: 2}\n", "", "`key`"),

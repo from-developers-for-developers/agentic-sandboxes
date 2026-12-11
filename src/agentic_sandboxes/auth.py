@@ -9,7 +9,8 @@ An entry names a key or a token, never its secret:
   through a filter that offers only the keys in use. A private key file
   works too, but is copied into the sandbox, where the agent can read it.
 - `token: stored`: a token kept in the Keychain (elsewhere ~/.config/agbox),
-  set with `agbox auth set NAME`, which agbox's proxy adds to git requests
+  set with `agbox auth set NAME`, or `token: "op://vault/item/field"`, read
+  from 1Password at each start; agbox's proxy adds it to git requests
   (`git.access`) and to remote MCP servers' calls (`agent.mcp`'s `auth:`).
 """
 
@@ -20,7 +21,7 @@ import stat
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import credentials, gitrepos, sshagent, sshkeys
+from . import credentials, gitrepos, onepassword, sshagent, sshkeys
 from .config import Auth, Config, ConfigError
 from .errors import AgboxError
 
@@ -74,8 +75,18 @@ def _path(text: str, entry: Auth, config: Config, what: str) -> Path:
 
 
 def token(entry: Auth) -> str | None:
-    """A `token:` entry's stored "user:token", or None."""
-    return credentials.load(entry.token_name)
+    """A `token:` entry's "user:token": stored (None when it isn't), or read
+    from 1Password now (stopping when it can't be)."""
+    if entry.op is None:
+        return credentials.load(entry.token_name)
+    secret = credentials.checked(onepassword.read(entry.op))
+    if entry.op_user is None:
+        # The field's "user:token", or a token alone.
+        return secret if ":" in secret else f"{gitrepos.DEFAULT_USER}:{secret}"
+    user = entry.op_user
+    if onepassword.is_reference(user):
+        user = credentials.checked(onepassword.read(user))
+    return f"{user}:{secret}"
 
 
 # ---- which SSH agent holds the keys

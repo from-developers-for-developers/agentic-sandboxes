@@ -561,5 +561,5 @@ def test_start_over_keeps_the_auth_entries_kept_servers_use(tmp_path: Path) -> N
     mcp = cfg.local_mcp(text, path)
     assert cfg.local_mcp_auth(text, path, mcp) == {"jira": {"token": "stored"}}
     bad = text.replace("  jira:\n    token: stored\n", "  jira:\n    ssh: k.pub\n")
-    with pytest.raises(cfg.ConfigError, match="must be `token: stored` to be kept"):
+    with pytest.raises(cfg.ConfigError, match="must be a token to be kept"):
         cfg.local_mcp_auth(bad, path, cfg.local_mcp(bad, path))

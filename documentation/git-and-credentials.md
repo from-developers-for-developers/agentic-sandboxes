@@ -54,11 +54,28 @@ git:
   a pattern matches, never to `"*"`. A token is kept per folder (`auth:` in
   your global settings: one for all folders). A host off the outbound list (a
   server of your own) needs `agbox allow HOST`; agbox says so at start.
+- **`token: "op://vault/item/field"`** a token read from 1Password at each
+  start instead (a secret reference, as `op read` takes it), so it is kept in
+  1Password alone and changed there. The field holds `user:token`, or the
+  token alone with `user:` beside it (a name or email, or another reference
+  such as `op://vault/item/username`); without either, the user name is
+  `x-token-auth`. It needs the 1Password CLI (`brew install 1password-cli`)
+  with Settings › Developer › Integrate with 1Password CLI turned on in the
+  app: a start then asks 1Password, which asks you to approve (Touch ID) once
+  per terminal session, for as long as 1Password keeps it unlocked. What is
+  read goes the same way as a stored token, to the proxy alone.
+
+  ```yaml
+  auth:
+    atlassian:
+      token: "op://Private/Atlassian API token/credential"
+      user: "op://Private/Atlassian API token/username"
+  ```
 
 Best is a credential for these repositories only: a deploy key, a repository
 or project access token, or a fine-grained token. `agbox auth` lists the
 entries and whether each is ready; `agbox auth clear NAME` removes a stored
-token.
+token (a 1Password one is only listed, never read for it).
 
 ## Setting it up with agbox init
 

@@ -936,12 +936,7 @@ def current(config: Config) -> Answers:
     for name, entry in config.auth.items():
         if entry.scope != scope:
             continue  # your global settings' own, under the folder's
-        if entry.token:
-            auth[name] = {"token": "stored"}
-        elif entry.agent:
-            auth[name] = {"ssh": {"key": entry.ssh, "agent": entry.agent}}
-        else:
-            auth[name] = {"ssh": entry.ssh}
+        auth[name] = entry.written
     return Answers(
         agents=list(config.agents),
         image=config.image,

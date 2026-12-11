@@ -88,10 +88,14 @@ RENAMED = {
         "  git:\n    identity:\n      name: …\n      email: …"
     ),
 }
+# A token's user name, as `user:` gives it (an email included).
+USER_NAME = re.compile(r"[^\s:]+")
 # An `auth` entry's name, and how `git.access` names every remote.
 AUTH_NAME = re.compile(r"[A-Za-z0-9_-]+")
 EVERY_REMOTE = "*"
-# What `token:` may say: where the token comes from. Only this one yet.
+# What `token:` may say: where the token comes from. `stored`: kept by agbox
+# on this machine (`agbox auth set`); else a 1Password secret reference
+# (onepassword.REFERENCE), read at each start.
 TOKEN_STORED = "stored"
 # The proxy's port for a remote MCP server's calls that get a token of `auth`
 # (an entry's `auth:`; sandbox_proxy.API_LISTEN).
@@ -250,6 +254,8 @@ PERSONAL = """\
 #        agbox finds the agent that holds it; the private key never enters.
 #   token: stored  a token in your Keychain (else ~/.config/agbox); agbox asks
 #        for it at the first start, or `agbox auth set NAME`.
+#   token: "op://vault/item/field"  a token read from 1Password at each
+#        start (with `user: NAME` when the field holds the token alone).
 # Best: a key or token for these repositories only. E.g.:
 #   auth:
 #     deploy:
@@ -318,12 +324,28 @@ class Auth:
     base: Path
     ssh: str | None = None  # a public key line, a .pub file or a private key file
     agent: str | None = None  # the SSH agent's socket, rarely needed
-    token: bool = False  # `token: stored`
+    token: bool = False  # `token:`, stored or in 1Password
+    # `token: "op://…"`: where 1Password holds it, and `user:` with it (a
+    # text or another reference), when the field holds the token alone.
+    op: str | None = None
+    op_user: str | None = None
 
     @property
     def token_name(self) -> str:
         """The name its token is stored under (credentials.store)."""
         return f"auth:{self.scope}:{self.name}"
+
+    @property
+    def written(self) -> dict[str, Any]:
+        """As the settings write it."""
+        if self.op is not None:
+            user = {"user": self.op_user} if self.op_user else {}
+            return {"token": self.op, **user}
+        if self.token:
+            return {"token": TOKEN_STORED}
+        if self.agent:
+            return {"ssh": {"key": self.ssh, "agent": self.agent}}
+        return {"ssh": self.ssh}
 
 
 @dataclass(frozen=True)
@@ -1499,8 +1521,7 @@ def _mcp_auth(
                 )
             if not auth[name].token:
                 raise ConfigError(
-                    f"{where}: `{name}` is an SSH key; a server needs a "
-                    f"`token: {TOKEN_STORED}` entry"
+                    f"{where}: `{name}` is an SSH key; a server needs a `token:` entry"
                 )
             access = ApiAccess(host, name, send)
             if hosts.setdefault(host, access) != access:
@@ -1538,11 +1559,12 @@ def local_mcp_auth(text: str | None, path: Path, mcp: dict[str, Any]) -> dict:
         if name not in entries:
             continue
         entry = entries[name]
-        if not isinstance(entry, dict) or entry != {"token": TOKEN_STORED}:
+        if not isinstance(entry, dict) or "token" not in entry:
             raise ConfigError(
-                f"{path}: auth: `{name}`, used by an MCP server, must be "
-                f"`token: {TOKEN_STORED}` to be kept"
+                f"{path}: auth: `{name}`, used by an MCP server, must be a "
+                "token to be kept"
             )
+        _token_entry(entry, name, "", path.parent, f"{path}: auth: `{name}`")
         kept[name] = entry
     return kept
 
@@ -1662,6 +1684,38 @@ def _folder_id(root: Path) -> str:
     return f"{found + '-' if found else ''}{docker_name(root.name)}-{digest}"
 
 
+def _token_entry(
+    entry: dict[str, Any], name: str, scope: str, base: Path, where: str
+) -> Auth:
+    """A `token:` entry: stored by agbox, or read from 1Password (with
+    `user:` when the field holds the token alone)."""
+    from . import onepassword
+
+    token, user = entry["token"], entry.get("user")
+    if token == TOKEN_STORED:
+        if "user" in entry:
+            raise ConfigError(
+                f"{where}: `user` goes with a 1Password token; a stored one "
+                f"holds its user name (`agbox auth set {name}`)"
+            )
+        return Auth(name, scope, base, token=True)
+    if not onepassword.is_reference(token):
+        raise ConfigError(
+            f"{where}: token: `{TOKEN_STORED}` (kept on this machine: `agbox "
+            f"auth set {name}`) or a 1Password secret reference "
+            '("op://vault/item/field"); the token itself is never written here'
+        )
+    if user is not None and not (
+        onepassword.is_reference(user)
+        or (isinstance(user, str) and USER_NAME.fullmatch(user))
+    ):
+        raise ConfigError(
+            f"{where}: user: a user name or email, or a 1Password secret "
+            'reference ("op://vault/item/username")'
+        )
+    return Auth(name, scope, base, token=True, op=token, op_user=user)
+
+
 def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str, Auth]:
     value = data.get("auth")
     if value is None:
@@ -1675,21 +1729,15 @@ def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str,
             raise ConfigError(f"{where}: a name is letters, digits, `-` and `_`")
         if (
             not isinstance(entry, dict)
-            or len(entry) != 1
-            or not (set(entry) <= {"ssh", "token"})
+            or len({"ssh", "token"} & set(entry)) != 1
+            or not (set(entry) <= {"ssh", "token", "user"})
         ):
             raise ConfigError(
                 f"{where}: give exactly one of `ssh: <public key or .pub file>` "
-                f"or `token: {TOKEN_STORED}`"
+                f'or `token: {TOKEN_STORED}` (or `token: "op://vault/item/field"`)'
             )
         if "token" in entry:
-            if entry["token"] != TOKEN_STORED:
-                raise ConfigError(
-                    f"{where}: `token: {TOKEN_STORED}` is the only kind yet: the "
-                    "token is kept on this machine (`agbox auth set "
-                    f"{name}`), never written here"
-                )
-            found[name] = Auth(name, scope, base, token=True)
+            found[name] = _token_entry(entry, name, scope, base, where)
             continue
         ssh = entry["ssh"]
         if isinstance(ssh, dict):  # the long form: {key: …, agent: …}

@@ -39,6 +39,11 @@ def command(words: list[str], start: Path) -> int:
             f"`{entry.name}` is an SSH key: its secret stays in your SSH agent; "
             "nothing to store"
         )
+    if entry.op is not None:
+        raise AgboxError(
+            f"`{entry.name}`'s token is read from 1Password ({entry.op}) at each "
+            "start: change it there"
+        )
     if action == "clear":
         if credentials.clear(entry.token_name):
             print(f"agbox: removed the token of `{entry.name}`")
@@ -72,6 +77,10 @@ def _status(config: cfg.Config) -> int:
     ]
     for name, entry in config.auth.items():
         note = "" if name in used else "; neither git.access nor an MCP server uses it"
+        if entry.op is not None:
+            # Not read here: that would ask 1Password for it.
+            print(f"agbox: {name}: token, read from 1Password ({entry.op}){note}")
+            continue
         if entry.token:
             stored = auth.token(entry) is not None
             code = code if stored else 1

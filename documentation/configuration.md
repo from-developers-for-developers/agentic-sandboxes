@@ -277,7 +277,9 @@ remote server's token goes in `auth` instead (below). A login in the browser
 `auth:` on a remote server's entry (`type: http`) names a token of
 `auth` that agbox's proxy adds to the server's calls, as `agent.login: host`
 does for the agent's own login. The token is stored on your machine (`agbox
-auth set NAME`; the Keychain, elsewhere ~/.config/agbox) and never enters the
+auth set NAME`; the Keychain, elsewhere ~/.config/agbox), or read from
+1Password at each start (`token: "op://vault/item/field"`, see
+[git-and-credentials.md](git-and-credentials.md)), and never enters the
 sandbox:
 
 ```yaml
