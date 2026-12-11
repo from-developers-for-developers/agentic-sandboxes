@@ -37,6 +37,7 @@ from . import (
 from .agents import Agent
 from .config import (
     CONFIG_NAME,
+    INSTANCE_FILES,
     OVERRIDE_NAME,
     SSH_APP_LOGIN,
     Config,
@@ -511,6 +512,20 @@ def check_spellings(config: Config) -> None:
     )
 
 
+def settings_files(folder: Path) -> list[str]:
+    """The names of every agbox settings file `folder` may have: the plain
+    ones and any instance's own."""
+    try:
+        found = sorted(
+            entry.name
+            for entry in folder.iterdir()
+            if INSTANCE_FILES.fullmatch(entry.name)
+        )
+    except OSError:
+        found = []
+    return [CONFIG_NAME, OVERRIDE_NAME, *found]
+
+
 def compose_yaml(
     config: Config,
     agent: Agent,
@@ -551,8 +566,9 @@ def compose_yaml(
         volumes += over(t, str(s))
     for p in protected:
         volumes += over(p, str(p))
-    # The sandbox's own settings: readable, never writable from inside.
-    for name in (CONFIG_NAME, OVERRIDE_NAME):
+    # The sandbox's own settings: readable, never writable from inside; a
+    # second instance's too (agbox-dev.yaml), whichever agbox starts it.
+    for name in settings_files(config.config_dir):
         path = config.config_dir / name
         if path.is_file() and (
             path.parent == config.root or config.root in path.parents

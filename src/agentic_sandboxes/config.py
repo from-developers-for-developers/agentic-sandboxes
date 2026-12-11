@@ -26,6 +26,9 @@ from .errors import ConfigError
 
 CONFIG_NAME = "agbox.yaml"
 OVERRIDE_NAME = "agbox.local.yaml"
+# Any instance's own settings files (agbox-dev.yaml, agbox-dev.local.yaml):
+# read-only in every sandbox, whichever agbox starts it.
+INSTANCE_FILES = re.compile(r"agbox-[a-z0-9]{1,16}(\.local)?\.yaml")
 
 # agbox.yaml's groups, and the settings in each.
 GROUPS: dict[str, tuple[str, ...]] = {
@@ -370,10 +373,23 @@ class Config:
     # file). Approval compares and stores these, never a second read, so what
     # runs is what was approved.
     texts: dict[str, str | None] = field(default_factory=dict, repr=False)
+    # The files those are (`texts` is keyed by CONFIG_NAME and OVERRIDE_NAME
+    # whichever they are): a second instance's own (agbox-dev.yaml) when the
+    # folder has them, see `settings_names`.
+    settings_name: str = CONFIG_NAME
+    local_name: str = OVERRIDE_NAME
 
     @property
     def config_dir(self) -> Path:
         return self.settings or self.root
+
+    def file_name(self, role: str) -> str:
+        """The file read as `role` (CONFIG_NAME or OVERRIDE_NAME)."""
+        return self.local_name if role == OVERRIDE_NAME else self.settings_name
+
+    @property
+    def settings_file(self) -> Path:
+        return self.config_dir / self.settings_name
 
     def mcp_servers(self, agent: str) -> dict[str, dict] | None:
         """The agent's MCP servers, agbox.local.yaml's over agbox.yaml's by
@@ -423,7 +439,7 @@ class Config:
 
     @property
     def override_file(self) -> Path:
-        return self.config_dir / OVERRIDE_NAME
+        return self.config_dir / self.local_name
 
 
 def slug(name: str) -> str:
@@ -478,6 +494,33 @@ def app_name() -> str:
     folders, Keychain entries and Docker names."""
     found = instance()
     return f"agbox-{found}" if found else "agbox"
+
+
+def instance_name(role: str) -> str | None:
+    """This instance's own name for the settings file `role` (CONFIG_NAME or
+    OVERRIDE_NAME): `agbox-dev.yaml` for `dev`; None for the plain agbox."""
+    own = app_name()
+    return None if own == "agbox" else own + role.removeprefix("agbox")
+
+
+def settings_names(folder: Path) -> tuple[str, str]:
+    """The settings files `folder` uses, (settings, local): a second
+    instance reads its own (agbox-dev.yaml, agbox-dev.local.yaml) where the
+    folder has them, each in place of the plain one, so settings only it
+    understands stay away from the plain agbox; the plain agbox never reads
+    them."""
+    found = []
+    for role in (CONFIG_NAME, OVERRIDE_NAME):
+        own = instance_name(role)
+        found.append(own if own and (folder / own).is_file() else role)
+    return found[0], found[1]
+
+
+def settings_file(folder: Path) -> Path | None:
+    """`folder`'s settings file (agbox.yaml, or this instance's own), if it
+    has one."""
+    path = folder / settings_names(folder)[0]
+    return path if path.is_file() else None
 
 
 def config_home() -> Path:
@@ -573,7 +616,7 @@ def find(start: Path) -> Config:
         # fall back to other settings.
         refuse_broad(root)
         return load(root)
-    if not (global_dir() / CONFIG_NAME).is_file():
+    if settings_file(global_dir()) is None:
         raise ConfigError(
             f"no {CONFIG_NAME} here or in a parent folder, and no global settings; "
             "run `agbox init` (this folder) or `agbox init --global` (everywhere)"
@@ -597,13 +640,13 @@ def has_settings(start: Path) -> bool:
     ones."""
     return (
         _settings_folder(start.resolve()) is not None
-        or (global_dir() / CONFIG_NAME).is_file()
+        or settings_file(global_dir()) is not None
     )
 
 
 def _settings_folder(start: Path) -> Path | None:
     for folder in (start, *start.parents):
-        if (folder / CONFIG_NAME).is_file():
+        if settings_file(folder) is not None:
             return folder
     return None
 
@@ -807,7 +850,8 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
     it is not `root`); `text`: agbox.yaml's text to check instead of the
     file's, as an edit would leave it."""
     where = settings or root
-    path = where / CONFIG_NAME
+    settings_name, local_name = settings_names(where)
+    path = where / settings_name
     if (where / "agbox.override.yaml").exists():
         raise ConfigError(
             f"agbox.override.yaml is now called {OVERRIDE_NAME}; rename it"
@@ -816,7 +860,7 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         if text is None:
             text = path.read_text(encoding="utf-8")
         data = parse(text) or {}
-        override = where / OVERRIDE_NAME
+        override = where / local_name
         override_text = (
             override.read_text(encoding="utf-8") if override.is_file() else None
         )
@@ -863,7 +907,7 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
     is_global = settings is not None and settings != root
     scope = GLOBAL_SCOPE if is_global else _folder_id(root)
     # agbox.local.yaml's own settings win over agbox.yaml's, one by one.
-    local_path = where / OVERRIDE_NAME
+    local_path = where / local_name
     local = own_settings(override_text, local_path)
     auth = {
         **_auth(data, path, scope, where),
@@ -913,6 +957,8 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         ssh=ssh_mode(root),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
+        settings_name=settings_name,
+        local_name=local_name,
     )
 
 
@@ -1116,7 +1162,7 @@ def _agent_use(text: str) -> re.Match[str] | None:
 def add_agent(root: Path, agent: str) -> bool:
     """Add an agent to an existing config (to `agent.use`), keeping its
     comments. False if it is there already."""
-    path = root / CONFIG_NAME
+    path = root / settings_names(root)[0]
     refuse_link(path)
     config = load(root)
     if agent in config.agents:
@@ -1667,8 +1713,8 @@ def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str,
 def _global_auth() -> dict[str, Auth]:
     """`auth` of your global settings, for folders with settings of their own."""
     folder = global_dir()
-    path = folder / CONFIG_NAME
-    if not path.is_file():
+    path = settings_file(folder)
+    if path is None:
         return {}
     try:
         data = parse(path.read_text(encoding="utf-8")) or {}

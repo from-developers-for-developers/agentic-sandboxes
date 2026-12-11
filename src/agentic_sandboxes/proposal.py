@@ -278,7 +278,7 @@ def describe(config: Config, proposal: Proposal) -> list[str]:
     shown = approval.shown
     lines: list[str] = []
     if proposal.settings:
-        where = config.config_dir / CONFIG_NAME
+        where = config.settings_file
         scope = " (your global settings: every folder that uses them)"
         lines.append(f"{where}{scope if config.is_global else ''}:")
         for entry in proposal.install:
@@ -321,7 +321,7 @@ def apply(config: Config, proposal: Proposal) -> Applied:
     before = None
     approved = False
     if proposal.settings:
-        path = config.config_dir / CONFIG_NAME
+        path = config.settings_file
         refuse_link(path)
         before = path.read_text(encoding="utf-8")
         text = edited(before, proposal)
@@ -345,7 +345,7 @@ def undo(applied: Applied) -> Config:
     allowed); returns the settings."""
     config = applied.config
     if applied.before is not None:
-        write_in_folder(config.config_dir / CONFIG_NAME, applied.before)
+        write_in_folder(config.settings_file, applied.before)
         if applied.approved:
             approval.approve_written(config, applied.before)
     return load(config.root, config.settings)

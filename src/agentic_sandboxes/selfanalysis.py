@@ -41,10 +41,10 @@ FIRST = (
 def _settings(config: Config) -> dict[str, Any]:
     """The settings the analysis depends on, as approved."""
     raw = yaml.safe_load(config.texts.get(CONFIG_NAME) or "") or {}
-    data = flatten(raw, Path(CONFIG_NAME)) if isinstance(raw, dict) else {}
+    data = flatten(raw, Path(config.settings_name)) if isinstance(raw, dict) else {}
     data.pop("agent.self_analysis", None)
     local = config.texts.get(OVERRIDE_NAME)
-    for key, value in own_settings(local, Path(OVERRIDE_NAME)).items():
+    for key, value in own_settings(local, Path(config.local_name)).items():
         data[f"{OVERRIDE_NAME}: {key}"] = value
     data[OVERRIDE_NAME] = compose_part(local)
     # As JSON keeps it, so a saved copy compares equal (YAML has dates).

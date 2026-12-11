@@ -29,6 +29,7 @@ from .config import (
     OVERRIDE_NAME,
     Config,
     mcp_auth_names,
+    settings_names,
 )
 from .docker import DEFAULT_IMAGE, Check
 from .errors import ConfigError
@@ -911,17 +912,18 @@ def _gitignore(
     ui: UI, number: int, total: int, answers: Answers, context: Context
 ) -> None:
     root = context.root
+    shared, local = settings_names(root)
     ui.step(
         number,
         total,
         ".gitignore",
-        f"agbox.yaml is meant to be committed; {OVERRIDE_NAME} holds personal\n"
+        f"{shared} is meant to be committed; {local} holds personal\n"
         "additions and should stay out of git.",
     )
-    if _git(root, "check-ignore", "-q", OVERRIDE_NAME, ok_codes=(0,)) is not None:
-        ui.done(f"{OVERRIDE_NAME} is already ignored")
+    if _git(root, "check-ignore", "-q", local, ok_codes=(0,)) is not None:
+        ui.done(f"{local} is already ignored")
         return
-    answers.gitignore = ui.confirm(f"Add {OVERRIDE_NAME} to .gitignore?", True)
+    answers.gitignore = ui.confirm(f"Add {local} to .gitignore?", True)
 
 
 def current(config: Config) -> Answers:
@@ -1008,6 +1010,8 @@ def write(root: Path, answers: Answers, global_: bool = False) -> dict[str, str]
     from . import config
 
     written = {k: v for k, v in texts(answers, global_).items() if v is not None}
+    # Into the files the folder uses: a second instance's own where it has them.
+    settings_name, local_name = config.settings_names(root)
     if OVERRIDE_NAME in written:
         kept = config.compose_part(written[OVERRIDE_NAME])
         if kept != config.compose_part(answers.compose and f"{answers.compose}\n"):
@@ -1015,8 +1019,8 @@ def write(root: Path, answers: Answers, global_: bool = False) -> dict[str, str]
                 f"{OVERRIDE_NAME}: its compose: could not be kept as it was; "
                 "nothing was written"
             )
-        config.write_in_folder(root / OVERRIDE_NAME, written[OVERRIDE_NAME])
-    config.write_in_folder(root / CONFIG_NAME, written[CONFIG_NAME])
+        config.write_in_folder(root / local_name, written[OVERRIDE_NAME])
+    config.write_in_folder(root / settings_name, written[CONFIG_NAME])
     if answers.gitignore:
         add_to_gitignore(root)
     if answers.rules:
@@ -1035,7 +1039,7 @@ def add_to_gitignore(root: Path) -> None:
         path,
         lead
         + ("\n" if text else "")
-        + f"# agbox: personal sandbox additions\n{OVERRIDE_NAME}\n",
+        + f"# agbox: personal sandbox additions\n{config.settings_names(root)[1]}\n",
         append=True,
     )
 

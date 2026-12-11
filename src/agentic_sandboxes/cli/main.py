@@ -53,7 +53,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"agbox: no {cfg.CONFIG_NAME} in this folder; using your global "
                 "settings "
-                f"({cfg.global_dir() / cfg.CONFIG_NAME})",
+                f"({config.settings_file})",
                 file=sys.stderr,
             )
         if args.command == "approve":
@@ -61,7 +61,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"agbox: approving what git would run: {line}")
             for risk in approval.risks(config.texts.get(cfg.OVERRIDE_NAME)):
                 print(
-                    f"agbox: warning: {cfg.OVERRIDE_NAME} takes a protection away: "
+                    f"agbox: warning: {config.local_name} takes a protection away: "
                     + approval.shown(risk)
                 )
             remotes = gitrepos.read(config.root)

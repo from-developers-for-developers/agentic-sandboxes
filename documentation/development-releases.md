@@ -86,6 +86,18 @@ outbound domains afresh, and builds its own images. `AGBOX_INSTANCE=NAME`
 picks an instance by hand (up to 16 lower case letters or digits); it wins
 over the command's name.
 
+A folder's settings are shared, though: `agbox-dev` reads the same
+`agbox.yaml`. When the development version understands a setting the plain
+one doesn't (which refuses settings it doesn't know), put the folder's
+settings for `agbox-dev` in `agbox-dev.yaml`: where a folder has it,
+`agbox-dev` reads it instead of `agbox.yaml`, and the plain `agbox` never
+reads it. `agbox-dev.local.yaml` does the same for `agbox.local.yaml`, each
+file on its own (`agbox-dev.yaml` with `agbox.local.yaml` works). They are
+approved, edited by proposals and `agbox-dev init`, and read-only in the
+sandbox as the plain files are; every sandbox, whichever agbox starts it,
+mounts any `agbox-NAME.yaml` and `agbox-NAME.local.yaml` read-only. A new
+folder still gets `agbox.yaml`: start one with `cp agbox.yaml agbox-dev.yaml`.
+
 ## One-time publishing setup
 
 1. In the GitHub repository, create the environment `pypi`. Restrict its

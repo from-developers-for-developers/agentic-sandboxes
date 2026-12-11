@@ -226,10 +226,10 @@ def settings_fingerprint(config: cfg.Config, agent: Agent) -> str:
     must not stay in use) and the key your ssh logs in with. Files the agent
     makes in the folder (a clone, a new `.env`) are not settings and don't
     count. Only a hash is kept."""
-    global_settings = cfg.global_dir() / cfg.CONFIG_NAME
+    global_settings = cfg.settings_file(cfg.global_dir())
     record = {
         "texts": {name: text for name, text in sorted(config.texts.items())},
-        "global": global_settings.read_text() if global_settings.is_file() else None,
+        "global": global_settings.read_text() if global_settings else None,
         "ssh": config.ssh,
         "agbox": agentic_sandboxes.__version__,
         "tokens": sandbox.handed_over(config, agent),

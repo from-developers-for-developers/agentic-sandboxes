@@ -26,19 +26,19 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     root = start.resolve()
     # Every folder below would be sandboxed with all of it in reach.
     cfg.refuse_broad(root)
+    # The file this folder uses: a second instance's own (agbox-dev.yaml)
+    # when it has one, see cfg.settings_names.
+    file = cfg.settings_names(root)[0]
     # A link (dangling too) is never written through: refused up front.
-    cfg.refuse_link(root / cfg.CONFIG_NAME)
-    exists = (root / cfg.CONFIG_NAME).exists()
+    cfg.refuse_link(root / file)
+    exists = (root / file).exists()
     if interactive:
         return _init_interactive(root, name, exists)
     agent = known_agent(name or "claude")
     written = None
     if exists:
         added = cfg.add_agent(root, agent.name)
-        print(
-            f"agbox: {'added ' + agent.name + ' to' if added else 'kept'} "
-            f"{cfg.CONFIG_NAME}"
-        )
+        print(f"agbox: {'added ' + agent.name + ' to' if added else 'kept'} {file}")
     else:
         written = cfg.create(root, agent.name)
         print(f"agbox: created {cfg.CONFIG_NAME}")
@@ -48,7 +48,7 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     print(
         f"agbox: generated the sandbox files in {state}\n\n"
         "Next: check `security.hidden` and the other settings in "
-        f"{cfg.CONFIG_NAME}, then\n"
+        f"{file}, then\n"
         f"  agbox agent"
     )
     return 0
@@ -59,11 +59,11 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
         known_agent(name)
     folder = cfg.global_dir()
     folder.mkdir(parents=True, exist_ok=True)
-    exists = (folder / cfg.CONFIG_NAME).exists()
+    exists = cfg.settings_file(folder) is not None
     if interactive:
         return _init_interactive(folder, name, exists, global_=True)
     if exists:
-        print(f"agbox: kept {folder / cfg.CONFIG_NAME}")
+        print(f"agbox: kept {cfg.settings_file(folder)}")
         return 0
     written = cfg.create(folder, name or "claude", shared=False)
     approval.approve_written(cfg.load(folder), written)
@@ -89,7 +89,7 @@ def _init_interactive(
             how, loaded = _existing(ui, root, global_)
             if how == KEEP:
                 print(
-                    f"agbox: kept {cfg.CONFIG_NAME}; `agbox init "
+                    f"agbox: kept {cfg.settings_names(root)[0]}; `agbox init "
                     f"{name or 'AGENT'} --yes` adds an agent to it"
                 )
                 return 0
@@ -101,7 +101,7 @@ def _init_interactive(
         # kept from fails before any question.
         kept_compose, kept_mcp, kept_auth = None, None, None
         if current is None:
-            local_path = root / cfg.OVERRIDE_NAME
+            local_path = root / cfg.settings_names(root)[1]
             kept_compose = cfg.compose_section(local_text)
             kept_mcp = cfg.local_mcp(local_text, local_path)
             kept_auth = cfg.local_mcp_auth(local_text, local_path, kept_mcp)
@@ -169,7 +169,7 @@ def _init_interactive(
     if global_:
         for file, text in approve.items():
             approval.approve_written(cfg.load(root), text, file)
-        ui.done(f"wrote {root / cfg.CONFIG_NAME}")
+        ui.done(f"wrote {root / cfg.settings_names(root)[0]}")
         ui.write()
         ui.write(
             f"   Now {ui.accent('agbox')} in any folder without its own "
@@ -181,9 +181,11 @@ def _init_interactive(
         )
         return 0
     _write_generated(root, approve)
+    shared, local = cfg.settings_names(root)
+    names = {cfg.CONFIG_NAME: shared, cfg.OVERRIDE_NAME: local}
     ui.done(
         "wrote "
-        + " and ".join(written)
+        + " and ".join(names[file] for file in written)
         + (" and .gitignore" if answers.gitignore else "")
     )
     ui.write()
@@ -213,7 +215,7 @@ def _existing(
         loaded = cfg.load(Path.home(), settings=root) if global_ else cfg.load(root)
     except AgboxError as error:
         ui.note(f"⚠ {approval.shown(str(error))}")
-    ui.write(f"   {cfg.CONFIG_NAME} is already here.")
+    ui.write(f"   {cfg.settings_names(root)[0]} is already here.")
     options, values = [], []
     if loaded is not None:
         options.append("Change some settings  you pick which; the rest stays")
@@ -228,7 +230,7 @@ def _existing(
 
 def _read_local(root: Path) -> str | None:
     """agbox.local.yaml's text as it is now, never through a link."""
-    path = root / cfg.OVERRIDE_NAME
+    path = root / cfg.settings_names(root)[1]
     cfg.refuse_link(path)
     try:
         return path.read_text(encoding="utf-8") if path.is_file() else None

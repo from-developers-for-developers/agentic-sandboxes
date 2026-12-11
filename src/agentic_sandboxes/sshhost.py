@@ -41,7 +41,6 @@ from typing import Any
 import agentic_sandboxes
 
 from .config import (
-    CONFIG_NAME,
     INSTANCE_VARIABLE,
     SSH_APP_LOGIN,
     SSH_MODES,
@@ -49,6 +48,8 @@ from .config import (
     app_name,
     config_home,
     docker_name,
+    settings_file,
+    settings_names,
     ssh_hosts,
     ssh_hosts_file,
 )
@@ -147,9 +148,9 @@ def lookup(name: str) -> tuple[Path, str]:
             f"no folder is enabled as {name}: run `agbox enable ssh` in the folder"
         )
     root = Path(entry["root"])
-    if not (root / CONFIG_NAME).is_file():
+    if settings_file(root) is None:
         raise AgboxError(
-            f"{name} was {root}, which has no {CONFIG_NAME} now (moved or "
+            f"{name} was {root}, which has no {settings_names(root)[0]} now (moved or "
             "removed?): run `agbox disable ssh` in any folder to forget it, "
             "and `agbox enable ssh` where it is now"
         )
@@ -229,7 +230,7 @@ _MOUNTS = (Path("/Volumes"), Path("/media"), Path("/mnt"), Path("/run/media"))
 def _gone(root: Path) -> bool:
     """Moved or deleted, or no longer an agbox folder; not a folder on a
     drive that is only unmounted now."""
-    if (root / CONFIG_NAME).is_file():
+    if settings_file(root) is not None:
         return False
     if root.exists():
         return True  # there, but no agbox folder now

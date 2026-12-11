@@ -135,11 +135,11 @@ def _check_settings(
                 # Whole: a line starting with "#" may be content (inside a
                 # block scalar), not a comment.
                 sys.stderr.write(
-                    f"--- {name}\n"
+                    f"--- {config.file_name(name)}\n"
                     + "".join(f"  {shown(line)}\n" for line in text.splitlines())
                 )
         _show_changes(changes)
-        _confirm_risks(current[OVERRIDE_NAME], interactive)
+        _confirm_risks(current[OVERRIDE_NAME], interactive, config.local_name)
         approve(config, git=False, pins=False)
         return
     approved = _read(folder)
@@ -152,23 +152,25 @@ def _check_settings(
             diff = difflib.unified_diff(
                 (approved[name] or "").splitlines(),
                 (current[name] or "").splitlines(),
-                f"{name} (approved)",
-                f"{name} (now)",
+                f"{config.file_name(name)} (approved)",
+                f"{config.file_name(name)} (now)",
                 lineterm="",
             )
             sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
             sys.stderr.write("\n")
     _show_changes(changes)
-    _confirm_risks(current[OVERRIDE_NAME], interactive)
+    _confirm_risks(current[OVERRIDE_NAME], interactive, config.local_name)
     approve(config, git=False, pins=False)
 
 
-def _confirm_risks(override: str | None, interactive: bool | None) -> None:
-    """Ask to start, saying first what agbox.local.yaml takes away."""
+def _confirm_risks(
+    override: str | None, interactive: bool | None, name: str = OVERRIDE_NAME
+) -> None:
+    """Ask to start, saying first what agbox.local.yaml (`name`) takes away."""
     found = risks(override)
     if found:
         print(
-            f"agbox: warning: {OVERRIDE_NAME} takes these protections away:",
+            f"agbox: warning: {name} takes these protections away:",
             file=sys.stderr,
         )
         for risk in found:
@@ -361,7 +363,7 @@ def approve_written(config: Config, written: str, name: str = CONFIG_NAME) -> bo
     baseline stays, and the next start asks about anything new; with none yet
     (a folder's first start), that start takes what git runs then as yours,
     as it always has. Returns whether it approved."""
-    path = config.config_dir / name
+    path = config.config_dir / config.file_name(name)
     try:
         on_disk = path.read_text(encoding="utf-8") if not path.is_symlink() else None
     except OSError:
@@ -390,16 +392,17 @@ def _current(config: Config) -> dict[str, str | None]:
     """The settings as loaded; a Config built by hand has no texts: read them."""
     if config.texts:
         return {name: config.texts.get(name) for name in FILES}
-    return _read(config.config_dir)
+    return {
+        name: _read_file(config.config_dir / config.file_name(name)) for name in FILES
+    }
+
+
+def _read_file(path: Path) -> str | None:
+    return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
 def _read(folder: Path) -> dict[str, str | None]:
-    return {
-        name: (folder / name).read_text(encoding="utf-8")
-        if (folder / name).is_file()
-        else None
-        for name in FILES
-    }
+    return {name: _read_file(folder / name) for name in FILES}
 
 
 # ---- the remotes git.access gives a credential
