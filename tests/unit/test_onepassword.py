@@ -153,7 +153,25 @@ def test_secret_references(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["op://V/Atl", "op://V/Atl/a/b/c", "op:///Atl/x", "https://V/Atl/x", 3]
+    "text",
+    [
+        "op://V/Atl",
+        "op://V/Atl/a/b/c",
+        "op:///Atl/x",
+        "https://V/Atl/x",
+        "op://V/Atl token (work)/credential",
+        "op://V/ Atl/credential",
+        3,
+    ],
 )
 def test_not_secret_references(text: object) -> None:
     assert not onepassword.is_reference(text)
+
+
+def test_a_name_1password_refuses_is_refused_in_the_settings(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    edit_config(
+        root, "auth: {}\n", "auth:\n  atl:\n    token: 'op://V/Atl (work)/credential'\n"
+    )
+    with pytest.raises(cfg.ConfigError, match="the item's ID"):
+        cfg.load(root)

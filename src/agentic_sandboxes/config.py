@@ -1703,7 +1703,9 @@ def _token_entry(
         raise ConfigError(
             f"{where}: token: `{TOKEN_STORED}` (kept on this machine: `agbox "
             f"auth set {name}`) or a 1Password secret reference "
-            '("op://vault/item/field"); the token itself is never written here'
+            '("op://vault/item/field": names of letters, digits, spaces, `-`, '
+            "`_` and `.`; for another, the item's ID, from `op item get NAME "
+            "--format json`); the token itself is never written here"
         )
     if user is not None and not (
         onepassword.is_reference(user)

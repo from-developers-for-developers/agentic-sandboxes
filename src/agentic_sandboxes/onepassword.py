@@ -15,9 +15,11 @@ import subprocess
 
 from .errors import AgboxError
 
-# A secret reference: op://vault/item/field or op://vault/item/section/field.
-# Names may hold spaces ("My Vault"), never a line break.
-REFERENCE = re.compile(r"op://[^/\n]+(?:/[^/\n]+){2,3}")
+# A secret reference: op://vault/item/field or op://vault/item/section/field,
+# each name of the characters 1Password allows there (spaces too); any other
+# (an item named "Token (work)") takes the ID in place of the name.
+_NAME = r"[A-Za-z0-9_.-](?:[A-Za-z0-9 _.-]*[A-Za-z0-9_.-])?"
+REFERENCE = re.compile(rf"op://{_NAME}(?:/{_NAME}){{2,3}}")
 SETUP = (
     "install the 1Password CLI (`brew install 1password-cli`) and turn on "
     "Settings › Developer › Integrate with 1Password CLI in the 1Password app"
