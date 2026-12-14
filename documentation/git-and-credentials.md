@@ -63,7 +63,9 @@ git:
   with Settings › Developer › Integrate with 1Password CLI turned on in the
   app: a start then asks 1Password, which asks you to approve (Touch ID) once
   per terminal session, for as long as 1Password keeps it unlocked. What is
-  read goes the same way as a stored token, to the proxy alone.
+  read goes the same way as a stored token, to the proxy alone. A sandbox
+  for SSH apps reads it when it starts, never at each connection: a value
+  changed in 1Password is used from its next start.
 
   ```yaml
   auth:

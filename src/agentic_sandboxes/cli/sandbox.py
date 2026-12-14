@@ -53,10 +53,14 @@ def ssh_client_key(config: cfg.Config) -> str | None:
 
 def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
     """The tokens a start gives the sandbox, as stored now (to tell a running
-    sandbox's from them: never shown or written as they are)."""
+    sandbox's from them: never shown or written as they are). A 1Password
+    token counts by its reference, not read: reading asks for an approval
+    each time, and a value changed in 1Password is the next start's."""
     given: dict[str, str | None] = {"agent": _token(config, agent)}
     for entry in access.used(config):
-        if entry.token:
+        if entry.op is not None:
+            given[f"auth.{entry.name}"] = f"{entry.op} {entry.op_user}"
+        elif entry.token:
             given[f"auth.{entry.name}"] = auth.token(entry)
     return given
 

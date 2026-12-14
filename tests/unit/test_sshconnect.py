@@ -151,6 +151,22 @@ def test_changed_settings_refuse(config: cfg.Config, docker: Docker) -> None:
         sshconnect.ensure_running(changed, AGENT)
 
 
+def test_a_check_never_asks_1password(config: cfg.Config) -> None:
+    # Each read asks to approve it, and an app connects again and again.
+    entry = cfg.Auth("atl", "s", config.root, token=True, op="op://V/Atl/credential")
+    moved = dataclasses.replace(entry, op="op://V/Other/credential")
+    with (
+        mock.patch.object(sshconnect.sandbox.access, "used", return_value=[entry]),
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run") as run,
+    ):
+        before = sshconnect.settings_fingerprint(config, AGENT)
+        assert sshconnect.settings_fingerprint(config, AGENT) == before
+        with mock.patch.object(sshconnect.sandbox.access, "used", return_value=[moved]):
+            assert sshconnect.settings_fingerprint(config, AGENT) != before
+    run.assert_not_called()
+
+
 def test_files_the_agent_makes_are_not_settings(
     config: cfg.Config, docker: Docker
 ) -> None:

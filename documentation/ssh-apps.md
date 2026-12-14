@@ -132,7 +132,10 @@ changed (agbox.yaml, agbox.local.yaml, your global agbox.yaml, the mode,
 agbox's version, a token it was given: `agbox token set`, `agbox auth set`,
 or the key your ssh logs in with), or its image is out of date or was
 rebuilt since, the connection is refused with `run agbox stop`. A rotated
-or revoked token never stays in use. Nothing is built during that check; the next start does
+or revoked token never stays in use. A 1Password token (`token: "op://…"`)
+is read at the start only: the check compares its reference, so a
+connection never asks 1Password to approve, and a value changed in 1Password
+is used from the next start (`agbox stop`, then connect again). Nothing is built during that check; the next start does
 it. What the agent makes in the folder (a clone, a new `.env`) is no
 settings change: like a terminal session, the running sandbox keeps what it
 started with, and the next start covers it.

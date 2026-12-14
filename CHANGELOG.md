@@ -8,6 +8,8 @@ what agbox does not do yet, is in
 
 ## 2026-12-14
 
+- Fixed: a sandbox for SSH apps no longer reads its 1Password tokens (`token: "op://…"`) at each connection's check, which asked to approve 1Password again and again while an app was connected, and, when a prompt was dismissed, refused the connection so the app retried and asked again. The check compares the reference instead; the token is read when the sandbox starts, so a value changed in 1Password is used from its next start (`agbox stop`).
+- Fixed: two tests of `agbox-dev`'s SSH hosts wrote an `Include` into the real `~/.ssh/config`; every test now has a home folder of its own.
 - Added: `agbox -v` (`--verbose`, before or after the command, or `AGBOX_VERBOSE=1`) says on stderr what agbox is doing: each step of a start and of what follows the agent's exit, with the time it took, how many paths `hidden` matched, and the docker commands it runs. Commands other than docker's (the keychain's, 1Password's) are not shown, since their arguments can hold a secret.
 
 ## 2026-12-11

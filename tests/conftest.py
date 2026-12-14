@@ -49,8 +49,12 @@ def isolated_git_configuration(
 @pytest.fixture(autouse=True)
 def isolated_agbox_home(tmp_path: Path) -> Iterator[Path]:
     """Keep every test's approvals, outbound lists, global settings and state
-    out of the user's own, and apart from every other test's."""
+    out of the user's own, and apart from every other test's; its home folder
+    too, so `~/.ssh/config` is never the user's."""
+    home = tmp_path / "home-of-the-test"
+    home.mkdir()
     environment = {
+        "HOME": str(home),
         "XDG_CONFIG_HOME": str(tmp_path / "config-home"),
         "XDG_CACHE_HOME": str(tmp_path / "cache-home"),
     }

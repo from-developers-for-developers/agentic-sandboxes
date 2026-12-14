@@ -223,7 +223,8 @@ def settings_fingerprint(config: cfg.Config, agent: Agent) -> str:
     settings as text (agbox.yaml, agbox.local.yaml, your global agbox.yaml,
     whose `auth` it uses), the mode, agbox's version, the tokens given to the
     sandbox (`agbox token set`, `agbox auth set`: a rotated or removed one
-    must not stay in use) and the key your ssh logs in with. Files the agent
+    must not stay in use; a 1Password one by its reference alone, so no
+    connection asks 1Password) and the key your ssh logs in with. Files the agent
     makes in the folder (a clone, a new `.env`) are not settings and don't
     count. Only a hash is kept."""
     global_settings = cfg.settings_file(cfg.global_dir())
