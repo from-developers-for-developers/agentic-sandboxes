@@ -19,6 +19,7 @@ agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
 agbox disable ssh            stop that
 agbox stop                   stop the sandbox SSH apps use here
 agbox auth [set|clear NAME]  the credentials of auth: in your settings
+agbox auth 1password [set|clear]  the service account op:// tokens are read with
 """
 
 from __future__ import annotations
@@ -91,7 +92,8 @@ def build_parser() -> argparse.ArgumentParser:
         (
             "auth",
             "the credentials of auth: in your settings: which SSH agent holds each "
-            "key, whether each token is stored; `set NAME` stores a token",
+            "key, whether each token is stored; `set NAME` stores a token; "
+            "`1password set` a 1Password service account to read op:// with",
         ),
         (
             "enable",
@@ -148,8 +150,9 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "words",
                 nargs="*",
-                metavar="[set|clear NAME]",
-                help="nothing: each credential; set or clear a token entry's token",
+                metavar="[set|clear NAME | 1password [set|clear]]",
+                help="nothing: each credential; set or clear a token entry's token; "
+                "1password: the service account op:// tokens are read with",
             )
         elif name in ("enable", "disable"):
             sub.add_argument("what", choices=["ssh"], help="what to turn on or off")

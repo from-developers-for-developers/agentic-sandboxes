@@ -6,6 +6,9 @@ settings), as they are on this machine.
                             whether its token is stored
   agbox auth set NAME       store a `token: stored` entry's token
   agbox auth clear NAME     remove it
+  agbox auth 1password [set|clear]
+                            the 1Password service account `op://` tokens
+                            are read with, in place of the 1Password app
 """
 
 from __future__ import annotations
@@ -15,20 +18,24 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import auth, credentials, gitrepos, sshkeys
+from .. import auth, credentials, gitrepos, onepassword, sshkeys
 from .. import config as cfg
 from ..errors import AgboxError
 
 ACTIONS = ("set", "clear")
+ONEPASSWORD = "1password"
+USAGE = "usage: agbox auth [set NAME | clear NAME | 1password [set | clear]]"
 
 
 def command(words: list[str], start: Path) -> int:
+    if words[:1] == [ONEPASSWORD]:
+        return _service_account(words[1:])
     config = cfg.find(start)
     if not words:
         return _status(config)
     action, names = words[0], words[1:]
     if action not in ACTIONS or len(names) != 1:
-        raise AgboxError("usage: agbox auth [set NAME | clear NAME]")
+        raise AgboxError(USAGE)
     entry = config.auth.get(names[0])
     if entry is None:
         raise AgboxError(
@@ -62,6 +69,58 @@ def command(words: list[str], start: Path) -> int:
     credentials.store(entry.token_name, credentials.checked(secret))
     print(f"agbox: stored the token of `{entry.name}` on this machine")
     return 0
+
+
+def _service_account(words: list[str]) -> int:
+    """`agbox auth 1password [set|clear]`: one account for every folder."""
+    if len(words) > 1 or words[:1] not in ([], ["set"], ["clear"]):
+        raise AgboxError(USAGE)
+    name = onepassword.SERVICE_ACCOUNT
+    if not words:
+        print(f"agbox: {_read_through()}")
+        return 0
+    if words[0] == "clear":
+        if credentials.clear(name):
+            print(
+                "agbox: removed the 1Password service account; op:// tokens are "
+                "read through the 1Password app again"
+            )
+        else:
+            print("agbox: no 1Password service account was stored")
+        return 0
+    if sys.stdin.isatty():
+        print(
+            "agbox: the token of a 1Password service account that reads only the "
+            "vault holding agbox's tokens (1Password › Developer › Service "
+            "accounts, or `op service-account create`)"
+        )
+        try:
+            secret = getpass.getpass("agbox: the token (not shown; empty: none): ")
+        except EOFError:
+            secret = ""
+    else:
+        secret = sys.stdin.readline()
+    if not secret.strip():
+        raise AgboxError("nothing stored")
+    credentials.store(name, credentials.checked(secret))
+    print(
+        "agbox: stored the 1Password service account on this machine; op:// "
+        "tokens are read with it, never through the 1Password app"
+    )
+    return 0
+
+
+def _read_through() -> str:
+    if credentials.load(onepassword.SERVICE_ACCOUNT) is not None:
+        return (
+            "op:// tokens are read with the 1Password service account stored "
+            "here (`agbox auth 1password clear` removes it)"
+        )
+    return (
+        "op:// tokens are read through the 1Password app, which lets op read "
+        "your whole account for a while; `agbox auth 1password set` stores a "
+        "service account that reads only its own vaults"
+    )
 
 
 def _status(config: cfg.Config) -> int:
@@ -103,6 +162,8 @@ def _status(config: cfg.Config) -> int:
             where = f"in {', '.join(holders)}" if holders else "in no SSH agent"
             code = code if holders else 1
         print(f"agbox: {name}: SSH key, {where}{note}")
+    if any(entry.op is not None for entry in config.auth.values()):
+        print(f"agbox: {_read_through()}")
     return code
 
 

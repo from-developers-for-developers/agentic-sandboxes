@@ -74,6 +74,29 @@ git:
       user: "op://Private/Atlassian API token/username"
   ```
 
+  Approving `op` in the 1Password app lets it read your whole account, not
+  only these items, until 1Password locks or the approval expires (10
+  minutes unused). To expose less, read them with a **1Password service
+  account** instead, which reads only the vaults it is given:
+
+  1. In 1Password, make a vault for agbox's tokens alone (`agbox`, say)
+     and move the items there; a service account can never be given your
+     Private, Personal or Employee vault.
+  2. Make a service account that may read only that vault (1Password ›
+     Developer › Service accounts, or `op service-account create agbox
+     --vault agbox:read_items`).
+  3. Store its token with `agbox auth 1password set` (it asks, or reads one
+     line from stdin): in the macOS Keychain, elsewhere in a file only you
+     can read, one for every folder.
+  4. Point the references at the new vault: `op://agbox/…`.
+
+  agbox then gives the account's token to each `op read` it runs, in that
+  process's environment alone (not to the sandbox, not to your shell), with
+  the 1Password app turned off for it: it never asks you to approve, and an
+  item outside the account's vaults stops the start instead.
+  `agbox auth 1password` says which way tokens are read;
+  `agbox auth 1password clear` goes back to the app.
+
 Best is a credential for these repositories only: a deploy key, a repository
 or project access token, or a fine-grained token. `agbox auth` lists the
 entries and whether each is ready; `agbox auth clear NAME` removes a stored

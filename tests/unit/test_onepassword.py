@@ -3,21 +3,26 @@
 
 from __future__ import annotations
 
+import io
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
 import pytest
 
-from agentic_sandboxes import auth, onepassword
+from agentic_sandboxes import auth, credentials, onepassword
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.errors import AgboxError
 from tests.helpers import edit_config, project
 
 
 @pytest.fixture(autouse=True)
-def _fresh() -> None:
+def _fresh() -> Iterator[None]:
     onepassword._read.clear()
+    # Stored credentials in the test's own folder, never the Keychain.
+    with mock.patch.object(credentials, "_keychain", return_value=False):
+        yield
 
 
 def _op(values: dict[str, str]) -> mock.MagicMock:
@@ -138,10 +143,67 @@ def test_agbox_auth_neither_stores_nor_reads_a_1password_token(
     with mock.patch("subprocess.run") as run:
         auth_cli.command([], root)
     run.assert_not_called()  # no approval asked for a status
-    assert (
-        "atl: token, read from 1Password (op://V/Atl/credential)"
-        in capsys.readouterr().out
-    )
+    out = capsys.readouterr().out
+    assert "atl: token, read from 1Password (op://V/Atl/credential)" in out
+    assert "through the 1Password app, which lets op read your whole account" in out
+
+
+ACCOUNT = "ops_test-service-account-token"
+
+
+def test_a_service_account_reads_instead_of_the_app(tmp_path: Path) -> None:
+    entry = _entry(tmp_path, "    token: 'op://V/Atl/credential'\n")
+    credentials.store(onepassword.SERVICE_ACCOUNT, ACCOUNT)
+    run = _op({"op://V/Atl/credential": "me@x.com:t1"})
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", run),
+    ):
+        assert auth.token(entry) == "me@x.com:t1"
+    environment = run.call_args.kwargs["env"]
+    assert environment["OP_SERVICE_ACCOUNT_TOKEN"] == ACCOUNT
+    # Never the app's approval of the whole account in its place.
+    assert environment["OP_BIOMETRIC_UNLOCK_ENABLED"] == "false"
+
+
+def test_without_a_service_account_op_gets_agbox_s_environment(
+    tmp_path: Path,
+) -> None:
+    entry = _entry(tmp_path, "    token: 'op://V/Atl/credential'\n")
+    run = _op({"op://V/Atl/credential": "me@x.com:t1"})
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", run),
+    ):
+        auth.token(entry)
+    assert run.call_args.kwargs["env"] is None
+
+
+def test_an_item_outside_the_account_s_vaults_says_so(tmp_path: Path) -> None:
+    entry = _entry(tmp_path, "    token: 'op://Private/Atl/credential'\n")
+    credentials.store(onepassword.SERVICE_ACCOUNT, ACCOUNT)
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", _op({})),
+        pytest.raises(AgboxError, match="reads only the vaults it was given"),
+    ):
+        auth.token(entry)
+
+
+def test_agbox_auth_1password_stores_says_and_clears_the_account(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentic_sandboxes.cli import auth as auth_cli
+
+    with mock.patch("sys.stdin", io.StringIO(ACCOUNT + "\n")):
+        assert auth_cli.command(["1password", "set"], tmp_path) == 0
+    assert credentials.load(onepassword.SERVICE_ACCOUNT) == ACCOUNT
+    auth_cli.command(["1password"], tmp_path)
+    assert "read with the 1Password service account" in capsys.readouterr().out
+    auth_cli.command(["1password", "clear"], tmp_path)
+    assert credentials.load(onepassword.SERVICE_ACCOUNT) is None
+    with pytest.raises(AgboxError, match="usage"):
+        auth_cli.command(["1password", "set", "x"], tmp_path)
 
 
 @pytest.mark.parametrize(

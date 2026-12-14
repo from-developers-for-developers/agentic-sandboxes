@@ -86,6 +86,7 @@ Later, `/agbox-setup` in the agent does the same for whatever is missing.
 | `agbox` | Start the agent here (sets the folder up the first time). |
 | `agbox allow DOMAIN` | Let the sandbox reach a domain; applies at once. `agbox blocked` lists what was refused. |
 | `agbox auth set NAME` | Store a git token on this machine (also asked for at the first start). |
+| `agbox auth 1password set` | Read `op://` tokens with a 1Password service account, which reads only its own vaults, instead of through the 1Password app. |
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the login and approvals. |
