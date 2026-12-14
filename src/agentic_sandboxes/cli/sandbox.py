@@ -22,6 +22,7 @@ from .. import (
     hidden,
     hiddenguard,
     outbound,
+    progress,
     proposal,
     selfanalysis,
     sshhost,
@@ -125,62 +126,75 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     image, services connected, files generated. Returns the compose file."""
     docker.require_docker()
     # Before anything a refusal would waste: approval, a token, an image build.
-    generate.check_spellings(config)
-    # Read once: what is approved is what the sandbox gets.
-    remotes = gitrepos.read(config.root)
-    problem = gitrepos.unreadable(config.root)
-    if problem:
-        print(f"agbox: warning: {approval.shown(problem)}", file=sys.stderr)
-    approval.check(config, remotes=remotes)
-    gitguard.check(config, approval.store(config))
-    buildguard.check(config, approval.store(config))
-    files, dirs, replaced = generate.covered(config)
-    hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
+    with progress.step("checking the spellings of hidden names"):
+        generate.check_spellings(config)
+    with progress.step("checking the settings are approved"):
+        # Read once: what is approved is what the sandbox gets.
+        remotes = gitrepos.read(config.root)
+        problem = gitrepos.unreadable(config.root)
+        if problem:
+            print(f"agbox: warning: {approval.shown(problem)}", file=sys.stderr)
+        approval.check(config, remotes=remotes)
+    with progress.step("checking what git in this folder runs"):
+        gitguard.check(config, approval.store(config))
+    with progress.step("checking what the image is built from"):
+        buildguard.check(config, approval.store(config))
+    with progress.step("checking hidden files stay hidden"):
+        files, dirs, replaced = generate.covered(config)
+        hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
     # Before a build: a missing token stops the start at once.
-    token = _token(config, agent)
-    git = _git(config, remotes)
-    api_tokens = _api_tokens(config, agent.name)
-    reason = _outdated(config, agent)
+    with progress.step("getting the tokens and keys the sandbox uses"):
+        token = _token(config, agent)
+        git = _git(config, remotes)
+        api_tokens = _api_tokens(config, agent.name)
+    with progress.step("checking the sandbox image is up to date"):
+        reason = _outdated(config, agent)
     if reason:
         print(
             f"agbox: rebuilding the sandbox image: {reason}",
             file=sys.stderr,
             flush=True,
         )
-        if _build(config, agent) != 0:
-            raise AgboxError("the rebuild failed; see the output above")
+        with progress.step("rebuilding the sandbox image"):
+            if _build(config, agent) != 0:
+                raise AgboxError("the rebuild failed; see the output above")
     outbound.publish(config)  # picks up changed defaults too
     project = generate.project_name(config)
-    networks = [
-        n
-        for n in (
-            docker.resolve_network(config),
-            docker.connect_services(config, project),
+    with progress.step("connecting the sandbox's networks"):
+        networks = [
+            n
+            for n in (
+                docker.resolve_network(config),
+                docker.connect_services(config, project),
+            )
+            if n
+        ]
+        gateways = docker.network_gateways(networks)
+    with progress.step("writing the sandbox's files"):
+        # Regenerated every time, so newly matching hidden paths are covered.
+        compose = generate.write_all(
+            config,
+            agent,
+            dockerfile_text=None,
+            networks=networks,
+            gateways=gateways,
+            memory=docker.memory_total(),
+            token=token,
+            git=git,
+            ssh_client_key=ssh_client_key(config),
+            api_tokens=api_tokens,
         )
-        if n
-    ]
-    # Regenerated every time, so newly matching hidden paths are covered.
-    compose = generate.write_all(
-        config,
-        agent,
-        dockerfile_text=None,
-        networks=networks,
-        gateways=docker.network_gateways(networks),
-        memory=docker.memory_total(),
-        token=token,
-        git=git,
-        ssh_client_key=ssh_client_key(config),
-        api_tokens=api_tokens,
-    )
-    files, dirs, replaced = generate.covered(config)
-    hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
-    for warning in [
-        *generate.warnings(config, git),
-        *docker.exposure_warnings(
-            networks, project, config.root, [*files, *dirs, *replaced]
-        ),
-        *docker.desktop_warnings(git.agent_socket if git is not None else None),
-    ]:
+        files, dirs, replaced = generate.covered(config)
+        hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
+    with progress.step("looking for what weakens the sandbox"):
+        warnings = [
+            *generate.warnings(config, git),
+            *docker.exposure_warnings(
+                networks, project, config.root, [*files, *dirs, *replaced]
+            ),
+            *docker.desktop_warnings(git.agent_socket if git is not None else None),
+        ]
+    for warning in warnings:
         print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
     return compose
 
@@ -357,11 +371,17 @@ def run(
                 selfanalysis.record(config)
             started = [*command, selfanalysis.prompt(why)] if why else command
             tokens.release_when(_new_container(config, agent))
+            progress.note(
+                "starting the container: it sets up its firewall and proxy as "
+                "root, then runs the agent"
+            )
             try:
                 code = _compose(config, compose, ["run", "--rm", agent.name, *started])
+                progress.note(f"the container exited (code {code})")
             finally:
                 tokens.release()
-                gitguard.report(config, approval.store(config), hidden_then)
+                with progress.step("checking what git runs and what is hidden"):
+                    gitguard.report(config, approval.store(config), hidden_then)
             if rounds == ROUNDS:
                 if proposal.pending(config):
                     print(
@@ -370,6 +390,7 @@ def run(
                         file=sys.stderr,
                     )
                 return code
+            progress.note("looking for what the agent proposed for its sandbox")
             applied = proposals.offer(config)
             if applied is None:
                 return code
@@ -378,7 +399,8 @@ def run(
                 print("agbox: the next start uses it", file=sys.stderr)
                 return code
     finally:
-        drop_token(config, agent)
+        with progress.step("removing the tokens' copies the start mounted"):
+            drop_token(config, agent)
 
 
 def _new_container(config: cfg.Config, agent: Agent) -> Callable[[], bool]:
@@ -533,19 +555,19 @@ def bash(config: cfg.Config, agent: Agent, new: bool) -> int:
 
 
 def _exec_bash(config: cfg.Config, container_id: str) -> int:
-    return subprocess.call(
-        [
-            "docker",
-            "exec",
-            "-it",
-            "-u",
-            "agent",
-            "-w",
-            str(config.root),
-            container_id,
-            "bash",
-        ]
-    )
+    args = [
+        "docker",
+        "exec",
+        "-it",
+        "-u",
+        "agent",
+        "-w",
+        str(config.root),
+        container_id,
+        "bash",
+    ]
+    progress.command(args)
+    return subprocess.call(args)
 
 
 def compose_command(config: cfg.Config, compose: Path) -> list[str]:
@@ -573,9 +595,9 @@ def compose_command(config: cfg.Config, compose: Path) -> list[str]:
 
 
 def _compose(config: cfg.Config, compose: Path, args: list[str]) -> int:
-    return subprocess.call(
-        [*compose_command(config, compose), *args], env=docker.compose_env()
-    )
+    command = [*compose_command(config, compose), *args]
+    progress.command(command)
+    return subprocess.call(command, env=docker.compose_env())
 
 
 def agent_for(config: cfg.Config, name: str | None) -> Agent:

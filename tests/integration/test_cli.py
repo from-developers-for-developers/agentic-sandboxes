@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 
-from agentic_sandboxes import cli, gitguard
+from agentic_sandboxes import cli, gitguard, progress
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import domains, initialization, sandbox
@@ -361,3 +361,49 @@ def test_agbox_approve_shows_what_changed_in_the_remotes(
         "(https://example.com/team/app.git) → "
         "https://x.test/y.git, gets bb"
     ) in out
+
+
+@pytest.mark.parametrize(
+    "args", [["-v", "agent"], ["agent", "--verbose"], ["-v"], ["--verbose", "bash"]]
+)
+def test_verbose_before_or_after_the_command(
+    root: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+) -> None:
+    monkeypatch.setenv(progress.VARIABLE, "")  # put back as it was afterwards
+    with (
+        mock.patch.object(sandbox, "run", return_value=0),
+        mock.patch.object(sandbox, "bash", return_value=0),
+    ):
+        assert agbox(root, *args) == 0
+    assert progress.enabled()
+
+
+def test_not_verbose_unless_asked(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(progress.VARIABLE, "")  # put back as it was afterwards
+    with mock.patch.object(sandbox, "run", return_value=0):
+        assert agbox(root, "agent") == 0
+    assert not progress.enabled()
+
+
+def test_verbose_says_what_happens_after_the_agent_exits(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv(progress.VARIABLE, "1")
+    config = cfg.find(root)
+    with (
+        mock.patch.object(sandbox, "_ready", return_value=(config, root, None, "")),
+        mock.patch.object(sandbox, "_new_container", return_value=lambda: True),
+        mock.patch.object(sandbox, "_compose", return_value=0),
+        mock.patch.object(sandbox.proposals, "offer", return_value=None),
+        mock.patch.object(gitguard, "report"),
+        mock.patch.object(sandbox, "drop_token"),
+    ):
+        assert sandbox.run(config, CLAUDE, ["bash"]) == 0
+    err = capsys.readouterr().err
+    for line in (
+        "the container exited (code 0)",
+        "checking what git runs and what is hidden: ",
+        "looking for what the agent proposed",
+        "removing the tokens' copies the start mounted: ",
+    ):
+        assert line in err

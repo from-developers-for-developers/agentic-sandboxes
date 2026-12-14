@@ -2,6 +2,7 @@
 """The command line: commands, their arguments and help.
 
 agbox                        start the default agent here (as `agbox agent`)
+agbox -v …                   also say each step and the docker commands run
 agbox init [AGENT] [--yes]   set up a sandbox here (asks; --yes: defaults)
 agbox init --global          your default sandbox, for folders without their own
 agbox install [AGENT]        build the sandbox image
@@ -28,6 +29,11 @@ from .. import __version__
 from .. import config as cfg
 from ..agents import AGENTS
 
+VERBOSE_HELP = (
+    "say what agbox is doing: each step with the time it took, and the docker "
+    "commands it runs (also AGBOX_VERBOSE=1)"
+)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
@@ -42,6 +48,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "-C", dest="directory", metavar="DIR", help="run as if started in DIR"
+    )
+    parser.add_argument("-v", "--verbose", action="store_true", help=VERBOSE_HELP)
+    # Also after the command (`agbox agent -v`), without undoing one before it.
+    verbose = argparse.ArgumentParser(add_help=False)
+    verbose.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=VERBOSE_HELP,
     )
     commands = parser.add_subparsers(dest="command", metavar="command")
     for name, text in (
@@ -90,6 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
             help=text,
             description=text,
             aliases=["shell"] if name == "bash" else [],
+            parents=[verbose],
         )
         if name == "init":
             sub.add_argument(

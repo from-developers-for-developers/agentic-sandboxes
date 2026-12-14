@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from . import spellings
+from . import progress, spellings
 
 # Third-party code and git data: not where your secrets live, and slow to search.
 # (.agbox: where agbox kept generated files in the folder before 2026-12-04.)
@@ -126,9 +126,16 @@ def resolve(root: Path, patterns: Iterable[str]) -> tuple[list[Path], list[Path]
     """Return (files, folders) under root that match, as absolute paths."""
     patterns = list(patterns)
     files, dirs = remembered(
-        ("resolve", root, tuple(patterns)), lambda: _walk(root, patterns)
+        ("resolve", root, tuple(patterns)), lambda: _timed(root, patterns)
     )
     return list(files), list(dirs)
+
+
+def _timed(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:
+    with progress.step(f"searching {root} for hidden files"):
+        files, dirs = _walk(root, patterns)
+    progress.note(f"hidden: {len(files)} file(s), {len(dirs)} folder(s)")
+    return files, dirs
 
 
 def _walk(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:

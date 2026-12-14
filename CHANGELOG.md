@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-14
+
+- Added: `agbox -v` (`--verbose`, before or after the command, or `AGBOX_VERBOSE=1`) says on stderr what agbox is doing: each step of a start and of what follows the agent's exit, with the time it took, how many paths `hidden` matched, and the docker commands it runs. Commands other than docker's (the keychain's, 1Password's) are not shown, since their arguments can hold a secret.
+
 ## 2026-12-11
 
 - Added: `token: "op://vault/item/field"` in `auth` reads the token from 1Password at each start (the 1Password CLI, approved in the app), with `user:` beside it when the field holds the token alone, instead of a copy agbox stores; it goes to the proxy as a stored token does. `agbox auth` lists it without reading it.

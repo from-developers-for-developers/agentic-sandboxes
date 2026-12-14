@@ -90,6 +90,7 @@ Later, `/agbox-setup` in the agent does the same for whatever is missing.
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the login and approvals. |
 | `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
+| `agbox -v` | Say what a slow start is doing: each step with its time, and the docker commands (also `AGBOX_VERBOSE=1`). |
 
 `agbox --help` lists the rest.
 

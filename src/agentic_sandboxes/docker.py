@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+from . import progress
 from .config import Config, ConfigError, cache_dir, config_home, slug
 
 DEFAULT_IMAGE = "debian:bookworm-slim"
@@ -46,6 +47,7 @@ def compose_env() -> dict[str, str]:
 def _quiet(
     args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
 ) -> subprocess.CompletedProcess:
+    progress.command(args)
     return subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True)
 
 
@@ -232,6 +234,7 @@ def _tilde(path: Path, home: Path) -> str:
 
 def _checked(args: list[str]) -> str | None:
     """The command's first output line, or None when it fails or hangs."""
+    progress.command(args)
     try:
         result = subprocess.run(
             args, capture_output=True, text=True, timeout=CHECK_TIMEOUT, check=False
@@ -580,11 +583,10 @@ def _build_dockerfile(config: Config, tag: str, path: Path, text: str) -> None:
             info = tarfile.TarInfo(CONTEXT_DOCKERFILE)
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
+        build = ["docker", "build", "-t", tag, "-f", CONTEXT_DOCKERFILE, "-"]
+        progress.command(build)
         with archive.open("rb") as stream:
-            code = subprocess.run(
-                ["docker", "build", "-t", tag, "-f", CONTEXT_DOCKERFILE, "-"],
-                stdin=stream,
-            ).returncode
+            code = subprocess.run(build, stdin=stream).returncode
     except OSError as error:
         raise ConfigError(f"image: could not build {path}: {error}") from None
     finally:
@@ -596,5 +598,6 @@ def _build_dockerfile(config: Config, tag: str, path: Path, text: str) -> None:
 def _run(
     args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
 ) -> None:
+    progress.command(args)
     if subprocess.run(args, cwd=cwd, env=env).returncode != 0:
         raise ConfigError(f"`{' '.join(args)}` failed")

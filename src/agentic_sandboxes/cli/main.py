@@ -8,7 +8,16 @@ import re
 import sys
 from pathlib import Path
 
-from .. import approval, buildguard, docker, generate, gitguard, gitrepos, hiddenguard
+from .. import (
+    approval,
+    buildguard,
+    docker,
+    generate,
+    gitguard,
+    gitrepos,
+    hiddenguard,
+    progress,
+)
 from .. import config as cfg
 from ..errors import AgboxError
 from . import auth, domains, initialization, sandbox, ssh, sshconnect, token
@@ -21,6 +30,8 @@ def main(argv: list[str] | None = None) -> int:
     argv, passthrough = split_passthrough(list(sys.argv[1:] if argv is None else argv))
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.verbose:  # read by progress, wherever agbox is in a start
+        os.environ[progress.VARIABLE] = "1"
     if not args.command:  # `agbox` alone: start the agent
         args.command, args.agent = "agent", None
     if passthrough and args.command != "agent":
