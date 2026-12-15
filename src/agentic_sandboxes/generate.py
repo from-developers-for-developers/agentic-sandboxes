@@ -75,7 +75,7 @@ SKILLS = {
     .read_text(encoding="utf-8")
     .replace("@PROPOSAL_FORMAT@", _PROPOSAL_FORMAT.rstrip("\n"))
     .replace("@PROPOSAL_FILE@", f"{proposal.MOUNT_TARGET}/{proposal.FILE_NAME}")
-    for name in ("agbox-self-analysis", "agbox-setup")
+    for name in ("agbox-self-analysis", "agbox-setup", "agbox-security-check")
 }
 PROXY_PORT = 3128
 # The proxy's port for the agent's API calls (sandbox_proxy.CREDENTIAL_LISTEN),

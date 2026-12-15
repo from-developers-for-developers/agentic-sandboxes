@@ -71,7 +71,9 @@ what happens at a start, and where state is kept.
 - **One folder to propose in**: `/run/agbox/proposal`, the only writable
   folder of agbox's state, where the agent writes what it proposes for its
   sandbox (see below), and agbox's skills: agbox-self-analysis, started by
-  agbox, and `/agbox-setup`, which only you start.
+  agbox, and `/agbox-setup` and `/agbox-security-check` (which checks from
+  the inside that the sandbox holds and lists the secrets left readable),
+  which only you start.
 - **Bounded**: at most 4096 processes and three quarters of Docker's memory,
   so a runaway build can't freeze Docker or the services beside it.
 

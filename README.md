@@ -78,6 +78,8 @@ services, domains) and proposes what its sandbox is missing. When you type
 `/exit`, agbox shows the proposal with the agent's reason for each line, and
 applies it, rebuilds and lets the agent check the result only if you agree.
 Later, `/agbox-setup` in the agent does the same for whatever is missing.
+`/agbox-security-check` has the agent check from the inside that the sandbox
+holds, and list the secrets still readable in it (by place, never value).
 
 ## Everyday commands
 

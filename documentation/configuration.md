@@ -372,6 +372,19 @@ Later, whenever something the work needs is missing, type `/agbox-setup`
 finds the cause and proposes the fix the same way. Only you start it; the
 agent never runs it on its own.
 
+To see whether the sandbox really holds, type `/agbox-security-check` (or
+`/agbox-security-check network`, `… secrets` for one area). The agent tries,
+from the inside, the ways out an agent would look for: capabilities and
+sudo, the Docker socket, mounts beyond the folder, the read-only settings and
+git hooks, the proxy's tokens, the firewall, connections past the proxy and
+to your machine. It also lists the secrets still readable in the sandbox:
+unhidden `.env` and key files, API keys and private keys in files, git history
+and environment variables, its own login, MCP servers' settings and the keys
+of the SSH agent. It reports each secret by its place and kind, never its
+value, and says what to hide or rotate. It only looks: it writes nothing but
+in `/tmp`, uses nothing it finds, and tries no exploit, so it can't tell
+you about kernel or container runtime vulnerabilities. Only you start it.
+
 After you change `agbox.yaml` or `agbox.local.yaml` yourself, the next start
 runs the self-analysis again, told which settings changed; it then only
 reports. `agent.self_analysis: false` turns the automatic runs off. They

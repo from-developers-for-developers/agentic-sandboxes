@@ -138,6 +138,21 @@ def test_only_the_user_starts_agbox_setup() -> None:
     assert "disable-model-invocation" not in yaml.safe_load(front)
 
 
+def test_the_security_check_is_shipped_for_the_user_alone(root: Path) -> None:
+    config, _ = compose(root)
+    written = config.state_dir / "skills" / "agbox-security-check" / "SKILL.md"
+    text = written.read_text()
+    assert text == generate.SKILLS["agbox-security-check"]
+    front = yaml.safe_load(text.split("---")[1])
+    assert front["name"] == "agbox-security-check"
+    # Probing for ways out is the user's call, never the model's own.
+    assert front["disable-model-invocation"] is True
+    assert "$ARGUMENTS" in text
+    # It only looks: no proposal, and no secret's value in what it prints.
+    assert proposal.FILE_NAME not in text
+    assert "Never print a secret's value" in text
+
+
 def test_the_proposal_folder_is_the_one_writable_mount_of_agboxs_state(
     root: Path,
 ) -> None:
