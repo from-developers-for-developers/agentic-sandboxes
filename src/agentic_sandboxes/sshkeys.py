@@ -7,6 +7,10 @@ keys they hold and the `.pub` files in ~/.ssh, and makes a new key for a
 project: in 1Password through its `op` command, else a key file added to
 your usual agent. Only public keys leave this module; private keys stay in
 the agent, in 1Password or in ~/.ssh.
+
+1Password's SSH agent serves only the vaults its agent.toml lists (with no
+agent.toml, the Private/Personal one): agbox reads that file, never writes
+it, to say which vaults it serves.
 """
 
 from __future__ import annotations
@@ -18,11 +22,16 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import AgboxError
+from .onepassword import Vault
 from .sshagent import identity_agent, parse_public
+
+if sys.version_info >= (3, 11):
+    import tomllib
 
 # Waiting longer than this for an agent to list its keys: it is not answering.
 LIST_TIMEOUT = 5
@@ -42,6 +51,20 @@ APP_SOCKETS = (
     ),
 )
 YOUR_AGENT = "your SSH agent"
+# The vaults 1Password's SSH agent serves when no agent.toml lists others:
+# the built-in one of each account, by its type where `op` reports it (a
+# renamed one included; a shared vault named "Private" not), else by name.
+ONEPASSWORD_DEFAULT_VAULTS = ("Private", "Personal", "Employee")
+BUILT_IN_VAULT = "PERSONAL"
+OTHER_VAULTS = ("EVERYONE", "USER_CREATED")
+# 1Password may take a moment to serve a new item: asked this many times,
+# this many seconds apart, for no longer than SERVE_WITHIN seconds in all
+# (each listing may itself wait LIST_TIMEOUT).
+# agent.toml, under a configuration folder.
+AGENT_TOML = Path("1Password", "ssh", "agent.toml")
+SERVE_TRIES = 6
+SERVE_DELAY = 1.0
+SERVE_WITHIN = 10.0
 
 
 @dataclass(frozen=True)
@@ -145,9 +168,12 @@ def onepassword_cli() -> bool:
     return shutil.which("op") is not None
 
 
-def create_in_onepassword(title: str) -> PublicKey:
-    """A new ed25519 key made inside 1Password, in your default vault; the
-    private key never leaves it."""
+def create_in_onepassword(
+    title: str, vault: str | None = None
+) -> tuple[PublicKey, str]:
+    """A new ed25519 key made inside 1Password, in `vault` (an ID; None: your
+    default vault), and the name of the vault it went to ("" if 1Password
+    didn't say); the private key never leaves 1Password."""
     try:
         result = subprocess.run(
             [
@@ -157,6 +183,7 @@ def create_in_onepassword(title: str) -> PublicKey:
                 "--category=SSH Key",
                 "--ssh-generate-key=ed25519",
                 f"--title={title}",
+                *([f"--vault={vault}"] if vault else []),
                 "--format=json",
             ],
             stdout=subprocess.PIPE,  # 1Password may ask to unlock: keep the terminal
@@ -170,16 +197,13 @@ def create_in_onepassword(title: str) -> PublicKey:
     key = onepassword_public_key(result.stdout)
     if key is None:
         raise AgboxError("1Password created the key but did not show its public key")
-    return key
+    return key, onepassword_vault_name(result.stdout)
 
 
 def onepassword_public_key(output: str) -> PublicKey | None:
     """The public key in `op item create --format=json` output."""
-    try:
-        item = json.loads(output)
-    except ValueError:
-        return None
-    for field in item.get("fields", []) if isinstance(item, dict) else []:
+    fields = _item(output).get("fields")
+    for field in fields if isinstance(fields, list) else []:
         if isinstance(field, dict) and (
             field.get("id") == "public_key" or field.get("label") == "public key"
         ):
@@ -187,6 +211,146 @@ def onepassword_public_key(output: str) -> PublicKey | None:
             if keys:
                 return keys[0]
     return None
+
+
+def onepassword_vault_name(output: str) -> str:
+    """The name of the vault in `op item create --format=json` output."""
+    vault = _item(output).get("vault")
+    name = vault.get("name") if isinstance(vault, dict) else None
+    return name if isinstance(name, str) else ""
+
+
+def _item(output: str) -> dict[str, object]:
+    try:
+        item = json.loads(output)
+    except ValueError:
+        return {}
+    return item if isinstance(item, dict) else {}
+
+
+@dataclass(frozen=True)
+class AgentToml:
+    """What 1Password's agent.toml says about the vaults its SSH agent
+    serves."""
+
+    path: Path
+    exists: bool
+    # The vaults its [[ssh-keys]] entries serve whole, by name or ID as
+    # written (an entry with `vault` and no `item`; an `account` beside it
+    # names whose vault it is).
+    vaults: tuple[str, ...] = ()
+    partial: bool = False  # entries for one item, or an account alone
+    problem: str = ""  # why it couldn't be read: nothing is known then
+
+    def serves(self, vault: Vault) -> bool | None:
+        """Whether the agent serves every key in `vault`; None: unknown."""
+        if self.problem:
+            return None
+        if not self.exists:
+            return is_built_in(vault)
+        return vault.name in self.vaults or vault.id in self.vaults
+
+
+def is_built_in(vault: Vault) -> bool:
+    """Whether `vault` is an account's built-in Private/Personal/Employee
+    one, which 1Password's SSH agent serves when there is no agent.toml."""
+    kind = vault.type.upper()
+    if kind == BUILT_IN_VAULT:
+        return True
+    if kind in OTHER_VAULTS:
+        return False
+    return vault.name in ONEPASSWORD_DEFAULT_VAULTS
+
+
+def agent_toml_path() -> Path:
+    """Where 1Password reads agent.toml: under $XDG_CONFIG_HOME when it is
+    set, else under ~/.config."""
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    return (Path(xdg) if xdg else Path.home() / ".config") / AGENT_TOML
+
+
+def agent_toml() -> AgentToml:
+    """1Password's agent.toml, read (never written). With $XDG_CONFIG_HOME
+    set, ~/.config's is looked at too: the 1Password app may not see the
+    variable your shell sets (a macOS app doesn't, unless set for it), so
+    when the two places disagree, which one it reads isn't known."""
+    path = agent_toml_path()
+    text = _read_toml(path)
+    other = Path.home() / ".config" / AGENT_TOML
+    if other != path and not isinstance(text, OSError):
+        other_text = _read_toml(other)
+        if other_text is not None and other_text != text:
+            return AgentToml(
+                path,
+                exists=text is not None,
+                problem=(
+                    f"and {other} differ"
+                    if text is not None
+                    else f"isn't there, but {other} is"
+                )
+                + "; which one 1Password reads depends on whether its app sees "
+                "XDG_CONFIG_HOME",
+            )
+    if text is None:
+        return AgentToml(path, exists=False)
+    if isinstance(text, OSError):
+        return AgentToml(path, exists=True, problem=f"could not be read ({text})")
+    return parse_agent_toml(path, text)
+
+
+def _read_toml(path: Path) -> str | OSError | None:
+    """The file's text; None when there is none."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except UnicodeDecodeError as error:
+        return OSError(str(error))
+    except OSError as error:
+        return error
+
+
+def parse_agent_toml(path: Path, text: str) -> AgentToml:
+    entries: object = None
+    if sys.version_info >= (3, 11):
+        try:
+            entries = tomllib.loads(text).get("ssh-keys", [])
+        except tomllib.TOMLDecodeError as error:
+            return AgentToml(path, exists=True, problem=f"is not valid TOML ({error})")
+    if entries is None:
+        # tomllib is 3.11's; agbox adds no dependency for this check.
+        return AgentToml(path, exists=True, problem="reading it needs Python 3.11")
+    if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
+        return AgentToml(path, exists=True, problem="ssh-keys is not a list of tables")
+    vaults = []
+    partial = False
+    for entry in entries:
+        vault = entry.get("vault")
+        if isinstance(vault, str) and "item" not in entry:
+            vaults.append(vault)
+        else:
+            partial = True
+    return AgentToml(path, exists=True, vaults=tuple(vaults), partial=partial)
+
+
+def serves_key(
+    agent: Agent, fingerprint: str, tries: int = SERVE_TRIES, delay: float = SERVE_DELAY
+) -> bool | None:
+    """Whether `agent` holds the key, asked a few times, since 1Password may
+    take a moment to serve a new item. None: it listed no key at all (locked,
+    or not answering), so it couldn't be told."""
+    listed = False
+    deadline = time.monotonic() + SERVE_WITHIN
+    for attempt in range(tries):
+        if attempt:
+            if time.monotonic() + delay > deadline:
+                break
+            time.sleep(delay)
+        keys = agent_keys(agent)
+        if any(key.fingerprint == fingerprint for key in keys):
+            return True
+        listed = listed or bool(keys)
+    return False if listed else None
 
 
 def new_key_path(name: str, ssh_dir: Path | None = None) -> Path:

@@ -237,3 +237,53 @@ def test_a_name_1password_refuses_is_refused_in_the_settings(tmp_path: Path) -> 
     )
     with pytest.raises(cfg.ConfigError, match="the item's ID"):
         cfg.load(root)
+
+
+VAULTS = (
+    '[{"id": "p1", "name": "Personal", "type": "PERSONAL"}, '
+    '{"id": "a1", "name": "agbox"}, {"x": 1}]'
+)
+
+
+def test_your_vaults_are_listed_through_the_app() -> None:
+    done = subprocess.CompletedProcess([], 0, VAULTS, "")
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", return_value=done) as run,
+    ):
+        assert onepassword.vaults() == [
+            onepassword.Vault("p1", "Personal", "PERSONAL"),
+            onepassword.Vault("a1", "agbox"),
+        ]
+    assert run.call_args.args[0][1:] == ["vault", "list", "--format=json"]
+    assert "env" not in run.call_args.kwargs  # yours, not a service account's
+    # op failing, or no op: none, and the key goes to the default vault.
+    failed = subprocess.CompletedProcess([], 1, "", "")
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", return_value=failed),
+    ):
+        assert onepassword.vaults() == []
+    with mock.patch("shutil.which", return_value=None):
+        assert onepassword.vaults() == []
+
+
+def test_the_service_account_s_vaults_are_listed_as_that_account() -> None:
+    assert onepassword.service_account_vaults() is None  # none stored
+    credentials.store(onepassword.SERVICE_ACCOUNT, ACCOUNT)
+    done = subprocess.CompletedProcess([], 0, VAULTS, "")
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", return_value=done) as run,
+    ):
+        assert onepassword.service_account_vaults() == {"p1", "a1"}
+    environment = run.call_args.kwargs["env"]
+    assert environment["OP_SERVICE_ACCOUNT_TOKEN"] == ACCOUNT
+    assert environment["OP_BIOMETRIC_UNLOCK_ENABLED"] == "false"
+    failed = subprocess.CompletedProcess([], 1, "", "[ERROR] invalid token\n")
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", return_value=failed),
+        pytest.raises(AgboxError, match="invalid token"),
+    ):
+        onepassword.service_account_vaults()

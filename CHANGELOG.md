@@ -6,6 +6,11 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-15
+
+- Added: `agbox init` asks which 1Password vault a new SSH key goes to (`op vault list`), marking the vaults 1Password's SSH agent serves whole according to its `agent.toml` (with none, each account's built-in Private/Personal/Employee vault, recognised by the type `op` reports, else by name) and proposing the first of them. When `$XDG_CONFIG_HOME` and `~/.config` hold different `agent.toml` files, nothing is marked, since which one the 1Password app reads isn't known. It used to put the key in your default vault, which the agent may not serve, so the next start stopped with "no SSH agent here holds the key". Once the key is made, it checks that the agent serves it, and if not, prints the `[[ssh-keys]]` lines to add to `agent.toml`, which agbox never writes. A vault the stored 1Password service account can read is pointed out, since that account could read the private key. If 1Password doesn't list the vaults, the key goes to the default vault, as before. Reading an `agent.toml` needs Python 3.11; on 3.10 a vault is marked only when there is no such file (Private/Personal), but the check after making the key still runs.
+- Changed: when a start finds no agent holding a key and 1Password's was one of those asked, it says that 1Password serves only the vaults its `agent.toml` lists, and where that file is.
+
 ## 2026-12-14
 
 - Added: `agbox auth 1password set` stores a 1Password service account that agbox reads `op://` tokens with instead of the 1Password app, whose approval lets `op` read your whole account: the account reads only the vaults it was given, never asks to approve, and its token goes only to the `op` agbox runs. `agbox auth 1password` says which is used; `clear` goes back to the app. See documentation/git-and-credentials.md.

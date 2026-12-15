@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
@@ -10,8 +13,16 @@ from unittest import mock
 import pytest
 import yaml
 
-from agentic_sandboxes import approval, credentials, generate, gitrepos, sshkeys, wizard
+from agentic_sandboxes import (
+    approval,
+    credentials,
+    generate,
+    gitrepos,
+    sshkeys,
+    wizard,
+)
 from agentic_sandboxes import config as cfg
+from agentic_sandboxes import onepassword as onepasswords
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
 from tests.helpers import ScriptedUI, edit_config, public_key, touch
@@ -176,9 +187,16 @@ def test_a_key_file_is_added_to_the_agent_first(home: Path) -> None:
 
 def test_a_new_key_is_made_in_1password_or_as_a_file(home: Path) -> None:
     onepassword = sshkeys.Agent(sshkeys.ONEPASSWORD, home / "op.sock", True)
-    with mock.patch.object(sshkeys, "create_in_onepassword", return_value=KEY) as op:
+    with (
+        mock.patch.object(
+            sshkeys, "create_in_onepassword", return_value=(KEY, "")
+        ) as op,
+        mock.patch.object(onepasswords, "vaults", return_value=[]),
+        mock.patch.object(sshkeys, "serves_key", return_value=True),
+    ):
         answers = set_up_git(with_key(wizard.SshChoice("new", onepassword)))
-    op.assert_called_once_with("agbox: app")
+    # No vaults listed: the default vault, as before.
+    op.assert_called_once_with("agbox: app", None)
     assert answers.auth == {"deploy": {"ssh": KEY.line}}
     usual = sshkeys.Agent(sshkeys.YOUR_AGENT, home / "agent.sock", True)
     path = home / ".ssh/agbox-app"
@@ -189,6 +207,201 @@ def test_a_new_key_is_made_in_1password_or_as_a_file(home: Path) -> None:
         answers = set_up_git(with_key(wizard.SshChoice("new", usual, new_file=path)))
     assert create.call_args.args[0] == path
     assert answers.auth == {"deploy": {"ssh": KEY.line}}
+
+
+class Recorded(ScriptedUI):
+    """A scripted UI that keeps what it wrote and noted, in order."""
+
+    def __init__(self, *answers: object) -> None:
+        super().__init__(*answers)
+        self.lines: list[str] = []
+
+    def write(self, text: str = "") -> None:
+        self.lines.append(text)
+
+    def note(self, text: str) -> None:
+        self.lines.append(text)
+
+
+VAULTS = [
+    onepasswords.Vault("s1", "Shared"),
+    onepasswords.Vault("a1", "agbox"),
+    onepasswords.Vault("p1", "Personal"),
+]
+
+
+def make_in_1password(
+    home: Path,
+    ui: Recorded,
+    toml: str | None,
+    served: bool | None = True,
+    readable: set[str] | None = None,
+) -> mock.MagicMock:
+    """Make a new key in 1Password through init's git step, op and the
+    agent faked; returns the faked `op item create`."""
+    if toml is not None:
+        path = home / ".config/1Password/ssh/agent.toml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(toml, encoding="utf-8")
+    agent = sshkeys.Agent(sshkeys.ONEPASSWORD, home / "op.sock", True)
+    answers = wizard.Answers(
+        agents=["claude"], git=[with_key(wizard.SshChoice("new", agent))]
+    )
+
+    def create(title: str, vault: str | None) -> tuple[sshkeys.PublicKey, str]:
+        return KEY, next((v.name for v in VAULTS if v.id == vault), "Personal")
+
+    with (
+        mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": ""}),
+        mock.patch.object(sshkeys, "create_in_onepassword", side_effect=create) as op,
+        mock.patch.object(onepasswords, "vaults", return_value=VAULTS),
+        mock.patch.object(
+            onepasswords, "service_account_vaults", return_value=readable
+        ),
+        mock.patch.object(sshkeys, "serves_key", return_value=served),
+    ):
+        initialization._set_up_git(ui, answers, "app")  # type: ignore[arg-type]
+    assert answers.auth == {"deploy": {"ssh": KEY.line}}
+    return op
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="agent.toml needs tomllib")
+@pytest.mark.parametrize(
+    ("toml", "marked", "chosen"),
+    [
+        # No agent.toml: Personal is served, and proposed.
+        (None, ["Personal"], "p1"),
+        ('[[ssh-keys]]\nvault = "Personal"\n', ["Personal"], "p1"),
+        # The first served vault, in 1Password's order.
+        (
+            '[[ssh-keys]]\nvault = "Personal"\n[[ssh-keys]]\nvault = "agbox"\n',
+            ["agbox", "Personal"],
+            "a1",
+        ),
+        # Only single items: no vault is served whole; Personal is proposed.
+        ('[[ssh-keys]]\nitem = "x"\nvault = "agbox"\n', [], "p1"),
+        # Broken: nothing is known, nothing marked.
+        ("[[ssh-keys]\n", [], "p1"),
+    ],
+)
+def test_a_new_1password_key_asks_its_vault_marking_those_served(
+    home: Path, toml: str | None, marked: list[str], chosen: str
+) -> None:
+    ui = Recorded(None)
+    op = make_in_1password(home, ui, toml)
+    [(kind, options)] = ui.asked
+    assert kind == "select"
+    assert [o.split("  ")[0] for o in options] == ["Shared", "agbox", "Personal"]
+    assert [
+        o.split("  ")[0] for o in options if "1Password's SSH agent serves it" in o
+    ] == marked
+    assert op.call_args.args == ("agbox: app", chosen)
+    if toml == "[[ssh-keys]\n":
+        assert any("is not valid TOML" in line for line in ui.lines)
+
+
+def test_a_key_the_agent_doesn_t_serve_gets_the_agent_toml_lines(home: Path) -> None:
+    ui = Recorded(1)  # agbox
+    make_in_1password(home, ui, None, served=False)
+    text = "\n".join(ui.lines)
+    assert "1Password's SSH agent doesn't serve the new key" in text
+    assert '   [[ssh-keys]]\n   vault = "agbox"' in text
+    assert "list that vault too" in text
+    assert str(home / ".config/1Password/ssh/agent.toml") in text
+    assert not (home / ".config/1Password").exists()  # never written
+    # Served: nothing to add.
+    ui = Recorded(1)
+    make_in_1password(home, ui, None, served=True)
+    assert not any("[[ssh-keys]]" in line for line in ui.lines)
+    # The agent listed nothing: it couldn't be told; what to add if not.
+    ui = Recorded(1)
+    make_in_1password(home, ui, None, served=None)
+    text = "\n".join(ui.lines)
+    assert "couldn't check" in text
+    assert 'vault = "agbox"' in text
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="agent.toml needs tomllib")
+def test_entries_for_single_keys_or_accounts_are_noted_not_marked(
+    home: Path,
+) -> None:
+    ui = Recorded(None)
+    make_in_1password(home, ui, '[[ssh-keys]]\naccount = "Work"\n')
+    [(_, options)] = ui.asked
+    assert not any("serves it" in o for o in options)
+    assert any("also lists single keys or whole accounts" in line for line in ui.lines)
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="agent.toml needs tomllib")
+@pytest.mark.parametrize("served", [True, False])
+def test_a_new_1password_key_from_op_to_the_agent(home: Path, served: bool) -> None:
+    """The whole way, only `op` and `ssh-add` faked: the vaults listed, the
+    key made in the one proposed, then looked for in 1Password's agent."""
+    toml = home / ".config/1Password/ssh/agent.toml"
+    toml.parent.mkdir(parents=True)
+    toml.write_text('[[ssh-keys]]\nvault = "agbox"\n', encoding="utf-8")
+    socket = home / "op.sock"
+    agent = sshkeys.Agent(sshkeys.ONEPASSWORD, socket, True)
+    other = public_key(b"o", "other")
+    vaults = [
+        {"id": "s1", "name": "Shared", "type": "EVERYONE"},
+        {"id": "a1", "name": "agbox", "type": "USER_CREATED"},
+        {"id": "p1", "name": "Private", "type": "PERSONAL"},
+    ]
+    made: list[list[str]] = []
+    listings = iter([other, f"{other}\n{KEY.line} agbox: app"])
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1:3] == ["vault", "list"]:
+            assert "env" not in kwargs  # yours, through the app
+            return subprocess.CompletedProcess(argv, 0, json.dumps(vaults), "")
+        if argv[:3] == ["op", "item", "create"]:
+            made.append(argv)
+            vault = next(v for v in vaults if f"--vault={v['id']}" in argv)
+            item = {
+                "vault": {"id": vault["id"], "name": vault["name"]},
+                "fields": [{"id": "public_key", "value": KEY.line}],
+            }
+            return subprocess.CompletedProcess(argv, 0, json.dumps(item), "")
+        if argv == ["ssh-add", "-L"]:
+            env = kwargs["env"]
+            assert isinstance(env, dict) and env["SSH_AUTH_SOCK"] == str(socket)
+            text = next(listings, other) if served else other
+            return subprocess.CompletedProcess(argv, 0, text + "\n", "")
+        raise AssertionError(argv)
+
+    ui = Recorded(None)
+    answers = wizard.Answers(
+        agents=["claude"], git=[with_key(wizard.SshChoice("new", agent))]
+    )
+    with (
+        mock.patch.dict("os.environ", {"XDG_CONFIG_HOME": ""}),
+        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", side_effect=run),
+        mock.patch("time.sleep"),
+    ):
+        initialization._set_up_git(ui, answers, "app")  # type: ignore[arg-type]
+    [(_, options)] = ui.asked
+    assert options == ["Shared", "agbox  1Password's SSH agent serves it", "Private"]
+    [argv] = made
+    assert "--vault=a1" in argv
+    # op's public key has no comment: the entry gets the default name.
+    assert answers.auth == {"ssh-key": {"ssh": KEY.line}}
+    text = "\n".join(ui.lines)
+    assert ('vault = "agbox"' in text) is not served
+    assert "PRIVATE KEY" not in text
+
+
+def test_a_vault_the_service_account_reads_is_pointed_out(home: Path) -> None:
+    ui = Recorded(1)  # agbox
+    make_in_1password(home, ui, None, readable={"a1"})
+    [(_, options)] = ui.asked
+    assert options[1] == "agbox  agbox's service account reads it"
+    assert any("it could read the new private key" in line for line in ui.lines)
+    ui = Recorded(2)  # Personal: no warning
+    make_in_1password(home, ui, None, readable={"a1"})
+    assert not any("could read the new private key" in line for line in ui.lines)
 
 
 def test_two_keys_get_two_names() -> None:

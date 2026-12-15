@@ -11,14 +11,19 @@ The app's approval lets `op` read your whole account for a while. With a
 as that account instead, which reads only the vaults it was given: its
 token goes to each `op` agbox runs, in that process's environment alone,
 and the app is never asked.
+
+`agbox init` also lists your vaults here, to choose where a new SSH key
+goes, and the service account's, to warn when it could read that key.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
 import subprocess
+from dataclasses import dataclass
 
 from . import credentials
 from .errors import AgboxError
@@ -54,14 +59,7 @@ def read(reference: str) -> str:
     if op is None:
         raise AgboxError(f"{reference}: the 1Password CLI is needed: {SETUP}")
     account = credentials.load(SERVICE_ACCOUNT)
-    environment = None
-    if account is not None:
-        # The account alone: never the app's approval of your whole account.
-        environment = {
-            **os.environ,
-            "OP_SERVICE_ACCOUNT_TOKEN": account,
-            "OP_BIOMETRIC_UNLOCK_ENABLED": "false",
-        }
+    environment = None if account is None else _as_service_account(account)
     try:
         result = subprocess.run(
             [op, "read", "--no-newline", reference],
@@ -95,3 +93,84 @@ def read(reference: str) -> str:
         )
     _read[reference] = value
     return value
+
+
+@dataclass(frozen=True)
+class Vault:
+    id: str
+    name: str
+    type: str = ""  # as `op` reports it (PERSONAL, EVERYONE, USER_CREATED…), if it does
+
+
+def vaults() -> list[Vault]:
+    """Your vaults, through the 1Password app (which may ask to unlock); none
+    when `op` can't list them."""
+    op = shutil.which("op")
+    if op is None:
+        return []
+    try:
+        result = subprocess.run(
+            [op, "vault", "list", "--format=json"],
+            stdout=subprocess.PIPE,  # 1Password may ask to unlock: keep the terminal
+            text=True,
+            timeout=TIMEOUT,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return parse_vaults(result.stdout) if result.returncode == 0 else []
+
+
+def service_account_vaults() -> set[str] | None:
+    """The IDs of the vaults the stored service account reads; None when none
+    is stored. Stops (AgboxError) when it can't list them."""
+    account = credentials.load(SERVICE_ACCOUNT)
+    if account is None:
+        return None
+    op = shutil.which("op")
+    if op is None:
+        raise AgboxError(f"the 1Password CLI is needed: {SETUP}")
+    try:
+        result = subprocess.run(
+            [op, "vault", "list", "--format=json"],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            env=_as_service_account(account),
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise AgboxError(f"could not run 1Password's `op`: {error}") from None
+    if result.returncode != 0:
+        reason = result.stderr.strip().splitlines()[-1:] or ["no reason given"]
+        raise AgboxError(f"the service account's vaults weren't listed ({reason[0]})")
+    return {vault.id for vault in parse_vaults(result.stdout)}
+
+
+def parse_vaults(output: str) -> list[Vault]:
+    """The vaults in `op vault list --format=json` output."""
+    try:
+        items = json.loads(output)
+    except ValueError:
+        return []
+    return [
+        Vault(
+            item["id"],
+            item["name"],
+            item["type"] if isinstance(item.get("type"), str) else "",
+        )
+        for item in (items if isinstance(items, list) else [])
+        if isinstance(item, dict)
+        and isinstance(item.get("id"), str)
+        and isinstance(item.get("name"), str)
+    ]
+
+
+def _as_service_account(account: str) -> dict[str, str]:
+    """`op`'s environment to act as the service account alone: never with
+    the app's approval of your whole account."""
+    return {
+        **os.environ,
+        "OP_SERVICE_ACCOUNT_TOKEN": account,
+        "OP_BIOMETRIC_UNLOCK_ENABLED": "false",
+    }

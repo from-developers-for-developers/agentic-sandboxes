@@ -114,6 +114,44 @@ a key your agents hold (your usual one, and 1Password, Bitwarden or
 Secretive, found by their sockets) or a key file in `~/.ssh` (added to your
 agent). The tokens are asked for once `agbox.yaml` is written.
 
+### A new SSH key in 1Password
+
+1Password's SSH agent serves only the vaults its `agent.toml` lists
+(`$XDG_CONFIG_HOME/1Password/ssh/agent.toml` when that variable is set, else
+`~/.config/1Password/ssh/agent.toml`); with no such file, only each
+account's built-in vault (Private, Personal or Employee). agbox recognises
+that vault by the type `op` reports for it, so a renamed one counts, and a
+shared vault named "Private" doesn't; it goes by the name only when `op`
+reports no type. A key in any other vault looks fine in
+`agbox init`, but the next start stops with "no SSH agent here holds the key
+of …". So, before making the key, `agbox init` lists your vaults (`op vault
+list`) and asks which one gets it, marking those the agent serves whole and
+proposing the first of them. An `agent.toml` entry naming one item, or an
+account alone, doesn't mark a vault. If `agent.toml` can't be read (it isn't
+valid TOML, or agbox runs on Python 3.10, which has no TOML reader), nothing
+is marked. Nothing is marked either when `$XDG_CONFIG_HOME` is set and its
+`agent.toml` differs from `~/.config`'s (or only `~/.config` has one): the
+1Password app may not see a variable your shell sets (a macOS app doesn't,
+unless it is set for it), so which file it reads isn't known. If 1Password
+doesn't list the vaults, the key goes to your default vault, as before.
+
+Once the key is made, agbox asks 1Password's agent for its keys for up to
+ten seconds. If the new key isn't among them, it prints what to add to
+`agent.toml`:
+
+```toml
+[[ssh-keys]]
+vault = "agbox"
+```
+
+Once `agent.toml` lists any `[[ssh-keys]]`, 1Password serves only what it
+lists, so list your Private/Personal vault too if you want its keys served.
+agbox reads `agent.toml` but never writes it.
+
+With a 1Password service account stored (`agbox auth 1password set`), agbox
+also lists that account's vaults. A vault it can read is marked, and choosing
+one gets a warning, since that account could read the new private key.
+
 ## Several remotes
 
 Each remote is matched on its own: a remote's own name wins over a pattern, a

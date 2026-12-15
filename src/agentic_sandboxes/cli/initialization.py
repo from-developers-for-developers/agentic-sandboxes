@@ -5,13 +5,23 @@ from __future__ import annotations
 
 import difflib
 import getpass
+import json
 import re
 import shutil
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from .. import approval, credentials, docker, generate, gitrepos, outbound, sshkeys
+from .. import (
+    approval,
+    credentials,
+    docker,
+    generate,
+    gitrepos,
+    onepassword,
+    outbound,
+    sshkeys,
+)
 from .. import config as cfg
 from ..errors import AgboxError
 from .sandbox import known_agent
@@ -318,12 +328,16 @@ def _set_up_ssh(
             title = f"agbox: {name}" + (
                 f" ({choice.for_remote})" if choice.for_remote else ""
             )
-            key = sshkeys.create_in_onepassword(title)
-            ui.done("made a new SSH key in 1Password (your default vault)")
-            ui.note(
-                "1Password's SSH agent serves keys from your Personal/Private vault; "
-                "for another vault, list it in 1Password's agent.toml."
+            vault = _choose_vault(ui)
+            key, where = sshkeys.create_in_onepassword(
+                title, vault.id if vault else None
             )
+            ui.done(
+                f"made a new SSH key in 1Password, in the vault {where}"
+                if where
+                else "made a new SSH key in 1Password (your default vault)"
+            )
+            _check_served(ui, agent, key, where or (vault.name if vault else ""))
         else:
             path = choice.new_file
             ui.write(f"   Making {path}; a passphrase is asked for (recommended).")
@@ -347,6 +361,86 @@ def _set_up_ssh(
         )
         ui.write(f"   {ui.accent(key.line)} {key.comment}".rstrip())
     return key
+
+
+def _choose_vault(ui: tui.Terminal) -> onepassword.Vault | None:
+    """The vault a new SSH key goes to, those 1Password's SSH agent serves
+    marked, the first of them proposed; None (your default vault) when
+    1Password doesn't list them."""
+    vaults = onepassword.vaults()
+    if not vaults:
+        ui.note("1Password didn't list your vaults; the key goes to your default vault")
+        return None
+    toml = sshkeys.agent_toml()
+    served = [toml.serves(vault) for vault in vaults]
+    try:
+        readable = onepassword.service_account_vaults() or set()
+    except AgboxError as error:
+        ui.note(f"⚠ {error}; whether it can read the new key is not checked")
+        readable = set()
+    labels = []
+    for vault, serves in zip(vaults, served, strict=True):
+        marks = ["1Password's SSH agent serves it"] if serves else []
+        if vault.id in readable:
+            marks.append("agbox's service account reads it")
+        labels.append("  ".join([vault.name, "; ".join(marks)]).rstrip())
+    default = next((i for i, serves in enumerate(served) if serves), None)
+    if default is None:
+        default = next(
+            (i for i, vault in enumerate(vaults) if sshkeys.is_built_in(vault)), 0
+        )
+    ui.write("   Which 1Password vault gets the new key?")
+    if toml.problem:
+        ui.note(
+            f"{toml.path} {toml.problem}: which vaults 1Password's SSH agent "
+            "serves is checked once the key is made"
+        )
+    elif toml.partial:
+        ui.note(
+            f"{toml.path} also lists single keys or whole accounts; only the "
+            "vaults it lists whole are marked"
+        )
+    chosen = vaults[ui.select(labels, default)]
+    if chosen.id in readable:
+        ui.note(
+            f"⚠ the 1Password service account agbox reads op:// tokens with can "
+            f"read the vault {chosen.name}, so it could read the new private "
+            "key: a vault it can't read is safer"
+        )
+    return chosen
+
+
+def _check_served(
+    ui: tui.Terminal, agent: sshkeys.Agent, key: sshkeys.PublicKey, vault: str
+) -> None:
+    """Say whether 1Password's SSH agent serves the new key, which a start
+    needs, and if not, what to add to its agent.toml (never written here)."""
+    ui.write("   Checking that 1Password's SSH agent serves it…")
+    served = sshkeys.serves_key(agent, key.fingerprint)
+    if served:
+        ui.done("1Password's SSH agent serves it")
+        return
+    toml = sshkeys.agent_toml()
+    ui.note(
+        (
+            "⚠ 1Password's SSH agent doesn't serve the new key"
+            if served is False
+            else "⚠ 1Password's SSH agent listed no keys (is 1Password locked?), "
+            "so agbox couldn't check that it serves the new key"
+        )
+        + f"; a start needs it to. 1Password serves only the vaults {toml.path} "
+        "lists (with no such file, the Private/Personal vault). Add:"
+    )
+    # json.dumps writes a TOML basic string (quotes, backslashes and control
+    # characters escaped), but for DEL, which TOML wants escaped too.
+    quoted = json.dumps(vault or "VAULT", ensure_ascii=False).replace("\x7f", "\\u007f")
+    ui.write("   [[ssh-keys]]")
+    ui.write(f"   vault = {quoted}")
+    ui.note(
+        "Once agent.toml lists any [[ssh-keys]], 1Password serves only what it "
+        "lists: to keep the keys of your Private/Personal vault served, list "
+        "that vault too. agbox never changes agent.toml."
+    )
 
 
 def _offer_token(ui: tui.Terminal, agent_name: str) -> None:

@@ -242,3 +242,18 @@ def test_an_api_token_is_read_only_for_a_host_the_outbound_list_reaches(
         mock.patch.object(outbound, "reaches", return_value=True),
     ):
         assert sandbox._api_tokens(config, "claude") == ["user:tok-test"]
+
+
+def test_a_key_missing_from_1password_points_at_its_agent_toml(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    first, second = agents(("your SSH agent", []), ("1Password", []))
+    with first, second:
+        text = auth.explain(auth.find_agent([key(b"a")]))
+    assert "serves only the vaults its agent.toml lists" in text
+    assert str(tmp_path / "1Password/ssh/agent.toml") in text
+    first, second = agents(("your SSH agent", []))
+    with first, second:
+        text = auth.explain(auth.find_agent([key(b"a")]))
+    assert "agent.toml" not in text

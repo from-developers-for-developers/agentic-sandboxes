@@ -172,6 +172,12 @@ def explain(found: Found) -> str:
     )
     if os.environ.get("SSH_AUTH_SOCK") is None and not found.asked:
         hint = "start your SSH agent (or 1Password's), then start again"
+    if sshkeys.ONEPASSWORD in found.asked:
+        hint += (
+            "; 1Password's SSH agent serves only the vaults its agent.toml lists "
+            f"({sshkeys.agent_toml_path()}; with none, the Private/Personal "
+            "vault)"
+        )
     return f"no SSH agent here holds the key of {names} (asked: {asked}); {hint}"
 
 
