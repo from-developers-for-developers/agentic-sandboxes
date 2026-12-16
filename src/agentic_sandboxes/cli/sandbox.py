@@ -28,11 +28,13 @@ from .. import (
     sshhost,
     sshkeys,
     startlock,
+    workspace,
 )
 from .. import config as cfg
 from ..agents import AGENTS, Agent
 from ..errors import AgboxError
 from . import proposals
+from . import workspace as workspace_cli
 
 
 @hidden.snapshotted
@@ -190,6 +192,9 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         )
         files, dirs, replaced = generate.covered(config)
         hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
+    if workspace.isolated(config):
+        with progress.step("bringing the sandbox's clone up to date"):
+            workspace_cli.fill(config, agent)
     with progress.step("looking for what weakens the sandbox"):
         warnings = [
             *generate.warnings(config, git),
@@ -468,6 +473,9 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         if everything
         else []
     )
+    clone = workspace.volume_name(config)
+    # The clone goes with --all only: it holds the agent's work.
+    isolated = everything and workspace.isolated(config)
     lines = [
         f"{len(containers)} running sandbox(es) of this folder: stopped",
         f"the image(s): {', '.join(images)}",
@@ -484,6 +492,12 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             f"the agents' homes, with their login and history: {', '.join(volumes)}",
             f"the approved settings ({approval.store(config)}): asked again",
         ]
+    if isolated:
+        lines.append(
+            f"the sandbox's own clone ({clone}), with its uncommitted work and "
+            "the branches neither fetched nor pushed, and its ww state "
+            f"({workspace.folder(config)})"
+        )
     lines.append("kept: your outbound domains, agbox.yaml and the folder itself")
     if config.ssh:
         lines.append(
@@ -512,7 +526,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         failed = docker.remove("container", containers)
         failed += docker.remove("network", [docker.services_network(config)])
         failed += docker.remove("image", images)
-        failed += docker.remove("volume", volumes)
+        failed += docker.remove("volume", volumes + ([clone] if isolated else []))
         shutil.rmtree(config.state_dir, ignore_errors=True)
     if old:
         if legacy.is_symlink():  # never what it points to
@@ -521,6 +535,8 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             shutil.rmtree(legacy, ignore_errors=True)
     if everything:
         shutil.rmtree(approval.store(config), ignore_errors=True)
+        if isolated:
+            shutil.rmtree(workspace.folder(config), ignore_errors=True)
         approval.forget_remotes(config)
     for line in failed:
         print(f"agbox: could not remove {line}", file=sys.stderr)

@@ -601,3 +601,72 @@ def _run(
     progress.command(args)
     if subprocess.run(args, cwd=cwd, env=env).returncode != 0:
         raise ConfigError(f"`{' '.join(args)}` failed")
+
+
+# The capabilities the workspace helper starts with: root hands a new volume
+# to the agent's user (CHOWN) and becomes that user (SETUID, SETGID).
+HELPER_CAPABILITIES = ("CHOWN", "SETUID", "SETGID")
+
+
+def helper_command(
+    image: str,
+    volume: str,
+    target: str,
+    mounts: list[tuple[str, str, bool]],
+    script: str,
+    action: str,
+) -> list[str]:
+    """`docker run` for the workspace helper (assets/workspace.sh): the
+    sandbox's image with no network, every capability dropped but what
+    handing over the volume takes, no new privileges, the volume at `target`
+    and `mounts` (source, target, read-only)."""
+    paths = [volume, target, *(p for m in mounts for p in m[:2])]
+    odd = [p for p in paths if "," in p or "\n" in p]
+    if odd:
+        raise ConfigError(
+            f"{odd[0]}: an isolated workspace needs paths without commas or "
+            "line breaks (Docker's --mount can't take them)"
+        )
+    args = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--cap-drop",
+        "ALL",
+        *(a for c in HELPER_CAPABILITIES for a in ("--cap-add", c)),
+        "--security-opt",
+        "no-new-privileges:true",
+        "--pids-limit",
+        "256",
+        "--user",
+        "0:0",
+        "--entrypoint",
+        "/bin/sh",
+        "-e",
+        f"AGBOX_WORKSPACE={target}",
+        "-e",
+        f"AGBOX_UID={os.getuid()}",
+        "-e",
+        f"AGBOX_GID={os.getgid()}",
+        "--mount",
+        f"type=volume,source={volume},target={target}",
+    ]
+    for source, inside, read_only in mounts:
+        args += [
+            "--mount",
+            f"type=bind,source={source},target={inside}"
+            + (",readonly" if read_only else ""),
+        ]
+    return [*args, image, script, action]
+
+
+def run_helper(args: list[str]) -> int:
+    """Run the workspace helper, its errors on the terminal."""
+    progress.command(args)
+    return subprocess.run(args).returncode
+
+
+def volume_exists(name: str) -> bool:
+    return _quiet(["docker", "volume", "inspect", name]).returncode == 0

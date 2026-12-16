@@ -24,6 +24,29 @@ the two really differ; one code path for both is better.
   resolves the sites it connects to.
 - **A home of its own**: no host configuration, credentials or caches.
 
+## An isolated workspace
+
+`AGBOX_WORKSPACE` says how the sandbox holds the project: `shared` (this
+folder itself, mounted) or `isolated` (a clone of the repository of its own,
+in a Docker volume, at the same path). In an isolated workspace:
+
+- **Only commits leave.** Nothing written in the clone reaches the host's
+  folder: not files, not git config or hooks. The user fetches the sandbox's
+  branches as `agbox/<branch>` (`feature/foo-123` becomes
+  `agbox/feature/foo-123`) or gets them through a push.
+- **Commit on the branch you start on.** It is the one checked out where
+  agbox was started (the folder's, or a worktree's). Uncommitted changes stay
+  in the sandbox.
+- **The host's commits are `host/<branch>`.** agbox brings them in at each
+  start (`agbox sync` during a session) and fast-forwards your branch when you
+  haven't committed on it; otherwise it says so, and you rebase onto or merge
+  `host/<branch>`.
+- **Only committed files are there**, plus what `sandbox.copy` lists. Ignored
+  files (`.env`, `.venv`, `node_modules`, build output) are not: install
+  dependencies inside, and expect local configuration to be missing.
+- **ww keeps its own state** for the sandbox's side (`WW_SIDE`); task cards
+  the host hands over are in `$AGBOX_WW_CARDS`, for `ww start --card`.
+
 ## Writing utilities that work in both
 
 - **Run tools directly when they are installed; go through a container only

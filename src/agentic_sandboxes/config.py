@@ -15,7 +15,7 @@ import os
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -33,7 +33,15 @@ INSTANCE_FILES = re.compile(r"agbox-[a-z0-9]{1,16}(\.local)?\.yaml")
 # agbox.yaml's groups, and the settings in each.
 GROUPS: dict[str, tuple[str, ...]] = {
     "agent": ("use", "login", "settings", "mcp", "self_analysis"),
-    "sandbox": ("image", "install", "services", "network", "host_values"),
+    "sandbox": (
+        "image",
+        "install",
+        "services",
+        "network",
+        "host_values",
+        "workspace",
+        "copy",
+    ),
     "security": ("outbound", "host_access", "hidden", "replace"),
 }
 KEYS = (*GROUPS, "auth", "git")
@@ -121,6 +129,11 @@ LOGIN_HOST = "host"
 SSH_APP_LOGIN = "app-login"
 SSH_GATEWAY = "gateway"
 SSH_MODES = (SSH_APP_LOGIN, SSH_GATEWAY)
+# sandbox.workspace: the folder itself mounted (shared), or a clone of its own
+# in a Docker volume that only commits leave (isolated; see workspace.py).
+WORKSPACE_SHARED = "shared"
+WORKSPACE_ISOLATED = "isolated"
+WORKSPACES = (WORKSPACE_SHARED, WORKSPACE_ISOLATED)
 
 TEMPLATE = """\
 # agbox: what the agent's sandbox gets. Only this folder is mounted into it.
@@ -189,6 +202,19 @@ sandbox:
 
   # Or join a whole Docker network (all its containers).
   network:{network}
+
+  # What the agent works in:
+  #   shared: this folder itself, mounted (edits show here as they happen).
+  #   isolated: a clone of this repository of its own, in a Docker volume;
+  #     nothing it writes reaches this folder. Your commits go in at each
+  #     start (`agbox sync` during a session), its commits come out as
+  #     agbox/<branch> branches with `agbox fetch`, or through its pushes.
+  workspace: {workspace}
+
+  # With an isolated workspace: files and folders of this folder git doesn't
+  # hold (a local config, test data) copied into the clone at each start and
+  # with `agbox sync files`; never a hidden one (`replace` shows a stand-in).
+  copy:{copy}
 
 security:
   # Where the sandbox may connect on the internet:
@@ -386,6 +412,8 @@ class Config:
     local_mcp: dict[str, dict[str, dict | None]] = field(default_factory=dict)
     agent_login: str = LOGIN_SANDBOX
     install: list[str] = field(default_factory=list)
+    workspace: str = WORKSPACE_SHARED
+    copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
     self_analysis: bool = True
     # `agbox enable ssh` for this folder (one of SSH_MODES), or None.
     ssh: str | None = None
@@ -976,6 +1004,8 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         local_mcp=local_mcp_,
         agent_login=login,
         install=_str_list(data, "sandbox.install", path),
+        workspace=_choice(data, "sandbox.workspace", WORKSPACES, path),
+        copy=_copy(data, path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         ssh=ssh_mode(root),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
@@ -1005,6 +1035,8 @@ def render(
     agent_mcp: dict[str, Any] | None = None,
     host_access: bool = False,
     self_analysis: bool = True,
+    workspace: str = WORKSPACE_SHARED,
+    copy: list[str] | None = None,
     shared: bool = False,
 ) -> str:
     """agbox.yaml with these values and all the explaining comments. shared:
@@ -1024,6 +1056,8 @@ def render(
             host_values=_block(host_values or {}, 4, "{}"),
             services="[" + ", ".join(scalar(s) for s in services or []) + "]",
             network=f" {scalar(network)}" if network else "",
+            workspace=workspace,
+            copy=_block(copy or [], 4, "[]"),
             hidden="\n".join(f"    - {scalar(p)}" for p in hidden)
             if hidden
             else "    []",
@@ -1844,6 +1878,28 @@ def _str_map(data: dict[str, Any], key: str, path: Path) -> dict[str, str]:
     ):
         raise ConfigError(f"{path}: `{key}` must be a mapping of names to values")
     return {k: str(v) for k, v in value.items()}
+
+
+def _copy(data: dict[str, Any], path: Path) -> list[str]:
+    """sandbox.copy: paths relative to the folder, inside it, each once."""
+    found: list[str] = []
+    for entry in _str_list(data, "sandbox.copy", path):
+        text = entry.strip().rstrip("/")
+        parts = PurePosixPath(text).parts
+        if not text or text.startswith("/") or ".." in parts or "\\" in text:
+            raise ConfigError(
+                f"{path}: `sandbox.copy`: {entry!r} must be a path inside the "
+                "folder, relative to it (no leading /, no ..)"
+            )
+        normal = str(PurePosixPath(*parts))
+        if normal in (".", ".git") or normal.startswith(".git/"):
+            raise ConfigError(
+                f"{path}: `sandbox.copy`: {entry!r} would copy the folder or its "
+                "git directory; name the files and folders git doesn't hold"
+            )
+        if normal not in found:
+            found.append(normal)
+    return found
 
 
 def _str_list(data: dict[str, Any], key: str, path: Path) -> list[str]:

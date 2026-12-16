@@ -100,6 +100,8 @@ the top level is refused with what to write instead.
 | `host_values` | `{}` | Values read on your machine at every start, usable in `install` as `$NAME`. |
 | `services` | `[]` | Compose services of the folder the agent may reach by name. |
 | `network` | empty | Or a whole Docker network to join (all its containers). |
+| `workspace` | `shared` | `shared`: the folder itself is mounted. `isolated`: the agent works in a clone of its own in a Docker volume, and only commits leave it (`agbox fetch`); see [isolated-workspace.md](isolated-workspace.md). |
+| `copy` | `[]` | With an isolated workspace: files and folders git doesn't hold, copied into the clone at each start and with `agbox sync files`; never a hidden one. |
 
 ### security
 

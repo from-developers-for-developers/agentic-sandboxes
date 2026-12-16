@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-16
+
+- Added: `sandbox.workspace: isolated` gives the agent a clone of the repository of its own, in a Docker volume at the folder's path, instead of mounting the folder: nothing it writes reaches your machine but the commits you fetch. Your branches and tags go in at every start and with `agbox sync` (as `host/<branch>`; the branch checked out where agbox started is the agent's, fast-forwarded when it hasn't committed on it), `sandbox.copy` brings files git doesn't hold, and `agbox fetch` brings its branches out as `refs/remotes/agbox/<branch>` only, from a git bundle with every object checked. The git work in the volume runs in a helper container with no network. A project that runs ww gets a ww side of its own (`WW_SIDE`), its ww state kept on your machine for `ww peer add`, and a read-only folder for `ww peer send`'s task cards. `agbox reset --all` removes the clone. See documentation/isolated-workspace.md.
+
 ## 2026-12-15
 
 - Added: `/agbox-security-check`, a skill only you start, has the agent check from inside that its sandbox holds (no capabilities or sudo, no Docker socket, no host mounts beyond the folder, read-only settings and git hooks, the proxy's tokens out of reach, the firewall, no connection past the proxy or to your machine) and list the secrets still readable in the sandbox (unhidden `.env` and key files, API and private keys in files, git history, environment variables, its own login, MCP servers' settings, SSH agent keys) by place and kind, never their value, with what to hide or rotate. It only looks: it writes nothing outside `/tmp`, uses nothing it finds and tries no exploit. See documentation/configuration.md.

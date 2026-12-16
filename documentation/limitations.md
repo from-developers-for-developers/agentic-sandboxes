@@ -59,7 +59,15 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   and is shown and asked about again before it is built.
 - **The folder is writable.** The agent can change or delete any file in it,
   including uncommitted work and git history it can rewrite. Commit and push
-  often; git is the recovery path.
+  often; git is the recovery path. With `sandbox.workspace: isolated` the
+  folder is not mounted: the agent writes its own clone, and only the commits
+  you fetch reach your repository, as `agbox/<branch>`.
+- **A shared folder is something your machine runs.** Whatever the agent
+  writes in a shared folder may run on your machine later: git's hooks and
+  config (guarded, see below), but also a `Makefile`, `package.json` scripts,
+  `.envrc`, an editor's tasks, or a tool's state such as ww's `.ww`. Review
+  before running anything there, or use an isolated workspace, where these
+  arrive only in commits you choose to check out.
 - **A hidden file is hidden from the moment it matches.** A secret file with a
   name no pattern matches is visible: keep secrets in one hidden folder
   (`secrets/`) and point your app at it. Matches are looked up when the
@@ -105,7 +113,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   points, so `git status` in the folder itself runs them). The first start
   with this check takes what git runs then as yours. Hook managers whose
   hook code lives in the working tree (husky, pre-commit, lefthook) run
-  whatever the agent changed there.
+  whatever the agent changed there. None of this applies to an isolated
+  workspace, whose git directory is the clone's own and never this
+  machine's.
 - **Paths of yours in the folder are mounted as they are at start.** agbox
   refuses a `replace` source or `.git` part in the folder that is a link, but Docker follows links when it mounts, so an agent still running in
   another sandbox of the same folder could swap one for a link in the moment
@@ -243,6 +253,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   the sandbox.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
+- An isolated workspace sends whole bundles: every start bundles all your
+  branches, and `agbox fetch` all the sandbox's, however little changed. Fine
+  for source repositories; slow for very large ones. Submodules and Git LFS
+  files are not set up in the clone (the agent can fetch them where the
+  outbound list allows), your `.git/hooks` are not copied into it, and a
+  hidden path git doesn't hold appears there as an empty file or folder.
 
 ## Platforms
 
