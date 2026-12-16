@@ -1,0 +1,416 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""An isolated workspace: the agent's own clone of the folder's repository.
+
+With `sandbox.workspace: isolated` the folder is not mounted at all. The agent
+works in a clone of its repository kept in a Docker volume, mounted at the
+folder's own path. Nothing it writes there reaches this machine: not its
+files, not its git config or hooks. Only commits cross, as git bundles:
+
+- yours go in at every start and with `agbox sync`: a bundle of your branches
+  and tags, fetched into the clone as `host/<branch>`; the branch checked out
+  where agbox started is the agent's too, brought up to date when it can be
+  without touching the agent's work;
+- the agent's come out with `agbox fetch`: a bundle of its branches, fetched
+  here as `refs/remotes/agbox/<branch>` (never your own branches or tags),
+  every object checked by git as it arrives.
+
+The git work inside the volume runs in a helper container (`docker.py`,
+`assets/workspace.sh`) with no network, as the agent's user; this module
+prepares what goes in, checks what comes out, and owns the names and paths.
+
+A project that uses ww keeps the sandbox's ww state outside the clone, in a
+folder of this machine that ww here reads as a peer (`ww peer add`), and
+receives task cards (`ww peer send`) in a folder mounted read-only.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import shutil
+import stat
+import subprocess
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import gitrepos, hidden
+from .config import Config, ConfigError, data_dir, replacements
+from .errors import AgboxError
+
+# Where the helper container finds what goes in and leaves what comes out.
+HELPER_DIR = "/run/agbox-workspace"
+HELPER_IN = f"{HELPER_DIR}/in"
+HELPER_OUT = f"{HELPER_DIR}/out"
+HELPER_SCRIPT = f"{HELPER_DIR}/workspace.sh"
+# The helper's actions (assets/workspace.sh).
+START = "start"
+SYNC_GIT = "sync-git"
+SYNC_FILES = "sync-files"
+EXPORT = "export"
+
+INBOUND_BUNDLE = "host.bundle"
+OUTBOUND_BUNDLE = "sandbox.bundle"
+REMOTES_FILE = "remotes"
+BRANCH_FILE = "branch"
+HEAD_FILE = "head"
+COPY_DIR = "copy"
+COPY_LIST = "copy-list"
+MOUNTPOINTS_FILE = "mountpoints"
+REPORT_FILE = "report"
+# What `agbox fetch` takes from the sandbox: its branches, as agbox/<branch>.
+SANDBOX_NAMESPACE = "agbox"
+FETCH_REFSPEC = f"+refs/heads/*:refs/remotes/{SANDBOX_NAMESPACE}/*"
+# Big enough for any source repository; a bundle larger than this is refused
+# rather than fetched.
+MAX_BUNDLE_BYTES = 4 * 2**30
+MAX_REPORT_BYTES = 64 * 1024
+
+# Inside the sandbox: where ww's task cards for it are.
+WW_CARDS_TARGET = "/run/agbox/ww-cards"
+WW_FILES = ("ww.yaml", "ww.json")
+
+
+def isolated(config: Config) -> bool:
+    return config.workspace == "isolated"
+
+
+def volume_name(config: Config) -> str:
+    """The Docker volume that holds the clone: one per folder, whichever agent
+    runs, made by the helper before the sandbox starts."""
+    return f"agbox-{config.folder_id}_workspace"
+
+
+def folder(config: Config) -> Path:
+    """What the workspace keeps on this machine for the folder: the
+    sandbox's ww state and its task cards. Kept with agbox's data, not its
+    cache, since `agbox reset` without --all must keep it."""
+    return data_dir() / "workspaces" / config.state_dir.name
+
+
+def transfer_dir(config: Config) -> Path:
+    """The bundles and files of one helper run, and its report."""
+    return config.state_dir / "workspace"
+
+
+def ww_used(config: Config) -> bool:
+    """Whether the project runs ww: it commits ww's settings."""
+    return any((config.root / name).is_file() for name in WW_FILES)
+
+
+def ww_side(config: Config) -> str:
+    """The sandbox's side id for ww (WW_SIDE): `agbox:` and the folder's
+    Docker name, within ww's 64 characters."""
+    name, _, digest = config.folder_id.rpartition("-")
+    return f"agbox:{name[: 64 - len('agbox:') - len(digest) - 1]}-{digest}"
+
+
+def ww_store(config: Config) -> Path:
+    """The sandbox's ww state, mounted as the clone's `.ww`."""
+    return folder(config) / "ww"
+
+
+def ww_cards(config: Config) -> Path:
+    """Where `ww peer send` writes task cards for the sandbox."""
+    return folder(config) / "ww-cards"
+
+
+def ww_peer_command(config: Config) -> str:
+    """The command that lets ww here read the sandbox's ww state."""
+    return shlex.join(
+        [
+            "ww",
+            "peer",
+            "add",
+            ww_side(config),
+            str(ww_store(config)),
+            "--cards",
+            str(ww_cards(config)),
+        ]
+    )
+
+
+def make_folders(config: Config) -> None:
+    """The ww folders the sandbox mounts: they must exist before it starts,
+    and be private (the state holds the agent's task records)."""
+    if not ww_used(config):
+        return
+    for path in (folder(config), ww_store(config), ww_cards(config)):
+        if path.is_symlink():
+            raise ConfigError(f"{path} is a symbolic link; remove it and start again")
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+@dataclass(frozen=True)
+class Inbound:
+    """What a start or `agbox sync` sends in."""
+
+    branch: str | None  # checked out where agbox started (None: detached)
+    head: str  # the commit checked out there
+    remotes: list[tuple[str, str]]  # the remotes the clone gets, (name, URL)
+    skipped: list[str]  # remotes left out, and why
+    copied: list[str]  # sandbox.copy entries found, relative paths
+
+
+def check_repository(config: Config) -> None:
+    """The folder must be the top of a git repository with a commit: the
+    clone is made from it."""
+    top = _git(config.root, "rev-parse", "--show-toplevel")
+    if top is None:
+        raise AgboxError(
+            "`sandbox.workspace: isolated` needs the folder to be a git "
+            f"repository; {config.root} is not one (git init, commit, then start)"
+        )
+    if Path(top).resolve() != config.root.resolve():
+        raise AgboxError(
+            "`sandbox.workspace: isolated` clones the repository the folder is "
+            f"the top of; {config.root} is inside {top}: set the sandbox up there"
+        )
+    if _git(config.root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        raise AgboxError(
+            "`sandbox.workspace: isolated` needs a commit to clone; commit "
+            "something first"
+        )
+
+
+def checked_out(config: Config, start: Path) -> tuple[str | None, str]:
+    """(branch, commit) checked out where agbox started: a worktree of the
+    folder's repository has its own; anywhere else, the folder's."""
+    where = config.root
+    if start.resolve() != config.root.resolve():
+        own = _git(
+            config.root, "rev-parse", "--path-format=absolute", "--git-common-dir"
+        )
+        theirs = _git(start, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        if own is not None and theirs is not None and Path(own) == Path(theirs):
+            where = start
+    branch = _git(where, "symbolic-ref", "--quiet", "--short", "HEAD")
+    head = _git(where, "rev-parse", "--verify", "--quiet", "HEAD")
+    if head is None:
+        raise AgboxError(f"{where} has no commit checked out to start from")
+    return branch or None, head
+
+
+def prepare_inbound(config: Config, start: Path, git: bool, files: bool) -> Inbound:
+    """Write what the helper takes in: with `git`, a bundle of your branches
+    and tags, the remotes and the branch checked out where agbox started;
+    with `files`, the sandbox.copy entries. Returns what it wrote."""
+    inbound = _fresh(transfer_dir(config) / "in")
+    _fresh(transfer_dir(config) / "out")
+    branch, head = checked_out(config, start)
+    remotes: list[tuple[str, str]] = []
+    skipped: list[str] = []
+    if git:
+        bundle = inbound / INBOUND_BUNDLE
+        if (
+            _git(
+                config.root,
+                "bundle",
+                "create",
+                "--quiet",
+                str(bundle),
+                "--branches",
+                "--tags",
+            )
+            is None
+        ):
+            raise AgboxError(
+                f"could not bundle {config.root}'s branches for the sandbox; "
+                "see `git bundle create` there"
+            )
+        for remote in gitrepos.read(config.root):
+            if remote.secret:
+                skipped.append(
+                    f"{remote.name}: its URL holds a password or token, which "
+                    "the sandbox must not get"
+                )
+            elif "\n" in remote.url or "\n" in remote.name:
+                skipped.append(f"{remote.name}: its URL spans lines")
+            else:
+                remotes.append((remote.name, remote.url))
+        _write(inbound / REMOTES_FILE, "".join(f"{n} {u}\n" for n, u in remotes))
+        _write(inbound / BRANCH_FILE, f"{branch}\n" if branch else "")
+        _write(inbound / HEAD_FILE, f"{head}\n")
+        _write(
+            inbound / MOUNTPOINTS_FILE, "".join(f"{p}\n" for p in mountpoints(config))
+        )
+    copied: list[str] = []
+    if files:
+        copied = _copy_in(config, inbound / COPY_DIR)
+        _write(inbound / COPY_LIST, "".join(f"{entry}\n" for entry in copied))
+    return Inbound(branch, head, remotes, skipped, copied)
+
+
+def mountpoints(config: Config) -> list[str]:
+    """The paths the sandbox mounts over in the clone (hidden and replaced
+    ones), relative: Docker makes those it doesn't find there as root's, and
+    the helper gives them to the agent's user, so git can write there later."""
+    files, dirs = hidden.resolve(config.root, config.hidden)
+    found = {
+        str(path.relative_to(config.root))
+        for path in (*files, *dirs, *replacements(config))
+        if config.root in path.parents
+    }
+    return sorted(p for p in found if "\n" not in p)
+
+
+def _copy_in(config: Config, target: Path) -> list[str]:
+    """Copy sandbox.copy's files and folders under `target`: regular files
+    only (no links), nothing `hidden` matches, nothing `replace` shows a
+    stand-in for. Returns the entries found."""
+    if not config.copy:
+        return []
+    files, dirs = hidden.resolve(config.root, config.hidden)
+    covered_files = set(files) | set(replacements(config))
+    covered_dirs = set(dirs)
+
+    def is_covered(path: Path) -> bool:
+        return path in covered_files or any(
+            d == path or d in path.parents for d in covered_dirs
+        )
+
+    found = []
+    for entry in config.copy:
+        source = config.root / entry
+        if not os.path.lexists(source):
+            continue
+        _no_link_on_the_way(config.root, source, entry)
+        if is_covered(source):
+            raise ConfigError(
+                f"`sandbox.copy`: {entry} is hidden from the agent; show a stand-in "
+                "with `security.replace` instead"
+            )
+        if source.is_dir():
+            for dirpath, dirnames, filenames in os.walk(source):
+                here = Path(dirpath)
+                dirnames[:] = [
+                    d
+                    for d in dirnames
+                    if not (here / d).is_symlink() and not is_covered(here / d)
+                ]
+                for name in filenames:
+                    path = here / name
+                    if path.is_symlink() or is_covered(path) or not path.is_file():
+                        continue
+                    _copy_file(path, target / path.relative_to(config.root))
+        elif source.is_file():
+            _copy_file(source, target / entry)
+        else:
+            continue
+        found.append(entry)
+    return found
+
+
+def _no_link_on_the_way(root: Path, path: Path, entry: str) -> None:
+    for step in (path, *path.parents):
+        if step == root:
+            return
+        if step.is_symlink():
+            raise ConfigError(
+                f"`sandbox.copy`: {entry} goes through a symbolic link "
+                f"({step.relative_to(root)}); name the real file or folder"
+            )
+
+
+def _copy_file(source: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    with os.fdopen(descriptor, "rb") as reading, target.open("xb") as writing:
+        shutil.copyfileobj(reading, writing)
+    shutil.copymode(source, target)
+
+
+def report(config: Config) -> list[str]:
+    """The lines the helper reported, read without following a link. They
+    come from the agent's repository (branch names): print them with
+    approval.shown."""
+    path = transfer_dir(config) / "out" / REPORT_FILE
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise AgboxError(f"could not read the sandbox's report ({error})") from None
+    with os.fdopen(descriptor, "rb") as reading:
+        if not stat.S_ISREG(os.fstat(reading.fileno()).st_mode):
+            raise AgboxError(f"{path} is not a file; agbox reads only a file there")
+        data = reading.read(MAX_REPORT_BYTES + 1)
+    lines = data[:MAX_REPORT_BYTES].decode("utf-8", "replace").splitlines()
+    return [line for line in lines if line.strip()]
+
+
+def outbound_bundle(config: Config) -> Path | None:
+    """The agent's branches as the helper bundled them, checked to be a
+    plain file of a sensible size; None when it had none to bundle. Read
+    after the helper has exited: nothing else writes its folder."""
+    path = transfer_dir(config) / "out" / OUTBOUND_BUNDLE
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if not stat.S_ISREG(found.st_mode):
+        raise AgboxError(f"{path} is not a file; agbox fetches only from a file")
+    if found.st_size > MAX_BUNDLE_BYTES:
+        raise AgboxError(
+            f"the sandbox's branches came to {found.st_size // 2**20} MiB, more "
+            f"than the {MAX_BUNDLE_BYTES // 2**30} GiB agbox fetches; push them "
+            "instead, or remove what makes them that big"
+        )
+    return path
+
+
+def fetch(config: Config, bundle: Path, prune: bool) -> str:
+    """Fetch the agent's branches from `bundle` into the folder's repository,
+    as refs/remotes/agbox/<branch>: no tags, no submodules, every object
+    checked. Returns git's account of what changed."""
+    args = [
+        "-c",
+        "transfer.fsckObjects=true",
+        "-c",
+        "fetch.fsckObjects=true",
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "--no-write-fetch-head",
+        *(["--prune"] if prune else []),
+        str(bundle),
+        FETCH_REFSPEC,
+    ]
+    result = _run_git(config.root, args)
+    if result.returncode != 0:
+        raise AgboxError(
+            "fetching the sandbox's branches failed: "
+            + (result.stderr.strip() or f"git exited with {result.returncode}")
+        )
+    return result.stderr.strip()
+
+
+def _fresh(path: Path) -> Path:
+    """An empty folder at `path`, made anew: never one reached through a link."""
+    if path.is_symlink():
+        raise ConfigError(f"{path} is a symbolic link; remove it and start again")
+    shutil.rmtree(path, ignore_errors=True)
+    path.mkdir(mode=0o700, parents=True)
+    return path
+
+
+def _write(path: Path, text: str) -> None:
+    with path.open("x", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def _git(where: Path, *args: str) -> str | None:
+    result = _run_git(where, list(args))
+    return result.stdout.strip() if result.returncode == 0 else None
+
+
+def _run_git(where: Path, args: Iterable[str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            ["git", "-C", str(where), *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError as error:
+        raise AgboxError(f"git is needed for an isolated workspace ({error})") from None

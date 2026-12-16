@@ -21,6 +21,7 @@ from .. import (
 from .. import config as cfg
 from ..errors import AgboxError
 from . import auth, domains, initialization, sandbox, ssh, sshconnect, token
+from . import workspace as workspace_cli
 from .parser import build_parser, split_passthrough
 
 
@@ -40,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     start = Path(args.directory) if args.directory else Path.cwd()
     if not start.is_dir():
         parser.error(f"-C {args.directory}: no such folder")
+    workspace_cli.started_in = start.resolve()
     try:
         if args.command == "ssh-connect":  # stdout is the SSH connection
             return sshconnect.command(args.name)
@@ -101,6 +103,10 @@ def main(argv: list[str] | None = None) -> int:
             return domains.blocked(config)
         if args.command == "reset":
             return sandbox.reset(config, args.everything, args.yes)
+        if args.command == "fetch":
+            return workspace_cli.fetch(config, args.prune)
+        if args.command == "sync":
+            return workspace_cli.sync(config, args.what)
         if args.command == "enable":
             return ssh.enable(config, args.ssh_mode, terminal)
         if args.command == "disable":

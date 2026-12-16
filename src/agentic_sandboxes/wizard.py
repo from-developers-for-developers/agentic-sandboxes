@@ -142,8 +142,9 @@ class Answers:
     access: dict[str, str] = field(default_factory=dict)
     # Run again: what no step asks about, kept as it was (agent.settings,
     # agent.mcp, agent.self_analysis, sandbox.install, sandbox.host_values,
-    # security.host_access, security.replace), and agbox.local.yaml's
-    # agent.mcp and `compose:` as written.
+    # sandbox.workspace, sandbox.copy, security.host_access,
+    # security.replace), and agbox.local.yaml's agent.mcp and `compose:` as
+    # written.
     kept: dict[str, Any] = field(default_factory=dict)
     compose: str | None = None
     local_mcp: dict[str, Any] = field(default_factory=dict)
@@ -956,6 +957,8 @@ def current(config: Config) -> Answers:
             "host_values": dict(config.host_values),
             "host_access": config.host_access,
             "replace": dict(config.replace),
+            "workspace": config.workspace,
+            "copy": list(config.copy),
         },
         compose=compose_section(config.texts.get(OVERRIDE_NAME)),
         local_mcp=config.local_mcp,

@@ -44,6 +44,7 @@ All under `src/agentic_sandboxes/`:
 | `proposal.py` | What the agent proposes for its sandbox: the writable proposal folder in the folder's state, reading it without following links, the allowlist (`install`, `image`, `services`, `domains`, each with a reason), editing `agbox.yaml`'s text with its comments kept (checked: the result means the old settings plus the proposal, nothing else), approving the new text when the old one was approved, and undoing it when the sandbox won't start. `cli/proposals.py` asks you; `cli/sandbox.py` starts the agent again to verify. |
 | `hiddenguard.py` | Hidden files stay hidden when moved: the device and inode of everything covered, kept in the approval store per folder; one moved where nothing covers it stops the next start. |
 | `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
+| `workspace.py` | An isolated workspace (`sandbox.workspace: isolated`): the clone's volume, what goes into it (a bundle of your branches and tags, your remotes, the branch checked out where agbox started, `sandbox.copy`), what comes out (`agbox fetch`: a bundle fetched as `refs/remotes/agbox/*`, read without following links, size-capped, objects checked), and ww's side for the sandbox (its state and task-card folders, `WW_SIDE`). The git work in the volume is `assets/workspace.sh`, run by `cli/workspace.py` in a helper container with no network. |
 | `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
 | `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings and MCP servers (mounted, not in the image), the git identity. |
 | `docker.py` | Talking to Docker: the base image (including `sandbox.image: service:…`), networks, the services network, running containers, exposure warnings, and Docker Desktop's (file sharing that holds your home folder, an old build). |
@@ -91,7 +92,12 @@ All under `src/agentic_sandboxes/`:
    more than 6 months old.
    With `agent.login: host`, it loads the stored token (none: the
    start is refused) and writes it to the state folder for the mount.
-7. Runs the container. Its entrypoint starts as root, sets the firewall rules
+7. With `sandbox.workspace: isolated`, makes or brings up to date the
+   agent's clone in its volume (`cli.workspace.fill`): a helper container
+   with no network takes your branches in and follows your branch; the
+   compose file then mounts the volume at the folder's path instead of the
+   folder, and none of the folder's git directories or settings files.
+8. Runs the container. Its entrypoint starts as root, sets the firewall rules
    (host, the gateway of every network joined, as agbox read them on the host
    (`AGBOX_GATEWAYS`), and the local network blocked; with `security.outbound: strict`,
    only the proxy's user may leave), with `agent.login: host` closes
@@ -106,11 +112,11 @@ All under `src/agentic_sandboxes/`:
    (signal 29, which Compose can forward from macOS's SIGINFO), passes on
    `docker stop` (TERM) and a closed terminal (HUP), and exits with the
    agent's status.
-8. When the session ends (also after `agbox bash`), reports what git in the
+9. When the session ends (also after `agbox bash`), reports what git in the
    folder would now run that you have not approved (`gitguard.report`), and
    removes the token's copy from the state folder once no sandbox of the
    folder runs.
-9. Offers the proposal the agent left, if any (`cli.proposals.offer`; also
+10. Offers the proposal the agent left, if any (`cli.proposals.offer`; also
    before a start, for one left without a terminal): refused or shown and
    asked about, applied on a yes, and cleared either way. After one is
    applied to the agent's own start, it starts again from step 1 to verify,

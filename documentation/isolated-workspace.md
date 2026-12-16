@@ -1,0 +1,117 @@
+# An isolated workspace
+
+By default the sandbox mounts the folder itself (`sandbox.workspace: shared`):
+the agent's edits show on your machine as they happen. That also means
+anything it writes there is something your machine may later run: git's
+hooks and config, a `Makefile`, a hook manager's files, a tool's state. agbox
+guards the git part (read-only hooks and config, checks before and after a
+session), but it cannot make a shared folder fully safe.
+
+With `sandbox.workspace: isolated` the folder is not mounted at all. The
+agent works in a clone of the repository of its own, and **only commits
+leave it**, when you fetch them. If you already work through commits,
+branches and pull requests, this costs you nothing and removes the whole
+class of "the agent left something my machine runs".
+
+```yaml
+sandbox:
+  workspace: isolated
+  copy: [config/local.yml]   # files git doesn't hold that the agent needs
+```
+
+## How it works
+
+- **The clone** lives in a Docker volume (`agbox-<folder>_workspace`),
+  mounted at the folder's own path, so paths look the same as on your
+  machine. It persists between sessions: uncommitted work, installed
+  dependencies and caches stay. Only `agbox reset --all` removes it.
+- **At every start** agbox bundles your branches and tags with git on your
+  machine and takes them into the clone as `host/<branch>`. The branch
+  checked out where you started agbox (the folder's, or a worktree's) is the
+  agent's branch:
+  - new to the clone: made from yours and checked out;
+  - the agent hasn't committed on it: fast-forwarded to yours;
+  - both of you committed: left as it is, and the agent is told to rebase
+    onto or merge `host/<branch>`;
+  - the agent has uncommitted work on another branch: it stays there, and
+    agbox says so.
+  The clone's remotes get your remotes' URLs, so pushing works as configured
+  in `git.access`; a remote whose URL holds a password or token is left out.
+- **`sandbox.copy`** names files and folders git doesn't hold that the agent
+  needs (a local configuration, test data). They are copied in at every
+  start, replacing what the agent changed there. Links are not copied, and
+  an entry `security.hidden` matches is refused: show a stand-in with
+  `security.replace` instead, which works as in a shared folder.
+- **The git work in the volume** runs in a short-lived helper container of
+  the sandbox's image, with no network, every capability dropped but what
+  handing a new volume to the agent's user takes, no new privileges, and no
+  hook or fsmonitor of the clone run. Your machine only ever runs git on its
+  own repository.
+
+## Getting the agent's work
+
+```sh
+agbox fetch            # the sandbox's branches, as agbox/<branch> here
+git log agbox/feature/foo-123
+git diff dev...agbox/feature/foo-123
+git switch -c feature/foo-123 agbox/feature/foo-123   # take it as yours
+```
+
+`agbox fetch` has the helper bundle the clone's branches and fetches the
+bundle into your repository with `+refs/heads/*:refs/remotes/agbox/*`:
+
+- only `refs/remotes/agbox/*` is written: never your branches, `origin/*` or
+  tags; a branch the agent named `dev` arrives as `agbox/dev`;
+- every object is checked as it arrives (`transfer.fsckObjects`);
+- a bundle carries no config, hooks or files, and nothing is checked out:
+  the agent's files reach your working tree only when you switch to or merge
+  one of its branches, which is when you review them, as any pull request;
+- the bundle is read without following a link, and refused above 4 GiB;
+- `--prune` also drops `agbox/<branch>` for branches the sandbox deleted.
+
+It works whether or not a session runs. Uncommitted changes in the sandbox
+are not fetched; `agbox fetch` says how many there are. The agent can also
+push its branches itself, where `git.access` lets it.
+
+## Giving the agent your newer work
+
+```sh
+agbox sync             # your commits and sandbox.copy, now
+agbox sync git         # only your commits
+agbox sync files       # only sandbox.copy
+```
+
+During a session the agent's checkout is never touched: your new commits
+wait at `host/<branch>` for it, and a branch it doesn't have checked out is
+fast-forwarded when it can be. Uncommitted changes on your machine never
+reach the sandbox: commit them first.
+
+## With ww
+
+When the project runs ww (it commits `ww.yaml` or `ww.json`), the sandbox is
+a ww side of its own (`WW_SIDE=agbox:<folder>`):
+
+- its ww state is the clone's `.ww`, kept on your machine in
+  `~/.local/share/agbox/workspaces/<id>/ww`, which ww here reads as a peer
+  and never runs anything from;
+- `ww peer send TASK agbox:<folder>` hands it a task: the card lands in a
+  folder mounted read-only at `$AGBOX_WW_CARDS`, where the agent starts it
+  with `ww start --card`;
+- `ww adopt` takes a sandbox task over here, at a commit of its branch you
+  reviewed; ww's `branch_sources: ["agbox", "origin"]` (ww/git, in
+  `ww.json`) lets ww find the branch as `agbox/<branch>`.
+
+The first isolated start prints the `ww peer add` command to run once. If the
+folder was shared with a sandbox before, run `ww peer isolate` once: it marks
+the runs that were open then as untrusted.
+
+## What it doesn't change
+
+- **History is the same.** The clone holds your branches' whole history; a
+  secret committed once is readable there, as in a shared folder.
+- **Hidden paths** still read as empty in the clone, for files git holds.
+- **Commits you merge are code you run.** Review the agent's branches as you
+  would anyone's before running them.
+
+See [limitations.md](limitations.md) for what an isolated workspace does not
+do yet.
