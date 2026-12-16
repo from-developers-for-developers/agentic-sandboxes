@@ -47,6 +47,11 @@ cd "$dir"
 g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 report() { printf '%s\n' "$*" >>"$out/report"; }
 has() { g rev-parse --quiet --verify "$1" >/dev/null 2>&1; }
+# Checked out in a worktree of the clone other than this one: never moved.
+elsewhere() {
+  g worktree list --porcelain | sed -n 's#^branch refs/heads/##p' | sed 1d |
+    grep -qxF -- "$1"
+}
 clean() { [ -z "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]; }
 
 take_in() {
@@ -82,7 +87,9 @@ take_in() {
     elif [ "$(g rev-parse "refs/heads/$branch")" = "$(g rev-parse "$theirs")" ]; then
       :
     elif g merge-base --is-ancestor "refs/heads/$branch" "$theirs"; then
-      if [ "$current" != "$branch" ]; then
+      if elsewhere "$branch"; then
+        report "$branch: your newer commits are at host/$branch; it is checked out in another worktree of the sandbox's"
+      elif [ "$current" != "$branch" ]; then
         g update-ref "refs/heads/$branch" "$theirs" "$(g rev-parse "refs/heads/$branch")"
         report "$branch: brought up to date with yours"
       elif [ "$1" = start ] && clean; then
@@ -95,6 +102,39 @@ take_in() {
       report "$branch: you and the agent both committed; yours are at host/$branch, for the agent to rebase onto or merge"
     fi
   fi
+
+  # Your other branches, so the agent can start from them (a workflow
+  # branching from dev): made here, and fast-forwarded while the agent hasn't
+  # committed on them and no worktree has them checked out. One the agent
+  # committed on is its own, and left alone.
+  made=0
+  moved=0
+  set -f
+  for other in $(g for-each-ref --format='%(refname:strip=3)' refs/remotes/host/); do
+    theirs="refs/remotes/host/$other"
+    if [ "$other" = HEAD ] || [ "$other" = "$branch" ]; then
+      continue
+    elif ! has "refs/heads/$other"; then
+      # A new clone's unborn HEAD names a branch: made by the checkout below.
+      if [ "$born" = no ] && [ "$other" = "$current" ]; then
+        continue
+      fi
+      g update-ref "refs/heads/$other" "$theirs" ""
+      made=$((made + 1))
+    elif [ "$other" = "$current" ] || elsewhere "$other"; then
+      continue
+    else
+      mine=$(g rev-parse "refs/heads/$other")
+      if [ "$mine" != "$(g rev-parse "$theirs")" ] &&
+        g merge-base --is-ancestor "$mine" "$theirs"; then
+        g update-ref "refs/heads/$other" "$theirs" "$mine"
+        moved=$((moved + 1))
+      fi
+    fi
+  done
+  set +f
+  [ "$made" = 0 ] || report "made $made of your branches in the sandbox"
+  [ "$moved" = 0 ] || report "brought $moved of your branches up to date"
 
   [ "$1" = start ] || return 0
   if [ "$born" = no ]; then
@@ -138,11 +178,24 @@ export_out() {
     on=$(g symbolic-ref --quiet --short HEAD 2>/dev/null || echo "a detached HEAD")
     report "$changed uncommitted change(s) on $on stay in the sandbox: only commits come out"
   fi
-  if [ -z "$(g for-each-ref --count=1 refs/heads)" ]; then
-    report "the sandbox has no branches to fetch"
+  # Only what differs from yours: a branch the agent committed on or made.
+  # Your own branches, as the sandbox took them in, stay out.
+  set -f
+  refs=""
+  for name in $(g for-each-ref --format='%(refname:strip=2)' refs/heads/); do
+    if ! has "refs/remotes/host/$name" ||
+      [ "$(g rev-parse "refs/heads/$name")" != "$(g rev-parse "refs/remotes/host/$name")" ]; then
+      refs="$refs refs/heads/$name"
+    fi
+  done
+  if [ -z "$refs" ]; then
+    set +f
+    report "the sandbox has no commits of its own to fetch"
     return 0
   fi
-  g bundle create --quiet "$out/sandbox.bundle" --branches
+  # shellcheck disable=SC2086 # one word per ref; globbing is off
+  g bundle create --quiet "$out/sandbox.bundle" $refs
+  set +f
 }
 
 case "$action" in

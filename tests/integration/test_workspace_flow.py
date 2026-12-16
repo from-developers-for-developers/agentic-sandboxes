@@ -97,7 +97,11 @@ def fetch(config: cfg.Config, clone: Path, prune: bool = False) -> str | None:
     workspace.prepare_inbound(config, config.root, git=False, files=False)
     helper(config, clone, workspace.EXPORT)
     bundle = workspace.outbound_bundle(config)
-    return None if bundle is None else workspace.fetch(config, bundle, prune)
+    if bundle is None:  # as `agbox fetch` does
+        if prune:
+            workspace.drop_fetched(config)
+        return None
+    return workspace.fetch(config, bundle, prune)
 
 
 def test_the_clone_starts_on_your_branch_with_your_remotes(
@@ -330,6 +334,7 @@ def test_an_oversized_bundle_is_refused(
     config = settings(host)
     clone = tmp_path / "clone"
     start(config, clone)
+    agent_commits(clone, "b.txt", "agent\n")
     workspace.prepare_inbound(config, host, git=False, files=False)
     helper(config, clone, workspace.EXPORT)
     monkeypatch.setattr(workspace, "MAX_BUNDLE_BYTES", 10)
@@ -345,10 +350,18 @@ def test_prune_removes_branches_the_sandbox_dropped(host: Path, tmp_path: Path) 
     fetch(config, clone)
     assert "refs/remotes/agbox/gone" in git(host, "for-each-ref", "--format=%(refname)")
     git(clone, "branch", "-D", "gone")
+    # Nothing of the sandbox's own is left: no bundle, every agbox/* goes.
+    assert fetch(config, clone, prune=True) is None
+    assert git(host, "for-each-ref", "refs/remotes/agbox") == ""
+    for name in ("kept", "dropped"):
+        git(clone, "switch", "-qc", name, "dev")
+        agent_commits(clone, f"{name}.txt", "agent\n")
+    git(clone, "switch", "-q", "dev")
+    fetch(config, clone)
+    git(clone, "branch", "-D", "dropped")
     fetch(config, clone, prune=True)
-    assert "refs/remotes/agbox/gone" not in git(
-        host, "for-each-ref", "--format=%(refname)"
-    )
+    refs = git(host, "for-each-ref", "--format=%(refname)", "refs/remotes/agbox")
+    assert refs.split() == ["refs/remotes/agbox/kept"]
 
 
 def test_the_helper_script_is_plain_sh() -> None:
@@ -368,3 +381,77 @@ def test_the_paths_mounted_over_are_listed_for_the_helper(host: Path) -> None:
         workspace.transfer_dir(config) / "in" / workspace.MOUNTPOINTS_FILE
     ).read_text()
     assert listed.splitlines() == [".env", "config/.env", "secrets"]
+
+
+def _host_commits(host: Path, branch: str, name: str) -> str:
+    git(host, "switch", "-q", branch)
+    (host / name).write_text("yours\n")
+    git(host, "add", name)
+    git(host, "commit", "-qm", f"yours: {name}")
+    git(host, "switch", "-q", "dev")
+    return git(host, "rev-parse", branch)
+
+
+def test_your_other_branches_are_made_in_the_clone(host: Path, tmp_path: Path) -> None:
+    git(host, "branch", "main")
+    git(host, "branch", "feature/bar")
+    config = settings(host)
+    clone = tmp_path / "clone"
+    lines = start(config, clone)
+    assert "made 2 of your branches in the sandbox" in lines
+    assert git(clone, "symbolic-ref", "--short", "HEAD") == "dev"
+    for name in ("main", "feature/bar"):
+        assert git(clone, "rev-parse", name) == git(host, "rev-parse", name)
+    assert git(clone, "status", "--porcelain") == ""
+
+
+def test_your_other_branches_follow_yours_until_the_agent_commits_on_them(
+    host: Path, tmp_path: Path
+) -> None:
+    git(host, "branch", "main")
+    git(host, "branch", "feature/bar")
+    config = settings(host)
+    clone = tmp_path / "clone"
+    start(config, clone)
+    git(clone, "switch", "-q", "feature/bar")
+    agent_commits(clone, "agent.txt", "agent\n")
+    theirs = git(clone, "rev-parse", "feature/bar")
+    git(clone, "switch", "-q", "dev")
+    newer_main = _host_commits(host, "main", "m.txt")
+    _host_commits(host, "feature/bar", "f.txt")
+
+    lines = start(config, clone, workspace.SYNC_GIT)
+
+    assert "brought 1 of your branches up to date" in lines
+    assert git(clone, "rev-parse", "main") == newer_main
+    assert git(clone, "rev-parse", "feature/bar") == theirs  # the agent's now
+
+
+def test_a_branch_checked_out_in_a_worktree_of_the_clone_is_not_moved(
+    host: Path, tmp_path: Path
+) -> None:
+    git(host, "branch", "main")
+    config = settings(host)
+    clone = tmp_path / "clone"
+    start(config, clone)
+    git(clone, "worktree", "add", "-q", str(tmp_path / "tree"), "main")
+    before = git(clone, "rev-parse", "main")
+    _host_commits(host, "main", "m.txt")
+    start(config, clone, workspace.SYNC_GIT)
+    assert git(clone, "rev-parse", "main") == before
+    assert git(tmp_path / "tree", "status", "--porcelain") == ""
+
+
+def test_your_own_branches_do_not_come_back_as_agbox_branches(
+    host: Path, tmp_path: Path
+) -> None:
+    git(host, "branch", "main")
+    config = settings(host)
+    clone = tmp_path / "clone"
+    start(config, clone)
+    assert fetch(config, clone) is None
+    git(clone, "switch", "-qc", "feature/foo-123")
+    agent_commits(clone, "c.txt", "feature\n")
+    fetch(config, clone)
+    refs = git(host, "for-each-ref", "--format=%(refname)", "refs/remotes/agbox")
+    assert refs.split() == ["refs/remotes/agbox/feature/foo-123"]

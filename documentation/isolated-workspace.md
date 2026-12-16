@@ -35,6 +35,12 @@ sandbox:
     onto or merge `host/<branch>`;
   - the agent has uncommitted work on another branch: it stays there, and
     agbox says so.
+
+  Your other branches are made in the clone too, so the agent can start
+  from them (a workflow that branches from `dev`), and fast-forwarded to
+  yours while the agent hasn't committed on them and no worktree of the
+  clone has them checked out. One the agent committed on is its own, and
+  left alone.
   The clone's remotes get your remotes' URLs, so pushing works as configured
   in `git.access`; a remote whose URL holds a password or token is left out.
 - **`sandbox.copy`** names files and folders git doesn't hold that the agent
@@ -64,6 +70,9 @@ git switch -c feature/foo-123 agbox/feature/foo-123   # take it as yours
 `agbox fetch` has the helper bundle the clone's branches and fetches the
 bundle into your repository with `+refs/heads/*:refs/remotes/agbox/*`:
 
+- only the branches that differ from yours come out: one the agent made or
+  committed on; your own branches, as the clone took them in, don't come
+  back as `agbox/<branch>`;
 - only `refs/remotes/agbox/*` is written: never your branches, `origin/*` or
   tags; a branch the agent named `dev` arrives as `agbox/dev`;
 - every object is checked as it arrives (`transfer.fsckObjects`);
@@ -71,14 +80,16 @@ bundle into your repository with `+refs/heads/*:refs/remotes/agbox/*`:
   the agent's files reach your working tree only when you switch to or merge
   one of its branches, which is when you review them, as any pull request;
 - the bundle is read without following a link, and refused above 4 GiB;
-- `--prune` also drops `agbox/<branch>` for branches the sandbox deleted.
+- `--prune` also drops `agbox/<branch>` for branches the sandbox deleted,
+  or that are yours again (the agent's commits merged in, nothing of its own
+  left on them).
 
 agbox also fetches when a session ends, so `agbox/<branch>` is up to date
 once you are back at your prompt; if that fails, it warns, and `agbox fetch`
 tries again (the commits stay in the clone meanwhile). It never prunes on its
-own. `agbox fetch` works whether or not a session runs. Uncommitted changes in the sandbox
-are not fetched; `agbox fetch` says how many there are. The agent can also
-push its branches itself, where `git.access` lets it.
+own. `agbox fetch` works whether or not a session runs. Uncommitted changes
+in the sandbox are not fetched; `agbox fetch` says how many there are. The
+agent can also push its branches itself, where `git.access` lets it.
 
 ## Giving the agent your newer work
 
