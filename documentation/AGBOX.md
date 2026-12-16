@@ -40,7 +40,8 @@ in a Docker volume, at the same path). In an isolated workspace:
 - **The host's commits are `host/<branch>`.** agbox brings them in at each
   start (`agbox sync` during a session) and fast-forwards your branch when you
   haven't committed on it; otherwise it says so, and you rebase onto or merge
-  `host/<branch>`.
+  `host/<branch>`. The host's other branches are local branches here too
+  (`dev`, `main`), kept up to date until you commit on one.
 - **Only committed files are there**, plus what `sandbox.copy` lists. Ignored
   files (`.env`, `.venv`, `node_modules`, build output) are not: install
   dependencies inside, and expect local configuration to be missing.

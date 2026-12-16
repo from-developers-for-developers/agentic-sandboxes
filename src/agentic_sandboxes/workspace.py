@@ -359,6 +359,25 @@ def outbound_bundle(config: Config) -> Path | None:
     return path
 
 
+def drop_fetched(config: Config) -> list[str]:
+    """`agbox fetch --prune` when the sandbox has nothing of its own: every
+    refs/remotes/agbox/<branch> goes. Returns the branches dropped."""
+    prefix = f"refs/remotes/{SANDBOX_NAMESPACE}/"
+    listed = _run_git(config.root, ["for-each-ref", "--format=%(refname)", prefix])
+    if listed.returncode != 0:
+        raise AgboxError(f"listing {prefix}* failed: {listed.stderr.strip()}")
+    refs = [r for r in listed.stdout.splitlines() if r.startswith(prefix)]
+    if refs:
+        result = _run_git(
+            config.root,
+            ["update-ref", "--stdin"],
+            "".join(f"delete {r}\n" for r in refs),
+        )
+        if result.returncode != 0:
+            raise AgboxError(f"dropping {prefix}* failed: {result.stderr.strip()}")
+    return [r.removeprefix("refs/remotes/") for r in refs]
+
+
 def fetch(config: Config, bundle: Path, prune: bool) -> str:
     """Fetch the agent's branches from `bundle` into the folder's repository,
     as refs/remotes/agbox/<branch>: no tags, no submodules, every object
@@ -404,10 +423,13 @@ def _git(where: Path, *args: str) -> str | None:
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _run_git(where: Path, args: Iterable[str]) -> subprocess.CompletedProcess[str]:
+def _run_git(
+    where: Path, args: Iterable[str], stdin: str | None = None
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
             ["git", "-C", str(where), *args],
+            input=stdin,
             capture_output=True,
             text=True,
             check=False,

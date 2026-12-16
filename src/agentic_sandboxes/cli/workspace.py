@@ -45,8 +45,10 @@ def fetch(config: cfg.Config, prune: bool) -> int:
     workspace.prepare_inbound(config, config.root, git=False, files=False)
     _helper(config, image, workspace.EXPORT)
     bundle = workspace.outbound_bundle(config)
-    if bundle is None:
-        print("agbox: nothing to fetch", file=sys.stderr)
+    if bundle is None:  # the helper said why
+        if prune:
+            for name in workspace.drop_fetched(config):
+                print(f"agbox: - [deleted] {approval.shown(name)}", file=sys.stderr)
         return 0
     try:
         with progress.step("fetching the sandbox's branches"):
