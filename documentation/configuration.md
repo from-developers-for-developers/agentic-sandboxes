@@ -28,6 +28,9 @@ what it proposes from what it found, to take with one key or go through:
 - **services** it may reach: data services (mysql, postgres, redis, …)
   checked; or the whole network;
 - **internet**: strict (only listed domains, recommended) or open;
+- **workspace**, at a git repository's top folder: shared (the folder
+  itself, proposed) or isolated (a clone of its own, where only commits come
+  out; see [isolated-workspace.md](isolated-workspace.md));
 - **git remotes**: each remote with the credential it proposes (see
   [git-and-credentials.md](git-and-credentials.md));
 - **hidden files**: `.env` and the defaults, plus secret-looking files it
