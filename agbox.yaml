@@ -29,6 +29,8 @@ agent:
   self_analysis: true
 
 sandbox:
+  workspace: isolated
+
   # Base image. Empty: a small Debian image with the agent's CLI. Or:
   #   image: python:3.12-slim          an image by name (Debian/Ubuntu or Alpine)
   #   image: ./docker/dev/Dockerfile   your own Dockerfile
