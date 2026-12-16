@@ -11,8 +11,10 @@ import pytest
 import yaml
 
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes import docker, generate, workspace
+from agentic_sandboxes import docker, generate, rules, workspace
 from agentic_sandboxes.agents import CLAUDE
+from agentic_sandboxes.cli import workspace as workspace_cli
+from agentic_sandboxes.errors import AgboxError
 from tests.helpers import edit_config, project, touch
 
 
@@ -198,3 +200,58 @@ def test_spellings_are_not_checked_for_a_clone(root: Path) -> None:
         root, "    - secrets/\n", "    - secrets/\n    - .env.production-long-name\n"
     )
     generate.check_spellings(cfg.load(root))  # no refusal: the volume tells case apart
+
+
+def test_isolated_covers_the_clones_rules_with_this_machines(root: Path) -> None:
+    (root / rules.RULES_NAME).write_text("rules")
+    isolate(root)
+    config, doc = compose(root)
+    path = str(root / rules.RULES_NAME)
+    assert {"type": "bind", "source": path, "target": path, "read_only": True} in (
+        doc["services"]["claude"]["volumes"]
+    )
+    # Docker may have to make it in the clone: the helper hands it over.
+    assert rules.RULES_NAME in workspace.mountpoints(config)
+
+
+def test_a_linked_rules_file_is_neither_mounted_nor_handed_over(root: Path) -> None:
+    outside = root.parent / "elsewhere.md"
+    outside.write_text("theirs")
+    (root / rules.RULES_NAME).symlink_to(outside)
+    isolate(root)
+    config, doc = compose(root)
+    targets = [v["target"] for v in doc["services"]["claude"]["volumes"]]
+    assert str(root / rules.RULES_NAME) not in targets
+    assert rules.RULES_NAME not in workspace.mountpoints(config)
+
+
+def test_a_session_end_fetches_only_for_an_isolated_workspace(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[bool, bool]] = []
+    monkeypatch.setattr(
+        workspace_cli,
+        "fetch",
+        lambda config, prune, hint=True: calls.append((prune, hint)) or 0,
+    )
+    workspace_cli.after_session(cfg.load(root))
+    assert calls == []
+    isolate(root)
+    workspace_cli.after_session(cfg.load(root))
+    # Never pruned: a branch the agent deleted stays here until you prune.
+    assert calls == [(False, False)]
+
+
+def test_a_failed_fetch_at_session_end_only_warns(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def fails(config: cfg.Config, prune: bool, hint: bool = True) -> int:
+        raise AgboxError("the sandbox has no clone yet\x1b[2J")
+
+    monkeypatch.setattr(workspace_cli, "fetch", fails)
+    isolate(root)
+    workspace_cli.after_session(cfg.load(root))
+    err = capsys.readouterr().err
+    assert "were not fetched" in err
+    assert "`agbox fetch` tries again" in err
+    assert "\x1b" not in err

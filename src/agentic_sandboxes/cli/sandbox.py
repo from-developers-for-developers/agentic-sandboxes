@@ -391,6 +391,7 @@ def run(
                 tokens.release()
                 with progress.step("checking what git runs and what is hidden"):
                     gitguard.report(config, approval.store(config), hidden_then)
+                workspace_cli.after_session(config)
             if rounds == ROUNDS:
                 if proposal.pending(config):
                     print(
@@ -572,6 +573,7 @@ def bash(config: cfg.Config, agent: Agent, new: bool) -> int:
         return _exec_bash(config, container_id)
     finally:
         gitguard.report(config, approval.store(config))
+        workspace_cli.after_session(config)
 
 
 def _exec_bash(config: cfg.Config, container_id: str) -> int:
