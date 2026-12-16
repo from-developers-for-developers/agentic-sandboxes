@@ -615,13 +615,10 @@ def compose_yaml(
             )
     # The project's rules for agents: read-only too, so an agent can't rewrite
     # its own; a link is left alone (it could point at a file of the host's).
+    # In an isolated workspace this machine's copy covers the clone's, so a
+    # change reaches the agent only once you take it in here.
     rules = config.root / RULES_NAME
-    if (
-        not isolated
-        and not config.is_global
-        and rules.is_file()
-        and not rules.is_symlink()
-    ):
+    if not config.is_global and rules.is_file() and not rules.is_symlink():
         volumes.append(
             {
                 "type": "bind",

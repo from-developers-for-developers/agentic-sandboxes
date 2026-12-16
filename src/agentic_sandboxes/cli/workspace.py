@@ -5,6 +5,7 @@ to date before a start, `agbox sync` and `agbox fetch` (see workspace.py)."""
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -39,7 +40,7 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     _hint_ww(config)
 
 
-def fetch(config: cfg.Config, prune: bool) -> int:
+def fetch(config: cfg.Config, prune: bool, hint: bool = True) -> int:
     """`agbox fetch`: the agent's branches as agbox/<branch> here."""
     image = _ready(config, "fetch")
     workspace.prepare_inbound(config, config.root, git=False, files=False)
@@ -56,6 +57,8 @@ def fetch(config: cfg.Config, prune: bool) -> int:
     for line in told.splitlines():
         if not line.startswith("From "):
             print(f"agbox: {approval.shown(line.strip())}", file=sys.stderr)
+    if not hint:
+        return 0
     print(
         f"agbox: the sandbox's branches are {workspace.SANDBOX_NAMESPACE}/<branch> "
         "here: `git log`, `git diff` or `git switch -c NAME "
@@ -63,6 +66,23 @@ def fetch(config: cfg.Config, prune: bool) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+def after_session(config: cfg.Config) -> None:
+    """When a session ends: what the agent committed, fetched as
+    agbox/<branch> here, so it is there once you are back at your prompt. A
+    failure only warns: `agbox fetch` tries again, and the commits stay in the
+    clone meanwhile."""
+    if not workspace.isolated(config):
+        return
+    try:
+        fetch(config, prune=False, hint=False)
+    except (AgboxError, OSError, subprocess.SubprocessError) as error:
+        print(
+            "agbox: warning: the sandbox's branches were not fetched "
+            f"({approval.shown(str(error))}); `agbox fetch` tries again",
+            file=sys.stderr,
+        )
 
 
 def sync(config: cfg.Config, what: str) -> int:

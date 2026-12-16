@@ -37,6 +37,7 @@ from pathlib import Path
 from . import gitrepos, hidden
 from .config import Config, ConfigError, data_dir, replacements
 from .errors import AgboxError
+from .rules import RULES_NAME
 
 # Where the helper container finds what goes in and leaves what comes out.
 HELPER_DIR = "/run/agbox-workspace"
@@ -243,13 +244,16 @@ def prepare_inbound(config: Config, start: Path, git: bool, files: bool) -> Inbo
 
 def mountpoints(config: Config) -> list[str]:
     """The paths the sandbox mounts over in the clone (hidden and replaced
-    ones), relative: Docker makes those it doesn't find there as root's, and
-    the helper gives them to the agent's user, so git can write there later."""
+    ones, the rules file), relative: Docker makes those it doesn't find there
+    as root's, and the helper gives them to the agent's user, so git can write
+    there later."""
     files, dirs = hidden.resolve(config.root, config.hidden)
+    rules = config.root / RULES_NAME
+    ruled = not config.is_global and rules.is_file() and not rules.is_symlink()
     found = {
         str(path.relative_to(config.root))
-        for path in (*files, *dirs, *replacements(config))
-        if config.root in path.parents
+        for path in (*files, *dirs, *replacements(config), rules)
+        if config.root in path.parents and (path != rules or ruled)
     }
     return sorted(p for p in found if "\n" not in p)
 
