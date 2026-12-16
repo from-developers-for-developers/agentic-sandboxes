@@ -40,7 +40,7 @@ sandbox:
   install:
     - apt-get update && apt-get install -y python3-pip python3-venv python3-yaml pipx  # scripts/test needs pip and venv, and ww-agentic-workflows installs with pipx; the image has none of them
     - pip3 install --break-system-packages "mypy>=1.11" "pytest>=8.3" "pytest-xdist>=3.6" ruff==0.17.0  # the dev checks pyproject.toml names (ruff, mypy, pytest) are missing
-    - PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install ww-agentic-workflows  # the project's work runs through ww, which is not in the image; this installs the latest release from PyPI
+    - PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install "ww-agentic-workflows==$WW_VERSION"  # the project's work runs through ww, which is not in the image; this installs the latest release from PyPI
 
   # Values read on this machine at every start, usable in `install` as $NAME;
   # the image is rebuilt when one changes, e.g. to match a tool's version:
@@ -48,7 +48,8 @@ sandbox:
   #     NODE_VERSION: node --version
   # The commands run in ~/.config/agbox, not here: don't make them read or run
   # files from this folder, which the agent can change.
-  host_values: {}
+  host_values:
+    WW_VERSION: ww-agentic-workflows --version | awk '{print $2}'
 
   # This folder's compose services the agent may reach by name (e.g. mysql),
   # over a private network. Each one listed becomes part of what the agent
