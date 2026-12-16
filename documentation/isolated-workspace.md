@@ -48,6 +48,10 @@ sandbox:
   start, replacing what the agent changed there. Links are not copied, and
   an entry `security.hidden` matches is refused: show a stand-in with
   `security.replace` instead, which works as in a shared folder.
+- **`AGBOX-RULES.md`** is your machine's, mounted read-only over the
+  clone's, as in a shared folder: the agent can't rewrite the rules its next
+  session reads. A change to them reaches the sandbox once it is in your
+  folder (committed or not), never from the agent's own edits.
 - **The git work in the volume** runs in a short-lived helper container of
   the sandbox's image, with no network, every capability dropped but what
   handing a new volume to the agent's user takes, no new privileges, and no
@@ -80,9 +84,12 @@ bundle into your repository with `+refs/heads/*:refs/remotes/agbox/*`:
   or that are yours again (the agent's commits merged in, nothing of its own
   left on them).
 
-It works whether or not a session runs. Uncommitted changes in the sandbox
-are not fetched; `agbox fetch` says how many there are. The agent can also
-push its branches itself, where `git.access` lets it.
+agbox also fetches when a session ends, so `agbox/<branch>` is up to date
+once you are back at your prompt; if that fails, it warns, and `agbox fetch`
+tries again (the commits stay in the clone meanwhile). It never prunes on its
+own. `agbox fetch` works whether or not a session runs. Uncommitted changes
+in the sandbox are not fetched; `agbox fetch` says how many there are. The
+agent can also push its branches itself, where `git.access` lets it.
 
 ## Giving the agent your newer work
 

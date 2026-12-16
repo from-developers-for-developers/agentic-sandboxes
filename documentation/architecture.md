@@ -96,7 +96,8 @@ All under `src/agentic_sandboxes/`:
    agent's clone in its volume (`cli.workspace.fill`): a helper container
    with no network takes your branches in and follows your branch; the
    compose file then mounts the volume at the folder's path instead of the
-   folder, and none of the folder's git directories or settings files.
+   folder, and none of the folder's git directories or settings files
+   (but `AGBOX-RULES.md`, read-only over the clone's).
 8. Runs the container. Its entrypoint starts as root, sets the firewall rules
    (host, the gateway of every network joined, as agbox read them on the host
    (`AGBOX_GATEWAYS`), and the local network blocked; with `security.outbound: strict`,
@@ -113,7 +114,9 @@ All under `src/agentic_sandboxes/`:
    `docker stop` (TERM) and a closed terminal (HUP), and exits with the
    agent's status.
 9. When the session ends (also after `agbox bash`), reports what git in the
-   folder would now run that you have not approved (`gitguard.report`), and
+   folder would now run that you have not approved (`gitguard.report`), with
+   an isolated workspace fetches its branches as `agbox/<branch>`
+   (`cli.workspace.after_session`; a failure only warns), and
    removes the token's copy from the state folder once no sandbox of the
    folder runs.
 10. Offers the proposal the agent left, if any (`cli.proposals.offer`; also
