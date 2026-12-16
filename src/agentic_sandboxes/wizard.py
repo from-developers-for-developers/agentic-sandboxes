@@ -27,6 +27,8 @@ from .config import (
     DEFAULT_HIDDEN,
     GLOBAL_SCOPE,
     OVERRIDE_NAME,
+    WORKSPACE_ISOLATED,
+    WORKSPACE_SHARED,
     Config,
     mcp_auth_names,
     settings_names,
@@ -42,6 +44,8 @@ FOUND_SHOWN = 3
 USE_THESE, GO_THROUGH, CANCEL = range(3)
 # The login step's choices.
 LOGIN_HOST, LOGIN_INSIDE = range(2)
+# The workspace step's choices.
+WORKSPACE_SHARED_CHOICE, WORKSPACE_ISOLATED_CHOICE = range(2)
 
 
 class UI(Protocol):
@@ -132,6 +136,7 @@ class Answers:
     hidden: list[str] = field(default_factory=list)
     git_identity: dict[str, str] = field(default_factory=dict)
     outbound: str = "strict"
+    workspace: str = WORKSPACE_SHARED
     gitignore: bool = False
     agent_login: str = "sandbox"
     rules: list[str] = field(default_factory=list)  # files that point to them
@@ -142,9 +147,8 @@ class Answers:
     access: dict[str, str] = field(default_factory=dict)
     # Run again: what no step asks about, kept as it was (agent.settings,
     # agent.mcp, agent.self_analysis, sandbox.install, sandbox.host_values,
-    # sandbox.workspace, sandbox.copy, security.host_access,
-    # security.replace), and agbox.local.yaml's agent.mcp and `compose:` as
-    # written.
+    # sandbox.copy, security.host_access, security.replace), and
+    # agbox.local.yaml's agent.mcp and `compose:` as written.
     kept: dict[str, Any] = field(default_factory=dict)
     compose: str | None = None
     local_mcp: dict[str, Any] = field(default_factory=dict)
@@ -196,6 +200,15 @@ class Answers:
                 else "open: everywhere"
             )
         )
+        if uses_git:
+            lines.append(
+                "workspace  "
+                + (
+                    "isolated: a clone of its own; only commits come out"
+                    if self.workspace == WORKSPACE_ISOLATED
+                    else "shared: this folder itself"
+                )
+            )
         if any(AGENTS[a].credential for a in self.agents):
             lines.append(
                 "login      "
@@ -254,6 +267,8 @@ def run(
     if compose and compose.services:
         steps.append(_services)
     steps.append(_internet)
+    if in_repo and _is_toplevel(root):
+        steps.append(_workspace)
     remotes = _remote_repos(root) if in_repo else []
     ssh_agents: list[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = []
     if remotes:
@@ -653,6 +668,50 @@ def _internet(
     answers.outbound = "open" if choice == 1 else "strict"
 
 
+def _is_toplevel(root: Path) -> bool:
+    """Whether `root` is its repository's top folder: an isolated workspace
+    clones the whole repository, so a subfolder can't have one."""
+    top = _git(root, "rev-parse", "--show-toplevel")
+    return top is not None and Path(top).resolve() == root.resolve()
+
+
+def _workspace(
+    ui: UI, number: int, total: int, answers: Answers, context: Context
+) -> None:
+    ui.step(
+        number,
+        total,
+        "Workspace",
+        "Shared: the agent works in this folder; you see its changes as it makes\n"
+        "them. Isolated: it works in a clone of its own, and only its commits\n"
+        "come out (`agbox fetch`, or a push): nothing it writes reaches this\n"
+        "folder, its git hooks or config. Isolated sees only what is committed.",
+    )
+    now = context.current
+    isolated = now is not None and now.workspace == WORKSPACE_ISOLATED
+    choice = ui.select(
+        [
+            "Shared  this folder itself",
+            "Isolated  a clone of its own; only commits come out  safest",
+        ],
+        WORKSPACE_ISOLATED_CHOICE if isolated else WORKSPACE_SHARED_CHOICE,
+    )
+    answers.workspace = (
+        WORKSPACE_ISOLATED if choice == WORKSPACE_ISOLATED_CHOICE else WORKSPACE_SHARED
+    )
+    if answers.workspace != WORKSPACE_ISOLATED:
+        return
+    if _git(context.root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+        ui.note(
+            "This repository has no commit yet: make one before the first start, "
+            "which clones it."
+        )
+    ui.note(
+        "Commit what the agent should see. Files git doesn't hold (a local "
+        "configuration):\n`sandbox.copy` in agbox.yaml brings them in."
+    )
+
+
 def _remote_repos(root: Path) -> list[gitrepos.Remote]:
     """The folder's remotes, one each (its fetch URL)."""
     found: list[gitrepos.Remote] = []
@@ -946,6 +1005,7 @@ def current(config: Config) -> Answers:
         hidden=list(config.hidden),
         git_identity=dict(config.git_identity),
         outbound=config.outbound,
+        workspace=config.workspace,
         agent_login=config.agent_login,
         auth=auth,
         access=dict(config.git_access),
@@ -957,7 +1017,6 @@ def current(config: Config) -> Answers:
             "host_values": dict(config.host_values),
             "host_access": config.host_access,
             "replace": dict(config.replace),
-            "workspace": config.workspace,
             "copy": list(config.copy),
         },
         compose=compose_section(config.texts.get(OVERRIDE_NAME)),
@@ -986,6 +1045,7 @@ def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
         network=answers.network,
         hidden=answers.hidden,
         outbound=answers.outbound,
+        workspace=answers.workspace,
         shared=local,
         **({} if local else own),
         **answers.kept,
@@ -1060,6 +1120,7 @@ TITLES.update(
         _base: "Base image",
         _services: "Services  what it reaches in your compose stack",
         _internet: "Internet  strict or open",
+        _workspace: "Workspace  this folder, or a clone of its own",
         _git_remotes: "Git remotes  credentials for fetching and pushing",
         _hidden: "Hidden files",
     }
