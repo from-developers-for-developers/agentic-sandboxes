@@ -12,6 +12,7 @@ import contextlib
 import os
 import shlex
 import sys
+import threading
 import time
 from collections.abc import Iterator
 
@@ -20,10 +21,25 @@ VARIABLE = "AGBOX_VERBOSE"
 COMMAND_SHOWN = 240
 
 _started = time.monotonic()
+# Work done while the agent's session holds the terminal says nothing there.
+_local = threading.local()
 
 
 def enabled() -> bool:
+    if getattr(_local, "silent", False):
+        return False
     return os.environ.get(VARIABLE, "") not in ("", "0")
+
+
+@contextlib.contextmanager
+def silenced() -> Iterator[None]:
+    """Nothing from this thread while it runs (agbox-fetch's fetches)."""
+    before = getattr(_local, "silent", False)
+    _local.silent = True
+    try:
+        yield
+    finally:
+        _local.silent = before
 
 
 def note(text: str) -> None:

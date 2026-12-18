@@ -662,10 +662,28 @@ def helper_command(
     return [*args, image, script, action]
 
 
-def run_helper(args: list[str]) -> int:
-    """Run the workspace helper, its errors on the terminal."""
+# A fetch the sandbox asked for, while the session runs: never longer, so the
+# session's own fetch at its end isn't kept waiting for the lock.
+QUIET_HELPER_TIMEOUT = 600
+
+
+def run_helper(args: list[str], quiet: bool = False) -> tuple[int, str]:
+    """Run the workspace helper: (exit code, its output). Its output goes to
+    the terminal, or, quiet, is returned instead."""
     progress.command(args)
-    return subprocess.run(args).returncode
+    if not quiet:
+        return subprocess.run(args).returncode, ""
+    try:
+        result = subprocess.run(
+            args,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=QUIET_HELPER_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, f"the helper took over {QUIET_HELPER_TIMEOUT}s"
+    return result.returncode, (result.stdout + result.stderr).strip()
 
 
 def volume_exists(name: str) -> bool:

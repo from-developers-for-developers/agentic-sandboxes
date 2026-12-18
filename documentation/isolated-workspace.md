@@ -91,6 +91,31 @@ own. `agbox fetch` works whether or not a session runs. Uncommitted changes
 in the sandbox are not fetched; `agbox fetch` says how many there are. The
 agent can also push its branches itself, where `git.access` lets it.
 
+### Fetched as the agent commits
+
+While a session runs in your terminal, the sandbox can ask agbox for a fetch
+now: `agbox-fetch` inside runs the same fetch as `agbox fetch` here and
+answers what came out (`ok`, then git's lines), or why it didn't. The
+clone has a `post-commit` hook that runs it in the background after each
+commit, so `agbox/<branch>` follows the agent's commits without waiting for
+the session's end.
+
+- It asks for that one thing: the request has no arguments, and what a fetch
+  does is decided here, with the limits above.
+- The request goes through a Unix socket of the session's own, in agbox's
+  state for the folder and mounted into that session's container alone: no
+  network port, and a request can only be about the sandbox it comes from.
+- Requests while a fetch runs make one more after it, and a fetch starts at
+  least 15 seconds after the last one ended, so a burst of commits makes a
+  fetch or two.
+- Nothing is shown in your terminal, which the agent's session holds.
+- The hook is added at each start and `agbox sync` (or `sync git`) when
+  the clone has no `post-commit` hook and no `core.hooksPath` of its own (a
+  project's hook manager): the agent's own hooks are never replaced. Delete
+  its `agbox-fetch` line to stop it; a removed hook is added back.
+- Only a session in a terminal takes requests: a sandbox for SSH apps has no
+  agbox waiting for it, and `agbox-fetch` there says so.
+
 ## Giving the agent your newer work
 
 ```sh

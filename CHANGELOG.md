@@ -8,6 +8,8 @@ what agbox does not do yet, is in
 
 ## 2026-12-18
 
+- Added: in an isolated workspace, `agbox-fetch` in the sandbox asks the agbox waiting for the session to fetch its branches now, as `agbox fetch` does, and answers what came out; the clone's new `post-commit` hook runs it after each commit, in the background, so `agbox/<branch>` follows the agent's commits during the session. The request has no arguments and goes through a Unix socket of that session's own, mounted into its container alone; requests during a fetch make one more after it, a fetch starts at least 15 seconds after the last one ended, and nothing is shown in your terminal. The hook is added only where the clone has no `post-commit` hook or `core.hooksPath` of its own. See documentation/isolated-workspace.md.
+- Fixed: a start, `agbox sync` and `agbox fetch` on one isolated workspace no longer run at the same time: they shared the folder they pass the clone's bundles through, so one could remove what another was using.
 - Changed: a start reads the 1Password references it takes (`token: "op://…"`, and a `user:` that is one) with a single `op inject` instead of one `op read` each, so `op` signs in once: with a service account, each `op read` was a round trip to 1Password of a second or more. The template `op inject` gets holds only the references; the values come back on its output alone, as with `op read`. When `op inject` fails or answers in another shape, agbox reads each reference alone, as before, to say which one 1Password couldn't read and why; with the app, that asks to approve a second time. An MCP server's token is not read ahead when the strict outbound list refuses one of their hosts, since that start stops.
 
 ## 2026-12-16

@@ -32,7 +32,10 @@ changelog and in [limitations.md](limitations.md):
   state the agent writes, its proposal, decides nothing: agbox reads it
   without following links, refuses all but `sandbox.install`,
   `sandbox.image`, `sandbox.services` and domains, and applies it only after
-  the user agreed on the host. With `agent.login: host`
+  the user agreed on the host. The one request the agent can make of the
+  agbox waiting for its session is `agbox-fetch`'s, through a socket of that
+  session's own: a fetch as `agbox fetch` makes it, with no arguments, and
+  rate-limited. With `agent.login: host`
   the agent's token, and the git tokens of `auth`, are
   readable by the proxy's user alone, never by the agent; the proxy adds a
   git token to the git requests of the repositories `git.access` gives it

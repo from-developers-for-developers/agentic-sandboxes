@@ -6,6 +6,7 @@ current user, in place of its container."""
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -455,3 +456,97 @@ def test_your_own_branches_do_not_come_back_as_agbox_branches(
     fetch(config, clone)
     refs = git(host, "for-each-ref", "--format=%(refname)", "refs/remotes/agbox")
     assert refs.split() == ["refs/remotes/agbox/feature/foo-123"]
+
+
+# ---- agbox-fetch: the clone's post-commit hook, and a fetch asked for
+
+
+def _hook(clone: Path) -> Path:
+    return clone / ".git" / "hooks" / "post-commit"
+
+
+def test_the_clone_gets_a_hook_that_asks_for_a_fetch(
+    host: Path, tmp_path: Path
+) -> None:
+    clone = tmp_path / "clone"
+    start(settings(host), clone)
+    hook = _hook(clone)
+    assert "agbox-fetch --background" in hook.read_text()
+    assert os.access(hook, os.X_OK)
+    # It runs after a commit, and never fails one.
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    asked = tmp_path / "asked"
+    fake = bin_dir / "agbox-fetch"
+    fake.write_text(f'#!/bin/sh\necho "$@" >>{asked}\nexit 1\n')
+    fake.chmod(0o755)
+    path = f"{bin_dir}{os.pathsep}{os.environ['PATH']}"
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PATH", path)
+        agent_commits(clone, "b.txt", "two\n")
+    assert asked.read_text() == "--background\n"
+
+
+def test_the_agents_own_hooks_are_left_alone(host: Path, tmp_path: Path) -> None:
+    clone = tmp_path / "clone"
+    start(settings(host), clone)
+    _hook(clone).write_text("#!/bin/sh\necho mine\n")
+    start(settings(host), clone, workspace.SYNC_GIT)
+    assert _hook(clone).read_text() == "#!/bin/sh\necho mine\n"
+    _hook(clone).unlink()
+    git(clone, "config", "core.hooksPath", ".husky")
+    start(settings(host), clone)
+    assert not _hook(clone).exists()
+
+
+def test_no_hook_is_written_through_a_link(host: Path, tmp_path: Path) -> None:
+    clone = tmp_path / "clone"
+    start(settings(host), clone)
+    hooks = clone / ".git" / "hooks"
+    shutil.rmtree(hooks)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    hooks.symlink_to(elsewhere)
+    start(settings(host), clone, workspace.SYNC_GIT)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_removed_hook_comes_back(host: Path, tmp_path: Path) -> None:
+    clone = tmp_path / "clone"
+    start(settings(host), clone)
+    _hook(clone).unlink()
+    start(settings(host), clone, workspace.SYNC_GIT)
+    assert _hook(clone).is_file()
+
+
+def test_a_fetch_asked_for_brings_the_agents_commit_out(
+    host: Path, tmp_path: Path
+) -> None:
+    import tempfile
+
+    from agentic_sandboxes import sandbox_fetch, sessionrequests
+
+    config = settings(host)
+    clone = tmp_path / "clone"
+    start(config, clone)
+    git(clone, "switch", "-q", "-c", "feature")
+    agent_commits(clone, "b.txt", "two\n")
+
+    def action() -> list[str]:
+        told = fetch(config, clone) or ""
+        return [line for line in told.splitlines() if "->" in line]
+
+    folder = Path(tempfile.mkdtemp(prefix="agbox-", dir="/tmp"))
+    server = sessionrequests.Server(sessionrequests.socket_path(folder), action)
+    server.start()
+    try:
+        code, text = sandbox_fetch.ask(str(server.path))
+    finally:
+        server.stop()
+        shutil.rmtree(folder, ignore_errors=True)
+    assert code == 0
+    assert text.startswith("ok\n")
+    assert "agbox/feature" in text
+    assert git(host, "log", "-1", "--format=%s", "agbox/feature") == "agent: b.txt"
+    # Only agbox/* was written: your branches are as they were.
+    assert git(host, "branch", "--format=%(refname:short)") == "dev"

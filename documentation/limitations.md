@@ -255,7 +255,10 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 - An isolated workspace sends whole bundles: every start bundles all your
   branches, and `agbox fetch` all the sandbox's, however little changed. Fine
-  for source repositories; slow for very large ones. Submodules and Git LFS
+  for source repositories; slow for very large ones, all the more since the
+  agent's commits ask for a fetch (`agbox-fetch`, at most one every 15
+  seconds after the last ended): a large repository's are bundled and
+  checked again each time. Submodules and Git LFS
   files are not set up in the clone (the agent can fetch them where the
   outbound list allows), your `.git/hooks` are not copied into it, and a
   hidden path git doesn't hold appears there as an empty file or folder.

@@ -434,6 +434,7 @@ def _run_git(
         return subprocess.run(
             ["git", "-C", str(where), *args],
             input=stdin,
+            stdin=None if stdin is not None else subprocess.DEVNULL,
             capture_output=True,
             text=True,
             check=False,

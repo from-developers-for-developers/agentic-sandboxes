@@ -7,9 +7,10 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
-from .. import approval, docker, generate, progress, workspace
+from .. import approval, docker, generate, progress, startlock, workspace
 from .. import config as cfg
 from ..agents import Agent
 from ..errors import AgboxError
@@ -20,54 +21,82 @@ started_in: Path | None = None
 
 SYNC_WHAT = ("all", "git", "files")
 
+# Where a line for you goes: the terminal, or a list (agbox-fetch's answer).
+Say = Callable[[str], None]
+
+
+def _tell(line: str) -> None:
+    print(f"agbox: {line}", file=sys.stderr)
+
 
 def fill(config: cfg.Config, agent: Agent) -> None:
     """Before a start: make the clone, or bring your commits and sandbox.copy
     in. A sandbox of the folder already running keeps its checkout."""
     workspace.check_repository(config)
     workspace.make_folders(config)
-    inbound = workspace.prepare_inbound(
-        config, started_in or config.root, git=True, files=True
-    )
-    for line in inbound.skipped:
-        print(f"agbox: warning: remote {approval.shown(line)}", file=sys.stderr)
-    image = generate.image_name(config, agent)
-    if _running(config):
-        _helper(config, image, workspace.SYNC_GIT)
-        _helper(config, image, workspace.SYNC_FILES)
-    else:
-        _helper(config, image, workspace.START)
+    with startlock.workspace(config):
+        inbound = workspace.prepare_inbound(
+            config, started_in or config.root, git=True, files=True
+        )
+        for line in inbound.skipped:
+            print(f"agbox: warning: remote {approval.shown(line)}", file=sys.stderr)
+        image = generate.image_name(config, agent)
+        if _running(config):
+            _helper(config, image, workspace.SYNC_GIT)
+            _helper(config, image, workspace.SYNC_FILES)
+        else:
+            _helper(config, image, workspace.START)
     _hint_ww(config)
 
 
-def fetch(config: cfg.Config, prune: bool, hint: bool = True) -> int:
-    """`agbox fetch`: the agent's branches as agbox/<branch> here."""
-    image = _ready(config, "fetch")
-    workspace.prepare_inbound(config, config.root, git=False, files=False)
-    _helper(config, image, workspace.EXPORT)
-    bundle = workspace.outbound_bundle(config)
-    if bundle is None:  # the helper said why
-        if prune:
-            for name in workspace.drop_fetched(config):
-                print(f"agbox: - [deleted] {approval.shown(name)}", file=sys.stderr)
-        return 0
-    try:
-        with progress.step("fetching the sandbox's branches"):
-            told = workspace.fetch(config, bundle, prune)
-    finally:
-        shutil.rmtree(workspace.transfer_dir(config) / "out", ignore_errors=True)
+def fetch(
+    config: cfg.Config,
+    prune: bool,
+    hint: bool = True,
+    say: Say = _tell,
+    quiet: bool = False,
+    agent: Agent | None = None,
+) -> int:
+    """`agbox fetch`: the agent's branches as agbox/<branch> here. quiet:
+    the helper's output is not shown, only told through `say` when it fails;
+    agent: whose image the helper runs in (None: the folder's default)."""
+    image = _ready(config, "fetch", agent)
+    with startlock.workspace(config):
+        workspace.prepare_inbound(config, config.root, git=False, files=False)
+        _helper(config, image, workspace.EXPORT, say, quiet)
+        bundle = workspace.outbound_bundle(config)
+        if bundle is None:  # the helper said why
+            if prune:
+                for name in workspace.drop_fetched(config):
+                    say(f"- [deleted] {approval.shown(name)}")
+            return 0
+        try:
+            with progress.step("fetching the sandbox's branches"):
+                told = workspace.fetch(config, bundle, prune)
+        finally:
+            shutil.rmtree(workspace.transfer_dir(config) / "out", ignore_errors=True)
     for line in told.splitlines():
         if not line.startswith("From "):
-            print(f"agbox: {approval.shown(line.strip())}", file=sys.stderr)
+            say(approval.shown(line.strip()))
     if not hint:
         return 0
-    print(
-        f"agbox: the sandbox's branches are {workspace.SANDBOX_NAMESPACE}/<branch> "
+    say(
+        f"the sandbox's branches are {workspace.SANDBOX_NAMESPACE}/<branch> "
         "here: `git log`, `git diff` or `git switch -c NAME "
-        f"{workspace.SANDBOX_NAMESPACE}/<branch>` them",
-        file=sys.stderr,
+        f"{workspace.SANDBOX_NAMESPACE}/<branch>` them"
     )
     return 0
+
+
+def fetch_for_session(config: cfg.Config, agent: Agent) -> list[str]:
+    """A fetch agbox-fetch asked for while the session runs: nothing on the
+    terminal the agent's session holds; the lines are its answer."""
+    lines: list[str] = []
+    with progress.silenced():
+        fetch(
+            config, prune=False, hint=False, say=lines.append, quiet=True, agent=agent
+        )
+    return lines
 
 
 def after_session(config: cfg.Config) -> None:
@@ -94,16 +123,19 @@ def sync(config: cfg.Config, what: str) -> int:
     image = _ready(config, "sync")
     git, files = what in ("all", "git"), what in ("all", "files")
     workspace.check_repository(config)
-    workspace.prepare_inbound(config, started_in or config.root, git=git, files=files)
-    running = _running(config)
-    if git:
-        _helper(config, image, workspace.SYNC_GIT if running else workspace.START)
-    if files and (running or not git):
-        _helper(config, image, workspace.SYNC_FILES)
+    with startlock.workspace(config):
+        workspace.prepare_inbound(
+            config, started_in or config.root, git=git, files=files
+        )
+        running = _running(config)
+        if git:
+            _helper(config, image, workspace.SYNC_GIT if running else workspace.START)
+        if files and (running or not git):
+            _helper(config, image, workspace.SYNC_FILES)
     return 0
 
 
-def _ready(config: cfg.Config, command: str) -> str:
+def _ready(config: cfg.Config, command: str, agent: Agent | None = None) -> str:
     """The image the helper runs in, for `agbox <command>` on a clone that
     exists."""
     if not workspace.isolated(config):
@@ -115,7 +147,7 @@ def _ready(config: cfg.Config, command: str) -> str:
     docker.require_docker()
     from .sandbox import agent_for  # sandbox imports this module
 
-    image = generate.image_name(config, agent_for(config, None))
+    image = generate.image_name(config, agent or agent_for(config, None))
     if not docker.image_exists(image) or not docker.volume_exists(
         workspace.volume_name(config)
     ):
@@ -123,7 +155,14 @@ def _ready(config: cfg.Config, command: str) -> str:
     return image
 
 
-def _helper(config: cfg.Config, image: str, action: str) -> None:
+def _helper(
+    config: cfg.Config,
+    image: str,
+    action: str,
+    say: Say = _tell,
+    quiet: bool = False,
+) -> None:
+    """Run the workspace helper; the caller holds the workspace lock."""
     transfer = workspace.transfer_dir(config)
     script = generate.write_workspace_script(config)
     args = docker.helper_command(
@@ -139,14 +178,15 @@ def _helper(config: cfg.Config, image: str, action: str) -> None:
         action,
     )
     with progress.step(f"workspace: {action}"):
-        code = docker.run_helper(args)
+        code, output = docker.run_helper(args, quiet=quiet)
     for line in workspace.report(config):
-        print(f"agbox: sandbox: {approval.shown(line)}", file=sys.stderr)
+        say(f"sandbox: {approval.shown(line)}")
     (transfer / "out" / workspace.REPORT_FILE).unlink(missing_ok=True)
     if code != 0:
+        last = output.splitlines()[-1:] if output else []
         raise AgboxError(
             f"the sandbox's clone could not be brought up to date ({action}, exit "
-            f"{code}); see above"
+            f"{code}); " + (approval.shown(last[0]) if last else "see above")
         )
 
 

@@ -58,6 +58,7 @@ PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="ut
 SSH_AGENT_PY = (Path(__file__).with_name("sandbox_ssh_agent.py")).read_text(
     encoding="utf-8"
 )
+FETCH_PY = (Path(__file__).with_name("sandbox_fetch.py")).read_text(encoding="utf-8")
 # agbox's own skills, mounted read-only here; the entrypoint copies them where
 # the agent reads skills.
 SSH_SESSION_PY = (Path(__file__).with_name("sandbox_ssh_session.py")).read_text(
@@ -209,6 +210,7 @@ def write_all(
     _write(state / "entrypoint.sh", ENTRYPOINT_SH)
     _write(state / "proxy.py", PROXY_PY)
     _write(state / "ssh_agent.py", SSH_AGENT_PY)
+    _write(state / "fetch.py", FETCH_PY)
     _write(state / "ssh_session.py", SSH_SESSION_PY)
     _write(state / "workspace.sh", WORKSPACE_SH)
     for name, text in SKILLS.items():
@@ -306,8 +308,9 @@ def dockerfile(
         "COPY entrypoint.sh /usr/local/bin/agbox-entrypoint",
         "COPY proxy.py /usr/local/bin/agbox-proxy",
         "COPY ssh_agent.py /usr/local/bin/agbox-ssh-agent",
+        "COPY fetch.py /usr/local/bin/agbox-fetch",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
-        "/usr/local/bin/agbox-ssh-agent",
+        "/usr/local/bin/agbox-ssh-agent /usr/local/bin/agbox-fetch",
         "",
         f"# {agent.title}",
         "RUN set -e; " + " && ".join(agent.install),
@@ -349,7 +352,7 @@ def dockerfile(
         "CMD " + json.dumps(agent.command),
     ]
     body = "\n".join(lines) + "\n"
-    recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY
+    recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY + FETCH_PY
     if config.ssh:
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]

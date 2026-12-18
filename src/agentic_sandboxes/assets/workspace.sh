@@ -136,6 +136,7 @@ take_in() {
   [ "$made" = 0 ] || report "made $made of your branches in the sandbox"
   [ "$moved" = 0 ] || report "brought $moved of your branches up to date"
 
+  add_hook
   [ "$1" = start ] || return 0
   if [ "$born" = no ]; then
     if [ -n "$branch" ] && has "refs/heads/$branch"; then
@@ -153,6 +154,31 @@ take_in() {
       report "stayed on ${current:-a detached HEAD}: it has uncommitted changes (your folder is on $branch)"
     fi
   fi
+}
+
+# A post-commit hook that asks agbox on your machine to fetch (agbox-fetch),
+# unless the clone has a post-commit hook already, or takes its hooks from
+# elsewhere (core.hooksPath): the agent's own are never replaced. One the
+# agent removed comes back at the next start or sync; one it changed stays.
+add_hook() {
+  if git config --file .git/config --get core.hooksPath >/dev/null 2>&1; then
+    return 0
+  fi
+  hooks=.git/hooks
+  hook="$hooks/post-commit"
+  if [ -L .git ] || [ -L "$hooks" ] || [ -e "$hook" ] || [ -L "$hook" ]; then
+    return 0
+  fi
+  mkdir -p "$hooks"
+  cat >"$hook" <<'HOOK'
+#!/bin/sh
+# agbox: fetch this commit to your machine now, as agbox/<branch> there.
+# Delete the agbox-fetch line to stop it: agbox adds this file back only
+# when it is missing.
+command -v agbox-fetch >/dev/null 2>&1 && agbox-fetch --background
+exit 0
+HOOK
+  chmod 755 "$hook"
 }
 
 copy_in() {
@@ -173,7 +199,9 @@ export_out() {
     report "the sandbox has no clone yet: start it once"
     return 0
   fi
-  changed=$(g status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+  # No index refresh: the agent may be committing right now, and the
+  # index.lock a refresh takes would fail its next command.
+  changed=$(g --no-optional-locks status --porcelain 2>/dev/null | wc -l | tr -d ' ')
   if [ "$changed" != 0 ]; then
     on=$(g symbolic-ref --quiet --short HEAD 2>/dev/null || echo "a detached HEAD")
     report "$changed uncommitted change(s) on $on stay in the sandbox: only commits come out"

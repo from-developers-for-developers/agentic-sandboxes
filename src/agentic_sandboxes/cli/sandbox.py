@@ -25,6 +25,7 @@ from .. import (
     progress,
     proposal,
     selfanalysis,
+    sessionrequests,
     sshhost,
     sshkeys,
     startlock,
@@ -399,10 +400,20 @@ def run(
                 "starting the container: it sets up its firewall and proxy as "
                 "root, then runs the agent"
             )
+            requests = _requests(config, agent)
+            mount = (
+                ["--volume", f"{requests.path}:{sessionrequests.TARGET}"]
+                if requests is not None
+                else []
+            )
             try:
-                code = _compose(config, compose, ["run", "--rm", agent.name, *started])
+                code = _compose(
+                    config, compose, ["run", "--rm", *mount, agent.name, *started]
+                )
                 progress.note(f"the container exited (code {code})")
             finally:
+                if requests is not None:
+                    requests.stop()
                 tokens.release()
                 with progress.step("checking what git runs and what is hidden"):
                     gitguard.report(config, approval.store(config), hidden_then)
@@ -426,6 +437,29 @@ def run(
     finally:
         with progress.step("removing the tokens' copies the start mounted"):
             drop_token(config, agent)
+
+
+def _requests(config: cfg.Config, agent: Agent) -> sessionrequests.Server | None:
+    """For an isolated workspace: what lets the sandbox ask for a fetch now
+    (agbox-fetch), listening until the session ends. A sandbox it can't be
+    made for still starts: its branches are fetched when the session ends."""
+    if not workspace.isolated(config):
+        return None
+    server = sessionrequests.Server(
+        sessionrequests.socket_path(config.state_dir),
+        lambda: workspace_cli.fetch_for_session(config, agent),
+    )
+    try:
+        server.start()
+    except OSError as error:
+        print(
+            f"agbox: warning: agbox-fetch won't work in this session "
+            f"({approval.shown(str(error))}); the sandbox's branches are fetched "
+            "when it ends",
+            file=sys.stderr,
+        )
+        return None
+    return server
 
 
 def _new_container(config: cfg.Config, agent: Agent) -> Callable[[], bool]:

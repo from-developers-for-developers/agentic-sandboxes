@@ -84,7 +84,7 @@ target-version = "py310"
 # The proxy and the SSH agent filter run on the base image's own python3: keep
 # their syntax (and what the formatter and pyupgrade write) to Python 3.7, the
 # oldest supported.
-per-file-target-version = { "src/agentic_sandboxes/sandbox_proxy.py" = "py37", "src/agentic_sandboxes/sandbox_ssh_agent.py" = "py37" }
+per-file-target-version = { "src/agentic_sandboxes/sandbox_proxy.py" = "py37", "src/agentic_sandboxes/sandbox_ssh_agent.py" = "py37", "src/agentic_sandboxes/sandbox_fetch.py" = "py37" }
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "PTH", "RET", "N", "PLR2004"]

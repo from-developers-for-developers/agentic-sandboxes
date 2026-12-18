@@ -10,7 +10,11 @@ terminal session, SSH apps' connections, `agbox stop`, `agbox reset`.
   tokens takes it alone, and is skipped while a start holds it, so no start
   loses its tokens between writing and mounting them.
 
-Both live under agbox's cache, beside the folder's state rather than in it,
+- The workspace lock: one helper run on an isolated workspace's clone at a
+  time (a start's, `agbox sync`'s, a fetch's), since they share its transfer
+  folder.
+
+All live under agbox's cache, beside the folder's state rather than in it,
 so `agbox reset` removing the state never removes a lock someone holds.
 """
 
@@ -111,3 +115,14 @@ def tokens_unused(config: Config) -> Iterator[bool]:
             yield False
             return
         yield True
+
+
+@contextlib.contextmanager
+def workspace(config: Config) -> Iterator[None]:
+    """The workspace lock, waited for."""
+    with _file(config, "workspace").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
