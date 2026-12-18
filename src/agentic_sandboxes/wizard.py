@@ -997,6 +997,13 @@ def current(config: Config) -> Answers:
         if entry.scope != scope:
             continue  # your global settings' own, under the folder's
         auth[name] = entry.written
+    # An added project's credentials are merged in from its own settings
+    # (config._merge_project): they stay there, never written here.
+    access = {
+        key: name
+        for key, name in config.git_access.items()
+        if name in config.auth and config.auth[name].stored is None
+    }
     return Answers(
         agents=list(config.agents),
         image=config.image,
@@ -1008,7 +1015,7 @@ def current(config: Config) -> Answers:
         workspace=config.workspace,
         agent_login=config.agent_login,
         auth=auth,
-        access=dict(config.git_access),
+        access=access,
         kept={
             "agent_settings": config.agent_settings,
             "agent_mcp": config.agent_mcp,
@@ -1018,6 +1025,7 @@ def current(config: Config) -> Answers:
             "host_access": config.host_access,
             "replace": dict(config.replace),
             "copy": list(config.copy),
+            "projects": _written_projects(config),
         },
         compose=compose_section(config.texts.get(OVERRIDE_NAME)),
         local_mcp=config.local_mcp,
@@ -1125,3 +1133,13 @@ TITLES.update(
         _hidden: "Hidden files",
     }
 )
+
+
+def _written_projects(config: Config) -> list[Any]:
+    """`sandbox.projects` as agbox.yaml writes it, each entry as it is."""
+    from .config import parse
+
+    data = parse(config.texts.get(CONFIG_NAME) or "") or {}
+    group = data.get("sandbox") if isinstance(data, dict) else None
+    value = group.get("projects") if isinstance(group, dict) else None
+    return list(value) if isinstance(value, list) else []

@@ -115,6 +115,11 @@ def credential(remote: Remote, access: dict[str, str]) -> str | None:
             best = (rank, name)
     if best is not None:
         return best[1]
+    # An added project's remote (PROJECT:REMOTE): its own "*" before the main
+    # project's (see config._merge_project).
+    project, added, _ = remote.name.partition(":")
+    if added and f"{project}:{EVERY_REMOTE}" in access:
+        return access[f"{project}:{EVERY_REMOTE}"]
     return access.get(EVERY_REMOTE)
 
 

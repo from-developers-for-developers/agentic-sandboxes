@@ -105,6 +105,7 @@ the top level is refused with what to write instead.
 | `network` | empty | Or a whole Docker network to join (all its containers). |
 | `workspace` | `shared` | `shared`: the folder itself is mounted. `isolated`: the agent works in a clone of its own in a Docker volume, and only commits leave it (`agbox fetch`); see [isolated-workspace.md](isolated-workspace.md). |
 | `copy` | `[]` | With an isolated workspace: files and folders git doesn't hold, copied into the clone at each start and with `agbox sync files`; never a hidden one. |
+| `projects` | `[]` | Other projects this sandbox holds too, each at its own path with the same protections, and the compose services of each it may reach; see [projects.md](projects.md). `agbox add-project PATH` adds one. |
 
 ### security
 

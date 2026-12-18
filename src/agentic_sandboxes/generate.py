@@ -30,6 +30,7 @@ from . import (
     gitguard,
     hidden,
     outbound,
+    projects,
     proposal,
     spellings,
     sshagent,
@@ -490,9 +491,16 @@ def _merge(base: dict, extra: dict) -> dict:
 def covered(config: Config) -> tuple[list[Path], list[Path], dict[Path, Path]]:
     """What the agent must not see as it is: (hidden files, hidden folders,
     replaced paths mapped to their replacements). A replaced path is listed
-    only among the replacements."""
-    replaced = replacements(config)
-    files, dirs = hidden.resolve(config.root, config.hidden)
+    only among the replacements. Every folder the sandbox mounts, each by
+    its own settings (an added project's `hidden` holds the main one's)."""
+    replaced: dict[Path, Path] = {}
+    files: list[Path] = []
+    dirs: list[Path] = []
+    for folder in config.folders:
+        replaced.update(replacements(folder))
+        found_files, found_dirs = hidden.resolve(folder.root, folder.hidden)
+        files += found_files
+        dirs += found_dirs
     return (
         [f for f in files if f not in replaced],
         [d for d in dirs if d not in replaced],
@@ -523,13 +531,7 @@ def check_spellings(config: Config) -> None:
     if workspace.isolated(config):
         return  # the clone's volume tells letter case apart
     files, dirs, replaced = covered(config)
-    _other_spellings(
-        config,
-        files,
-        dirs,
-        replaced,
-        git_protected(config.root, gitguard.hidden_folders(config)),
-    )
+    _other_spellings(config, files, dirs, replaced, sandbox_protected(config))
 
 
 def settings_files(folder: Path) -> list[str]:
@@ -565,9 +567,7 @@ def compose_yaml(
     # sandbox runs on the host at your next commit or `git status`. An
     # isolated workspace's git is the clone's own, never this machine's, and
     # its volume tells letter case apart: one spelling covers a name.
-    protected = (
-        [] if isolated else git_protected(config.root, gitguard.hidden_folders(config))
-    )
+    protected = [] if isolated else sandbox_protected(config)
     others = (
         {} if isolated else _other_spellings(config, files, dirs, replaced, protected)
     )
@@ -590,6 +590,11 @@ def compose_yaml(
         if isolated
         else [{"type": "bind", "source": root, "target": root}]
     )
+    # Added projects, each at its own path, under the same covers below.
+    volumes += [
+        {"type": "bind", "source": str(p.root), "target": str(p.root)}
+        for p in config.projects
+    ]
     for f in files:
         volumes += over(f, empty)
     volumes += [
@@ -603,33 +608,37 @@ def compose_yaml(
     # second instance's too (agbox-dev.yaml), whichever agbox starts it. An
     # isolated workspace's are the clone's committed copies, read by nothing
     # on this machine: the agent's to change, as any file it commits.
-    for name in [] if isolated else settings_files(config.config_dir):
-        path = config.config_dir / name
-        if path.is_file() and (
-            path.parent == config.root or config.root in path.parents
-        ):
-            volumes.append(
-                {
-                    "type": "bind",
-                    "source": str(path),
-                    "target": str(path),
-                    "read_only": True,
-                }
-            )
+    # An added project's settings decide what the sandbox gives it: the same.
+    for folder in [] if isolated else config.folders:
+        for name in settings_files(folder.config_dir):
+            path = folder.config_dir / name
+            if path.is_file() and (
+                path.parent == folder.root or folder.root in path.parents
+            ):
+                volumes.append(
+                    {
+                        "type": "bind",
+                        "source": str(path),
+                        "target": str(path),
+                        "read_only": True,
+                    }
+                )
     # The project's rules for agents: read-only too, so an agent can't rewrite
     # its own; a link is left alone (it could point at a file of the host's).
     # In an isolated workspace this machine's copy covers the clone's, so a
-    # change reaches the agent only once you take it in here.
-    rules = config.root / RULES_NAME
-    if not config.is_global and rules.is_file() and not rules.is_symlink():
-        volumes.append(
-            {
-                "type": "bind",
-                "source": str(rules),
-                "target": str(rules),
-                "read_only": True,
-            }
-        )
+    # change reaches the agent only once you take it in here. An added
+    # project's rules likewise.
+    for folder in config.folders:
+        rules = folder.root / RULES_NAME
+        if not folder.is_global and rules.is_file() and not rules.is_symlink():
+            volumes.append(
+                {
+                    "type": "bind",
+                    "source": str(rules),
+                    "target": str(rules),
+                    "read_only": True,
+                }
+            )
     # The whole folder, not the file: a file mount keeps the file it found, so
     # a sandbox still running would hold on to settings since replaced.
     managed = managed_files(config, agent)
@@ -731,6 +740,8 @@ def compose_yaml(
         "AGBOX_HOST_ACCESS": "1" if config.host_access else "0",
         # shared or isolated: what reaches the host (documentation/AGBOX.md).
         "AGBOX_WORKSPACE": config.workspace,
+        # sandbox.projects: NAME=PATH per added project, one a line.
+        **({"AGBOX_PROJECTS": projects.environment(config)} if config.projects else {}),
         **(
             {
                 "WW_SIDE": workspace.ww_side(config),
@@ -864,7 +875,7 @@ def compose_yaml(
     if config.outbound == "strict":
         # Set on the container, so `agbox bash` sessions get them too.
         proxy = f"http://127.0.0.1:{PROXY_PORT}"
-        no_proxy = ",".join(["localhost", "127.0.0.1", "::1", *config.services])
+        no_proxy = ",".join(["localhost", "127.0.0.1", "::1", *config.service_names])
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
             environment[name] = proxy
         environment["NO_PROXY"] = environment["no_proxy"] = no_proxy
@@ -934,6 +945,14 @@ def warnings(config: Config, git: access.Setup | None = None) -> list[str]:
     if git is not None:
         found += git.warnings
     return found
+
+
+def sandbox_protected(config: Config) -> list[Path]:
+    """git_protected() of every folder the sandbox mounts."""
+    skip = gitguard.hidden_folders(config)
+    return [
+        path for folder in config.folders for path in git_protected(folder.root, skip)
+    ]
 
 
 def git_protected(root: Path, skip: Collection[Path] = ()) -> list[Path]:

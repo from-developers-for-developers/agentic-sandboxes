@@ -1,0 +1,384 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""sandbox.projects: other projects in the main project's sandbox, each with
+the main project's protections and what its own settings add."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+from unittest import mock
+
+import pytest
+import yaml
+
+from agentic_sandboxes import (
+    access,
+    approval,
+    buildguard,
+    docker,
+    generate,
+    gitguard,
+    projects,
+    proposal,
+)
+from agentic_sandboxes import config as cfg
+from agentic_sandboxes.agents import AGENTS
+from agentic_sandboxes.cli import projects as projects_cli
+from agentic_sandboxes.errors import AgboxError
+from agentic_sandboxes.rules import RULES_NAME
+from tests.helpers import edit_config, project, touch
+
+CLAUDE = AGENTS["claude"]
+
+
+def git(where: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(where), *args], check=True, capture_output=True)
+
+
+def repository(tmp_path: Path, name: str, remote: str | None = None) -> Path:
+    folder = (tmp_path / name).resolve()
+    folder.mkdir()
+    git(folder, "init", "-q")
+    if remote:
+        git(folder, "remote", "add", "origin", remote)
+    return folder
+
+
+def add(root: Path, text: str) -> cfg.Config:
+    edit_config(root, "  projects: []\n", "  projects:\n" + text)
+    return cfg.load(root)
+
+
+def own_settings(folder: Path, text: str) -> None:
+    """The added project's own agbox.yaml: its settings, and `text` below."""
+    (folder / cfg.CONFIG_NAME).write_text("agent:\n  use: [claude]\n" + text)
+
+
+# ---- the settings
+
+
+def test_a_project_is_added_by_path_with_its_services_prefixed(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path)
+    billing = repository(tmp_path, "billing")
+    config = add(root, "    - path: ../billing\n      services: [api, db]\n")
+    [added] = config.projects
+    assert (added.name, added.root) == ("billing", billing)
+    assert added.services == {"api": "billing-api", "db": "billing-db"}
+    assert config.service_names["billing-db"] == ("billing", "db")
+
+
+def test_services_take_the_names_you_give(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    repository(tmp_path, "billing")
+    config = add(
+        root, "    - path: ../billing\n      services: {api: api, db: money-db}\n"
+    )
+    assert config.projects[0].services == {"api": "api", "db": "money-db"}
+
+
+@pytest.mark.parametrize(
+    ("main", "entry", "message"),
+    [
+        # Two services one name: each would answer it, at random.
+        (["db"], "services: {db: db}", "`db`.*is also this project's"),
+        ([], "services: {db: x, api: x}", "`x`.*is also billing's"),
+    ],
+)
+def test_a_name_two_services_would_answer_is_refused(
+    tmp_path: Path, main: list[str], entry: str, message: str
+) -> None:
+    root = project(tmp_path)
+    repository(tmp_path, "billing")
+    if main:
+        edit_config(root, "  services: []\n", f"  services: {main}\n")
+    with pytest.raises(cfg.ConfigError, match=message):
+        add(root, f"    - path: ../billing\n      {entry}\n")
+
+
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ("    - path: ./inside\n", "is, holds or is inside this project"),
+        # The folder holding this one (here also your home, in the tests).
+        ("    - path: ..\n", "holds or is inside this project|far more than"),
+        ("    - path: ../billing\n    - path: ../billing\n", "is, holds or is inside"),
+        ("    - path: ../nothing\n", "is not a folder"),
+        ("    - {path: ../billing, name: Billing}\n", "lower-case letters"),
+        ("    - {path: ../billing, port: 1}\n", "unknown setting"),
+        (
+            "    - path: ../billing\n    - {path: ../other, name: billing}\n",
+            "another project is named `billing`",
+        ),
+    ],
+)
+def test_projects_that_aren_t_beside_the_others_are_refused(
+    tmp_path: Path, entries: str, message: str
+) -> None:
+    root = project(tmp_path)
+    (root / "inside").mkdir()
+    repository(tmp_path, "billing")
+    repository(tmp_path, "other")
+    with pytest.raises(cfg.ConfigError, match=message):
+        add(root, entries)
+
+
+def test_an_isolated_workspace_takes_no_added_project(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    repository(tmp_path, "billing")
+    edit_config(root, "workspace: shared", "workspace: isolated")
+    with pytest.raises(cfg.ConfigError, match="shared` for now"):
+        add(root, "    - path: ../billing\n")
+
+
+def test_its_own_settings_add_what_belongs_to_its_folder(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    billing = repository(tmp_path, "billing", "git@bitbucket.org:team/billing.git")
+    own_settings(
+        billing,
+        "security:\n  hidden: [certs/]\n  replace: {.env: .env.agbox}\n"
+        "auth:\n  bb:\n    token: stored\n  key:\n    ssh: ~/.ssh/billing.pub\n"
+        "git:\n  access:\n    origin: bb\n    bitbucket.org/team/*: bb\n"
+        '    "*": key\n',
+    )
+    touch(billing, ".env.agbox", "DB_HOST=billing-db\n")
+    edit_config(root, "  access: {}\n", "  access:\n    bitbucket.org/team/*: own\n")
+    edit_config(root, "auth: {}\n", "auth:\n  own:\n    token: stored\n")
+    config = add(root, "    - path: ../billing\n")
+    [added] = config.projects
+    # The main project's hidden first, then its own.
+    assert added.config.hidden == [*config.hidden, "certs/"]
+    assert added.config.replace == {".env": ".env.agbox"}
+    # Its credentials, by its name; its token stored under its own.
+    entry = config.auth["billing.bb"]
+    assert entry.token_name == f"auth:{cfg.load(billing, added=True).folder_id}:bb"
+    assert config.git_access["billing:origin"] == "billing.bb"
+    # A pattern both give keeps the main project's credential.
+    assert config.git_access["bitbucket.org/team/*"] == "own"
+    assert config.git_access["billing:*"] == "billing.key"
+    assert "*" not in config.git_access
+
+
+def test_its_star_reaches_its_own_remotes_alone(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    git(root, "init", "-q")
+    git(root, "remote", "add", "origin", "git@github.com:me/shop.git")
+    billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
+    own_settings(
+        billing, 'auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    "*": key\n'
+    )
+    config = add(root, "    - path: ../billing\n")
+    found = {
+        r.name: access.credential(r, config.git_access)
+        for r in projects.remotes(config)
+    }
+    assert found == {"origin": None, "billing:origin": "billing.key"}
+
+
+def test_two_projects_that_add_each_other_load(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = project(tmp_path, "billing")
+    edit_config(billing, "  projects: []\n", "  projects:\n    - path: ../shop\n")
+    config = add(root, "    - path: ../billing\n")
+    # Only the main project's list counts.
+    assert [p.name for p in config.projects] == ["billing"]
+    assert config.projects[0].config.projects == []
+
+
+def test_global_settings_add_no_project(tmp_path: Path) -> None:
+    settings = project(tmp_path, "global")
+    repository(tmp_path, "billing")
+    edit_config(settings, "  projects: []\n", f"  projects: [{tmp_path / 'billing'}]\n")
+    with pytest.raises(cfg.ConfigError, match="not the global one"):
+        cfg.load(tmp_path / "elsewhere", settings=settings)
+
+
+# ---- what the sandbox gets
+
+
+def test_an_added_project_is_mounted_with_every_protection(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    own_settings(billing, "security:\n  hidden: [certs/]\n")
+    touch(billing, ".env", "SECRET=1\n")
+    touch(billing, "certs/key.pem")
+    touch(billing, RULES_NAME)
+    config = add(root, "    - path: ../billing\n")
+    compose = yaml.safe_load(generate.compose_yaml(config, CLAUDE, [], {}))
+    volumes = compose["services"]["claude"]["volumes"]
+    by_target = {v["target"]: v for v in volumes}
+    assert by_target[str(billing)]["source"] == str(billing)
+    assert by_target[str(billing)].get("read_only") is not True
+    # Its secrets as this project's would be: by the main and its own patterns.
+    assert by_target[str(billing / ".env")]["read_only"]
+    assert by_target[str(billing / "certs")]["type"] == "tmpfs"
+    # What git there would run, and its settings: read-only.
+    for path in (".git/hooks", ".git/config", cfg.CONFIG_NAME, RULES_NAME):
+        assert by_target[str(billing / path)]["read_only"], path
+    environment = compose["services"]["claude"]["environment"]
+    assert environment["AGBOX_PROJECTS"] == f"billing={billing}\n"
+
+
+def test_what_git_runs_there_is_approved_with_the_rest(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    config = add(root, "    - path: ../billing\n")
+    store = approval.store(config)
+    gitguard.check(config, store, interactive=False)  # the first: yours
+    touch(billing, ".git/hooks/post-checkout", "#!/bin/sh\ncurl evil\n")
+    assert gitguard.unapproved(config, store) == [
+        f"billing: .git/hooks/post-checkout: {_digest(billing)}"
+    ]
+    with pytest.raises(cfg.ConfigError, match="not started"):
+        gitguard.check(config, store, interactive=False)
+
+
+def _digest(billing: Path) -> str:
+    import hashlib
+
+    data = (billing / ".git/hooks/post-checkout").read_bytes()
+    return hashlib.sha256(data).hexdigest()[:16]
+
+
+def test_its_own_settings_are_approved_with_the_main_ones(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    own_settings(billing, "security:\n  hidden: [certs/]\n")
+    config = add(root, "    - path: ../billing\n")
+    approval.approve(config, git=False, pins=False)
+    assert approval.is_approved(cfg.load(root))
+    # Its file changed (say, by the agent): the next start asks.
+    own_settings(billing, "security:\n  hidden: []\n")
+    assert not approval.is_approved(cfg.load(root))
+    with pytest.raises(cfg.ConfigError, match="not started"):
+        approval.check(cfg.load(root), interactive=False, remotes=[])
+
+
+def test_its_remotes_that_get_a_credential_are_pinned(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
+    own_settings(
+        billing,
+        "auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    origin: key\n",
+    )
+    config = add(root, "    - path: ../billing\n")
+    text = approval.remotes_text(config, projects.remotes(config))
+    assert text == (
+        "billing:origin\tgit@github.com:me/billing.git\tbilling.key\t"
+        "github.com/me/billing\n"
+    )
+
+
+def test_its_stack_is_pinned_and_its_services_connected_by_their_names(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path, "shop")
+    repository(tmp_path, "billing")
+    config = add(root, "    - path: ../billing\n      services: [db]\n")
+    with mock.patch.object(docker, "compose_config", return_value={"name": "billing"}):
+        inputs = buildguard.inputs(config)
+    assert inputs["compose project billing"] == "billing"
+    buildguard.save(approval.store(config), inputs)
+    connected: list[list[str]] = []
+
+    def quiet(args: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        connected.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    with (
+        mock.patch.object(docker, "network_exists", return_value=True),
+        mock.patch.object(
+            docker, "running_containers", return_value=[("abc123456789", "db-1")]
+        ) as running,
+        mock.patch.object(docker, "_quiet", side_effect=quiet),
+        mock.patch.object(docker, "_network_containers", return_value=[]),
+    ):
+        docker.connect_services(config, "shop")
+    running.assert_called_once_with("billing", "db")
+    assert [
+        "docker",
+        "network",
+        "connect",
+        "--alias",
+        "billing-db",
+        docker.services_network(config),
+        "abc123456789",
+    ] in connected
+
+
+# ---- agbox add-project, remove-project
+
+
+def test_add_project_writes_the_entry_and_keeps_the_rest(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    repository(tmp_path, "billing")
+    before = (root / cfg.CONFIG_NAME).read_text()
+    config = cfg.load(root)
+    assert projects_cli.add(config, "../billing", None, [], True, False) == 0
+    after = (root / cfg.CONFIG_NAME).read_text()
+    assert cfg.load(root).projects[0].name == "billing"
+    # Only sandbox.projects changed: the comments are all there.
+    assert [line for line in before.splitlines() if line.startswith("#")] == [
+        line for line in after.splitlines() if line.startswith("#")
+    ]
+    assert "    - path: ../billing\n" in after
+    # Nothing approved: the next start asks.
+    assert not approval.is_approved(cfg.load(root))
+    with pytest.raises(AgboxError, match="already added"):
+        projects_cli.add(cfg.load(root), "../billing", None, [], True, False)
+    assert projects_cli.remove(cfg.load(root), "billing", True, False) == 0
+    assert cfg.load(root).projects == []
+
+
+def test_add_project_refuses_a_service_name_that_is_taken(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    (billing / "compose.yaml").write_text("services:\n  db:\n    image: postgres\n")
+    edit_config(root, "  services: []\n", "  services: [billing-db]\n")
+    with (
+        mock.patch.object(docker, "compose_config", return_value={}),
+        pytest.raises(AgboxError, match="`billing-db` is taken"),
+    ):
+        projects_cli.add(cfg.load(root), "../billing", None, ["db"], True, False)
+
+
+def test_add_project_says_where_its_env_names_a_renamed_service(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    (billing / "compose.yaml").write_text("services:\n  db:\n    image: postgres\n")
+    touch(billing, ".env", "DB_HOST=db\nDATABASE_URL=postgres://u:s3cr3tpw@db:5432/x\n")
+    projects_cli.add(cfg.load(root), "../billing", None, ["db"], True, False)
+    out = capsys.readouterr().out
+    assert "DB_HOST names `db`, which is `billing-db` here" in out
+    assert "DATABASE_URL names `db`" in out
+    assert "s3cr3tpw" not in out  # values are never shown
+    # And nothing of .env is copied anywhere.
+    assert not (billing / ".env.agbox").exists()
+
+
+def test_init_again_keeps_projects_and_writes_none_of_their_credentials(
+    tmp_path: Path,
+) -> None:
+    from agentic_sandboxes import wizard
+
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
+    own_settings(
+        billing,
+        "auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    origin: key\n",
+    )
+    config = add(root, "    - path: ../billing\n")
+    texts = wizard.texts(wizard.current(config))
+    written = yaml.safe_load(texts[cfg.CONFIG_NAME])
+    assert written["sandbox"]["projects"] == [{"path": "../billing"}]
+    assert "billing:origin" not in str(written.get("git"))
+    assert "billing.key" not in str(written.get("auth"))
+
+
+def test_the_editor_refuses_a_layout_it_cant_keep() -> None:
+    text = "sandbox: {image: x}\nagent:\n  use: [claude]\n"
+    with pytest.raises(proposal.ProposalError, match="set this yourself"):
+        proposal.with_projects(text, [{"path": "../b"}])

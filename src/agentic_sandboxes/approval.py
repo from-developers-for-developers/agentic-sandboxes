@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import shutil
 import sys
 import unicodedata
 from pathlib import Path
@@ -40,6 +41,8 @@ if TYPE_CHECKING:
     from .gitrepos import Remote
 
 FILES = (CONFIG_NAME, OVERRIDE_NAME)
+# Where added projects' approved settings are kept, in the store.
+PROJECTS_DIR = "projects"
 # The approved `compose:` of agbox.local.yaml, as compose reads it.
 APPROVED_COMPOSE = "compose.yaml"
 # Container settings in agbox.local.yaml's `compose:` that take a protection
@@ -114,7 +117,20 @@ def check(
 
 def _settings_approved(config: Config) -> bool:
     folder = store(config)
-    return folder.exists() and _current(config) == _read(folder)
+    current = _current(config)
+    return folder.exists() and current == _read(folder, list(current))
+
+
+def _label(config: Config, name: str) -> str:
+    """How a settings file of `_current` is shown: by its name, an added
+    project's by its path."""
+    project, _, file = name.removeprefix(PROJECTS_DIR + "/").partition("/")
+    if not file:
+        return config.file_name(name)
+    for added in config.projects:
+        if added.name == project:
+            return str(added.config.config_dir / added.config.file_name(file))
+    return name
 
 
 def _check_settings(
@@ -129,31 +145,30 @@ def _check_settings(
             "agbox: first start in this folder; it comes with these sandbox settings:",
             file=sys.stderr,
         )
-        for name in FILES:
-            text = current[name]
+        for name, text in current.items():
             if text is not None:
                 # Whole: a line starting with "#" may be content (inside a
                 # block scalar), not a comment.
                 sys.stderr.write(
-                    f"--- {config.file_name(name)}\n"
+                    f"--- {_label(config, name)}\n"
                     + "".join(f"  {shown(line)}\n" for line in text.splitlines())
                 )
         _show_changes(changes)
         _confirm_risks(current[OVERRIDE_NAME], interactive, config.local_name)
         approve(config, git=False, pins=False)
         return
-    approved = _read(folder)
+    approved = _read(folder, list(current))
     print(
         "agbox: the sandbox settings changed since you last approved them:",
         file=sys.stderr,
     )
-    for name in FILES:
+    for name in current:
         if current[name] != approved[name]:
             diff = difflib.unified_diff(
                 (approved[name] or "").splitlines(),
                 (current[name] or "").splitlines(),
-                f"{config.file_name(name)} (approved)",
-                f"{config.file_name(name)} (now)",
+                f"{_label(config, name)} (approved)",
+                f"{_label(config, name)} (now)",
                 lineterm="",
             )
             sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
@@ -336,18 +351,19 @@ def approve(
 
     folder = store(config)
     if git:
-        gitguard.save(
-            folder, gitguard.findings(config.root, gitguard.hidden_folders(config))
-        )
+        gitguard.save(folder, gitguard.sandbox_findings(config))
     if pins:
         _save_pins(config, remotes_text(config, remotes))
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "path").write_text(str(config.config_dir) + "\n", encoding="utf-8")
+    # Projects no longer added leave nothing approved behind.
+    shutil.rmtree(folder / PROJECTS_DIR, ignore_errors=True)
     for name, text in _current(config).items():
         target = folder / name
         if text is None:
             target.unlink(missing_ok=True)
         else:
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding="utf-8")
 
 
@@ -389,20 +405,30 @@ def is_approved(config: Config) -> bool:
 
 
 def _current(config: Config) -> dict[str, str | None]:
-    """The settings as loaded; a Config built by hand has no texts: read them."""
+    """The settings as loaded (a Config built by hand has no texts: read
+    them), and each added project's own, as `projects/NAME/FILE`: they
+    decide what the sandbox gives that project, so they are approved too."""
     if config.texts:
-        return {name: config.texts.get(name) for name in FILES}
-    return {
-        name: _read_file(config.config_dir / config.file_name(name)) for name in FILES
-    }
+        current = {name: config.texts.get(name) for name in FILES}
+    else:
+        current = {
+            name: _read_file(config.config_dir / config.file_name(name))
+            for name in FILES
+        }
+    for project in config.projects:
+        for name in FILES:
+            current[f"{PROJECTS_DIR}/{project.name}/{name}"] = project.config.texts.get(
+                name
+            )
+    return current
 
 
 def _read_file(path: Path) -> str | None:
     return path.read_text(encoding="utf-8") if path.is_file() else None
 
 
-def _read(folder: Path) -> dict[str, str | None]:
-    return {name: _read_file(folder / name) for name in FILES}
+def _read(folder: Path, names: list[str]) -> dict[str, str | None]:
+    return {name: _read_file(folder / name) for name in names}
 
 
 # ---- the remotes git.access gives a credential
@@ -423,12 +449,14 @@ def _pins_store(config: Config) -> Path:
 def remotes_text(config: Config, remotes: list[Remote] | None = None) -> str:
     """Each remote that gets a credential: "name<TAB>url<TAB>auth<TAB>where"
     lines, `where` the repository it reaches (host/path, an alias resolved)."""
-    from . import access, gitrepos
+    from . import access
 
     if not config.git_access:
         return ""
     if remotes is None:
-        remotes = gitrepos.read(config.root)
+        from . import projects
+
+        remotes = projects.remotes(config)
     lines = []
     for remote in remotes:
         if remote.secret:

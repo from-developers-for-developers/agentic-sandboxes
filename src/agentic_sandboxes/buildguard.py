@@ -53,6 +53,8 @@ def inputs(config: Config) -> dict[str, str]:
     if path is not None:
         result[f"Dockerfile {path}"] = path.read_text(encoding="utf-8")
     if image.startswith("service:") or config.services:
+        # The folder's own stack: its name decides whose containers
+        # `services` reaches, and an image may come from it.
         project = docker.compose_config(config)
         result["compose project"] = str(project.get("name", ""))
         if image.startswith("service:"):
@@ -60,6 +62,11 @@ def inputs(config: Config) -> dict[str, str]:
             spec = project.get("services", {}).get(service)
             if spec is not None:
                 result.update(_service_inputs(service, spec))
+    # An added project's stack decides whose containers its services are.
+    for added in config.projects:
+        if added.services:
+            stack = docker.compose_config(added.config)
+            result[f"compose project {added.name}"] = str(stack.get("name", ""))
     return result
 
 
@@ -118,9 +125,11 @@ def approved_dockerfile(config: Config, store: Path) -> str:
     return text
 
 
-def approved_project(config: Config, store: Path) -> str:
-    """The approved compose project name of the folder's stack."""
-    name = (load(store) or {}).get("compose project")
+def approved_project(config: Config, store: Path, project: str | None = None) -> str:
+    """The approved compose project name of the folder's stack, or of an
+    added project's (by its name)."""
+    key = f"compose project {project}" if project else "compose project"
+    name = (load(store) or {}).get(key)
     if not name:
         raise ConfigError(
             "the compose project is not approved yet; run `agbox` in a terminal "

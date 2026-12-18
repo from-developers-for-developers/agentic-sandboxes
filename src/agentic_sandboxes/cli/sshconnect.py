@@ -43,8 +43,8 @@ from .. import (
     docker,
     generate,
     gitguard,
-    gitrepos,
     hidden,
+    projects,
     sshhost,
     sshlibs,
     startlock,
@@ -289,7 +289,7 @@ def _ask_again(config: cfg.Config) -> None:
     refuses (`agbox approve` in a terminal)."""
     generate.check_spellings(config)
     store = approval.store(config)
-    approval.check(config, interactive=False, remotes=gitrepos.read(config.root))
+    approval.check(config, interactive=False, remotes=projects.remotes(config))
     gitguard.check(config, store, interactive=False)
     buildguard.check(config, store, interactive=False)
 

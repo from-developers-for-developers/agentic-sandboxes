@@ -8,6 +8,7 @@ which win over agbox.yaml's, and, under `compose:`, plain Docker Compose additio
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import hashlib
 import json
@@ -41,6 +42,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "host_values",
         "workspace",
         "copy",
+        "projects",
     ),
     "security": ("outbound", "host_access", "hidden", "replace"),
 }
@@ -216,6 +218,19 @@ sandbox:
   # with `agbox sync files`; never a hidden one (`replace` shows a stand-in).
   copy:{copy}
 
+  # Other projects this sandbox holds too, each at its own path with every
+  # protection this one gets (shared workspace only). Their own agbox.yaml,
+  # if any, adds its hidden, replace and copy, and the auth and git.access
+  # of its remotes; nothing else of it is used. Their compose services the
+  # sandbox reaches as NAME-SERVICE, or by the names you give. `agbox
+  # add-project PATH` adds one. E.g.:
+  #   projects:
+  #     - path: ../billing
+  #       services: [api, db]        # billing-api, billing-db
+  #     - path: ../auth
+  #       services: {{web: auth-web}}
+  projects:{projects}
+
 security:
   # Where the sandbox may connect on the internet:
   #   strict: only the domains on your outbound list (Claude, git hosts,
@@ -355,11 +370,14 @@ class Auth:
     # text or another reference), when the field holds the token alone.
     op: str | None = None
     op_user: str | None = None
+    # An added project's entry is named `PROJECT.NAME` in the main project's
+    # settings; its token stays stored under the project's own name for it.
+    stored: str | None = None
 
     @property
     def token_name(self) -> str:
         """The name its token is stored under (credentials.store)."""
-        return f"auth:{self.scope}:{self.name}"
+        return f"auth:{self.scope}:{self.stored or self.name}"
 
     @property
     def written(self) -> dict[str, Any]:
@@ -428,10 +446,30 @@ class Config:
     # folder has them, see `settings_names`.
     settings_name: str = CONFIG_NAME
     local_name: str = OVERRIDE_NAME
+    # sandbox.projects: the projects mounted beside this one (see Project).
+    projects: list[Project] = field(default_factory=list)
 
     @property
     def config_dir(self) -> Path:
         return self.settings or self.root
+
+    @property
+    def folders(self) -> list[Config]:
+        """Every folder the sandbox mounts, each with its own settings: this
+        one, then the added projects'."""
+        return [self, *(project.config for project in self.projects)]
+
+    @property
+    def service_names(self) -> dict[str, tuple[str | None, str]]:
+        """Each service's name in the sandbox -> (its project, None for this
+        one; its compose service)."""
+        names: dict[str, tuple[str | None, str]] = {
+            service: (None, service) for service in self.services
+        }
+        for project in self.projects:
+            for service, name in project.services.items():
+                names[name] = (project.name, service)
+        return names
 
     def file_name(self, role: str) -> str:
         """The file read as `role` (CONFIG_NAME or OVERRIDE_NAME)."""
@@ -490,6 +528,37 @@ class Config:
     @property
     def override_file(self) -> Path:
         return self.config_dir / self.local_name
+
+
+@dataclass
+class Project:
+    """A project added to the sandbox (`sandbox.projects`): mounted at its own
+    path with the main project's protections. Its own settings, when it has
+    an agbox.yaml, add what belongs to its folder: `hidden`, `replace`,
+    `copy`, and the `auth` and `git.access` its remotes use (merged into the
+    main project's as `NAME.ENTRY`, its remotes as `NAME:REMOTE`)."""
+
+    name: str
+    # Its folder's settings: its own agbox.yaml's (or none), `hidden` with
+    # the main project's patterns too.
+    config: Config
+    # Compose service of its stack -> the name the sandbox reaches it by.
+    services: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def root(self) -> Path:
+        return self.config.root
+
+    @property
+    def written(self) -> dict[str, Any]:
+        """As `agbox add-project` writes it."""
+        entry: dict[str, Any] = {"path": str(self.root), "name": self.name}
+        if self.services:
+            default = {s: f"{self.name}-{s}" for s in self.services}
+            entry["services"] = (
+                list(self.services) if self.services == default else self.services
+            )
+        return entry
 
 
 def slug(name: str) -> str:
@@ -895,7 +964,12 @@ def compose_node(text: str | None) -> yaml.Node | None:
     return None
 
 
-def load(root: Path, settings: Path | None = None, text: str | None = None) -> Config:
+def load(
+    root: Path,
+    settings: Path | None = None,
+    text: str | None = None,
+    added: bool = False,
+) -> Config:
     """The settings of `root` (`settings`: the folder agbox.yaml is in, when
     it is not `root`); `text`: agbox.yaml's text to check instead of the
     file's, as an edit would leave it."""
@@ -982,6 +1056,18 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         if local.get("agent.login") not in (None, "")
         else _agent_login(data, agents, path)
     )
+    hidden = _str_list(data, "security.hidden", path)
+    services = _str_list(data, "sandbox.services", path)
+    workspace = _choice(data, "sandbox.workspace", WORKSPACES, path)
+    # An added project's own `projects:` is never followed: only the main
+    # project's list counts, so two projects that add each other just work.
+    projects = (
+        []
+        if added
+        else _projects(data, path, root, is_global, hidden, services, workspace)
+    )
+    for project in projects:
+        auth, access = _merge_project(project, auth, access, path)
     return Config(
         settings=settings,
         root=root,
@@ -989,14 +1075,14 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         default_agent=default,
         image=_opt_str(data, "sandbox.image", path),
         network=_opt_str(data, "sandbox.network", path),
-        services=_str_list(data, "sandbox.services", path),
+        services=services,
         host_access=_bool(data, "security.host_access", path),
         outbound=_choice(data, "security.outbound", ("strict", "open"), path),
         auth=auth,
         git_identity=identity,
         git_access=access,
         mcp_auth=_mcp_auth(((agent_mcp, path), (local_mcp_, local_path)), auth),
-        hidden=_str_list(data, "security.hidden", path),
+        hidden=hidden,
         replace=_str_map(data, "security.replace", path),
         host_values=_host_values(data, path),
         agent_settings=_agent_settings(data, path),
@@ -1004,14 +1090,190 @@ def load(root: Path, settings: Path | None = None, text: str | None = None) -> C
         local_mcp=local_mcp_,
         agent_login=login,
         install=_str_list(data, "sandbox.install", path),
-        workspace=_choice(data, "sandbox.workspace", WORKSPACES, path),
+        workspace=workspace,
         copy=_copy(data, path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         ssh=ssh_mode(root),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
         settings_name=settings_name,
         local_name=local_name,
+        projects=projects,
     )
+
+
+PROJECT_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?")
+PROJECT_KEYS = ("path", "name", "services")
+# A name a service can be reached by: a DNS label.
+SERVICE_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def project_name(folder: Path) -> str:
+    """The name an added project gets unless `name:` says another: its
+    folder's, as a DNS label."""
+    value = re.sub(r"[^a-z0-9]+", "-", folder.name.lower()).strip("-")[:32]
+    return value.strip("-") or "project"
+
+
+def _projects(
+    data: dict[str, Any],
+    path: Path,
+    root: Path,
+    is_global: bool,
+    hidden: list[str],
+    services: list[str],
+    workspace: str,
+) -> list[Project]:
+    """sandbox.projects: each added project, its own settings read, every
+    name in the sandbox checked against the others."""
+    value = data.get("sandbox.projects")
+    if value is None or value == []:
+        return []
+    where = f"{path}: sandbox.projects"
+    if is_global:
+        raise ConfigError(
+            f"{where} is for a folder's own agbox.yaml, not the global one"
+        )
+    if workspace == WORKSPACE_ISOLATED:
+        raise ConfigError(
+            f"{where}: added projects work with `sandbox.workspace: shared` for "
+            "now; an isolated workspace takes the main project alone"
+        )
+    if not isinstance(value, list):
+        raise ConfigError(f"{where} must be a list of projects (`- path: ../other`)")
+    found: list[Project] = []
+    roots = [root.resolve()]
+    taken = {name: "this project's" for name in services}
+    for number, item in enumerate(value, 1):
+        at = f"{where}[{number}]"
+        entry = {"path": item} if isinstance(item, str) else item
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            raise ConfigError(f"{at}: a path, or a mapping with `path:`")
+        unknown = sorted(str(k) for k in set(entry) - set(PROJECT_KEYS))
+        if unknown:
+            raise ConfigError(
+                f"{at}: unknown setting(s) {', '.join(unknown)}; "
+                f"it holds {', '.join(PROJECT_KEYS)}"
+            )
+        folder = project_folder(entry["path"], root, at)
+        for other in roots:
+            if folder == other or other in folder.parents or folder in other.parents:
+                raise ConfigError(
+                    f"{at}: {folder} is, holds or is inside "
+                    f"{'this project' if other == roots[0] else other}; a project "
+                    "is added once, beside the others"
+                )
+        roots.append(folder)
+        name = entry.get("name") or project_name(folder)
+        if not isinstance(name, str) or not PROJECT_NAME.fullmatch(name):
+            raise ConfigError(
+                f"{at}: name {name!r}: lower-case letters, digits and dashes (up to 32)"
+            )
+        if any(project.name == name for project in found):
+            raise ConfigError(
+                f"{at}: another project is named `{name}`; give one `name:`"
+            )
+        mapping = _project_services(entry.get("services"), name, at)
+        for service, shown_as in mapping.items():
+            if shown_as in taken:
+                raise ConfigError(
+                    f"{at}: services: `{shown_as}` ({name}'s `{service}`) is also "
+                    f"{taken[shown_as]}; two services of one name would each "
+                    f"answer it, at random: give one another name "
+                    f"(`services: {{{service}: {name}-{service}}}`)"
+                )
+            taken[shown_as] = f"{name}'s `{service}`"
+        found.append(Project(name, project_settings(folder, hidden), mapping))
+    return found
+
+
+def project_folder(text: str, root: Path, at: str) -> Path:
+    """An added project's folder, from `path:` as written (relative to the
+    main project), checked and resolved."""
+    folder = Path(text).expanduser()
+    if not folder.is_absolute():
+        folder = root / folder
+    folder = Path(os.path.normpath(folder))
+    if not folder.is_dir():
+        raise ConfigError(f"{at}: {folder} is not a folder")
+    # Mounted where it really is: a link of yours could be repointed.
+    folder = folder.resolve()
+    if too_broad(folder):
+        raise ConfigError(
+            f"{at}: {folder} is far more than a project (a disk, your home)"
+        )
+    return folder
+
+
+def _project_services(value: Any, name: str, at: str) -> dict[str, str]:
+    """`services:`, a list (each as NAME-SERVICE) or a mapping of service to
+    the name the sandbox reaches it by."""
+    if value is None:
+        return {}
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        mapping = {service: f"{name}-{service}" for service in value}
+    elif isinstance(value, dict) and all(
+        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    ):
+        mapping = dict(value)
+    else:
+        raise ConfigError(
+            f"{at}: services: a list of its compose services, or a mapping of "
+            "each to the name the sandbox reaches it by"
+        )
+    for service, shown_as in mapping.items():
+        if not SERVICE_NAME.fullmatch(shown_as):
+            raise ConfigError(
+                f"{at}: services: `{service}` as {shown_as!r}: a name of letters, "
+                "digits and dashes"
+            )
+    return mapping
+
+
+def project_settings(folder: Path, hidden: list[str]) -> Config:
+    """An added project's own settings, when it has them, with the main
+    project's `hidden` patterns before its own: the project gets every
+    protection the main one has, and what its own settings add."""
+    settings_name, _ = settings_names(folder)
+    if (folder / settings_name).is_file():
+        try:
+            config = load(folder, added=True)
+        except ConfigError as error:
+            raise ConfigError(f"added project {folder}: {error}") from None
+    else:
+        config = Config(root=folder, agents=[], default_agent="", texts={})
+        config.texts = {CONFIG_NAME: None, OVERRIDE_NAME: None}
+    config.hidden = [*hidden, *(p for p in config.hidden if p not in hidden)]
+    config.services = []
+    config.projects = []
+    return config
+
+
+def _merge_project(
+    project: Project, auth: dict[str, Auth], access: dict[str, str], path: Path
+) -> tuple[dict[str, Auth], dict[str, str]]:
+    """The main project's `auth` and `git.access` with the project's own
+    added: its entries as `NAME.ENTRY` (stored under their own names), its
+    remotes as `NAME:REMOTE`, `"*"` as every remote of the project's. A
+    repository pattern both give keeps the main project's credential."""
+    own = project.config
+    renamed = {entry_name: f"{project.name}.{entry_name}" for entry_name in own.auth}
+    merged_auth = dict(auth)
+    for entry_name, entry in own.auth.items():
+        merged_auth[renamed[entry_name]] = dataclasses.replace(
+            entry, name=renamed[entry_name], stored=entry.stored or entry.name
+        )
+    merged_access = dict(access)
+    for key, entry_name in own.git_access.items():
+        if key == EVERY_REMOTE:
+            target = f"{project.name}:{EVERY_REMOTE}"
+        elif access_pattern(key):
+            target = key
+        else:
+            target = f"{project.name}:{key}"
+        if target in merged_access:
+            continue  # the main project's own rule for this pattern stays
+        merged_access[target] = renamed[entry_name]
+    return merged_auth, merged_access
 
 
 DEFAULT_HIDDEN = [".env", "*.key", "id_rsa", "id_ed25519", "secrets/"]
@@ -1037,6 +1299,7 @@ def render(
     self_analysis: bool = True,
     workspace: str = WORKSPACE_SHARED,
     copy: list[str] | None = None,
+    projects: list[Any] | None = None,
     shared: bool = False,
 ) -> str:
     """agbox.yaml with these values and all the explaining comments. shared:
@@ -1058,6 +1321,7 @@ def render(
             network=f" {scalar(network)}" if network else "",
             workspace=workspace,
             copy=_block(copy or [], 4, "[]"),
+            projects=_block(projects or [], 4, "[]"),
             hidden="\n".join(f"    - {scalar(p)}" for p in hidden)
             if hidden
             else "    []",

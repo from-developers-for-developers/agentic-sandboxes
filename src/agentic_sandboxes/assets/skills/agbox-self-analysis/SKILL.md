@@ -31,6 +31,15 @@ Why this runs now: $ARGUMENTS
 
 If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 
+`AGBOX_PROJECTS`, when set, lists the projects added beside this one, a
+`NAME=PATH` line each (`sandbox.projects` in this project's `agbox.yaml`).
+Check each of them as you check this one: its tools, the services it
+reaches (the names the sandbox gives them, often `NAME-SERVICE`: compare
+them with the host names its own config files use, and say where one would
+reach the wrong service), its files made on the host. Report per project.
+What a proposal adds (`install`, domains, services) goes in this project's
+settings, which serve them all.
+
 Later in the session, when a sandbox limit blocks you (permission denied, a
 403 from the outbound proxy, a missing tool, a hidden file), stop that line
 of work and don't work around it. Say what was refused and why, write down

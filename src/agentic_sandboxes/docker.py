@@ -429,9 +429,10 @@ def services_network(config: Config) -> str:
 
 
 def connect_services(config: Config, own_project: str) -> str | None:
-    """Put exactly the listed services of the folder's compose stack on the
-    sandbox's private network, under their service names. Returns its name."""
-    if not config.services:
+    """Put exactly the listed services on the sandbox's private network: the
+    folder's compose stack's under their service names, an added project's
+    under the names it gives them. Returns its name."""
+    if not config.service_names:
         return None
     network = services_network(config)
     if not network_exists(network):
@@ -445,23 +446,20 @@ def connect_services(config: Config, own_project: str) -> str | None:
 
     # By the approved project name, not `docker compose ps` in the folder,
     # whose .env could name another project's containers.
-    stack = approved_project(config, store(config))
+    approved = store(config)
     wanted = set()
-    for service in config.services:
+    for name, (project, service) in config.service_names.items():
+        stack = approved_project(config, approved, project)
         ids = [container for container, _ in running_containers(stack, service)]
         if not ids:
+            whose = f"{project}'s " if project else ""
             raise ConfigError(
-                f"services: `{service}` is not running; start your stack first"
+                f"services: {whose}`{service}` is not running; start "
+                f"{'its' if project else 'your'} stack first"
             )
         for container in ids:
             wanted.add(container[:12])
-            result = _quiet(
-                ["docker", "network", "connect", "--alias", service, network, container]
-            )
-            if result.returncode != 0 and "already exists" not in result.stderr:
-                raise ConfigError(
-                    f"services: could not connect `{service}`: {result.stderr.strip()}"
-                )
+            _connect(network, container, name)
     # Whatever is no longer listed leaves the network (the sandbox's own stay).
     for container in _network_containers(network):
         info = _inspect([container])
@@ -475,6 +473,30 @@ def connect_services(config: Config, own_project: str) -> str | None:
         if container[:12] not in wanted and project != own_project:
             _quiet(["docker", "network", "disconnect", network, container])
     return network
+
+
+def _connect(network: str, container: str, name: str) -> None:
+    """`container` on `network`, reached by `name` alone: one connected
+    before under another name (the settings renamed it) is connected anew."""
+    args = ["docker", "network", "connect", "--alias", name, network, container]
+    result = _quiet(args)
+    if result.returncode != 0 and "already exists" in result.stderr:
+        if name in _aliases(network, container):
+            return
+        _quiet(["docker", "network", "disconnect", network, container])
+        result = _quiet(args)
+    if result.returncode != 0:
+        raise ConfigError(
+            f"services: could not connect `{name}`: {result.stderr.strip()}"
+        )
+
+
+def _aliases(network: str, container: str) -> list[str]:
+    info = _inspect([container])
+    networks = (
+        (info[0].get("NetworkSettings", {}).get("Networks") or {}) if info else {}
+    )
+    return list((networks.get(network) or {}).get("Aliases") or [])
 
 
 def exposure_warnings(

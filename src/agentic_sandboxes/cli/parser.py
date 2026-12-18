@@ -22,6 +22,9 @@ agbox disable ssh            stop that
 agbox stop                   stop the sandbox SSH apps use here
 agbox auth [set|clear NAME]  the credentials of auth: in your settings
 agbox auth 1password [set|clear]  the service account op:// tokens are read with
+agbox add-project [PATH]     add another project to this sandbox (asks)
+agbox remove-project NAME    take an added project out
+agbox projects               the projects added to this sandbox
 """
 
 from __future__ import annotations
@@ -114,6 +117,13 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         ("disable", "no longer let SSH apps use this folder's sandbox"),
         ("stop", "stop the sandbox SSH apps use here (it keeps running otherwise)"),
+        (
+            "add-project",
+            "add another project to this sandbox, mounted at its own path with "
+            "the same protections (writes sandbox.projects; asks)",
+        ),
+        ("remove-project", "take an added project out of this sandbox"),
+        ("projects", "the projects added to this sandbox, and their services"),
     ):
         sub = commands.add_parser(
             name,
@@ -149,6 +159,18 @@ def build_parser() -> argparse.ArgumentParser:
                 help="also remove agbox/<branch> for branches the sandbox no "
                 "longer has",
             )
+        if name == "add-project":
+            sub.add_argument("path", nargs="?", help="its folder")
+            sub.add_argument("--name", help="its name here (default: its folder's)")
+            sub.add_argument(
+                "--services",
+                type=lambda text: [s for s in text.split(",") if s],
+                help="its compose services the sandbox may reach, comma-separated",
+            )
+            sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
+        if name == "remove-project":
+            sub.add_argument("name", help="the project's name here")
+            sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
         if name == "sync":
             sub.add_argument(
                 "what",
@@ -209,6 +231,9 @@ def build_parser() -> argparse.ArgumentParser:
             "auth",
             "fetch",
             "sync",
+            "add-project",
+            "remove-project",
+            "projects",
         ):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")
         if name == "bash":

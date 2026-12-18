@@ -14,13 +14,14 @@ from .. import (
     docker,
     generate,
     gitguard,
-    gitrepos,
     hiddenguard,
     progress,
+    projects,
 )
 from .. import config as cfg
 from ..errors import AgboxError
 from . import auth, domains, initialization, sandbox, ssh, sshconnect, token
+from . import projects as projects_cli
 from . import workspace as workspace_cli
 from .parser import build_parser, split_passthrough
 
@@ -77,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
                     f"agbox: warning: {config.local_name} takes a protection away: "
                     + approval.shown(risk)
                 )
-            remotes = gitrepos.read(config.root)
+            remotes = projects.remotes(config)
             for line in approval.pin_changes(
                 config, approval.remotes_text(config, remotes)
             ):
@@ -85,7 +86,7 @@ def main(argv: list[str] | None = None) -> int:
             approval.approve(config, remotes=remotes)
             files, dirs, replaced = generate.covered(config)
             hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
-            if config.image or config.services:
+            if config.image or config.services or config.projects:
                 docker.require_docker()
                 buildguard.save(approval.store(config), buildguard.inputs(config))
             print(
@@ -103,6 +104,14 @@ def main(argv: list[str] | None = None) -> int:
             return domains.blocked(config)
         if args.command == "reset":
             return sandbox.reset(config, args.everything, args.yes)
+        if args.command == "add-project":
+            return projects_cli.add(
+                config, args.path, args.name, args.services, args.yes, terminal
+            )
+        if args.command == "remove-project":
+            return projects_cli.remove(config, args.name, args.yes, terminal)
+        if args.command == "projects":
+            return projects_cli.show(config)
         if args.command == "fetch":
             return workspace_cli.fetch(config, args.prune)
         if args.command == "sync":

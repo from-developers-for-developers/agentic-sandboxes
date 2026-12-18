@@ -53,14 +53,31 @@ _RUNS = re.compile(
 
 
 def hidden_folders(config: Config) -> list[Path]:
-    """The folders the agent sees empty: nothing in them reaches the host, so
-    git directories there need no protection and are not searched."""
+    """The folders the agent sees empty, in every folder the sandbox mounts:
+    nothing in them reaches the host, so git directories there need no
+    protection and are not searched."""
     # The same list generate.covered makes (a replaced folder shows its
     # stand-in, so it is searched), so one search serves both.
-    replaced = replacements(config)
-    return [
-        d for d in hidden.resolve(config.root, config.hidden)[1] if d not in replaced
-    ]
+    found: list[Path] = []
+    for folder in config.folders:
+        replaced = replacements(folder)
+        found += [
+            d
+            for d in hidden.resolve(folder.root, folder.hidden)[1]
+            if d not in replaced
+        ]
+    return found
+
+
+def sandbox_findings(config: Config, skip: Collection[Path] | None = None) -> list[str]:
+    """findings() of every folder the sandbox mounts, an added project's
+    lines led by its name. `skip`: hidden folders (default: hidden now)."""
+    if skip is None:
+        skip = hidden_folders(config)
+    lines = findings(config.root, skip)
+    for project in config.projects:
+        lines += [f"{project.name}: {line}" for line in findings(project.root, skip)]
+    return sorted(lines)
 
 
 def git_dirs(root: Path, skip: Collection[Path] = ()) -> list[Path]:
@@ -167,7 +184,7 @@ def check(config: Config, store: Path, interactive: bool | None = None) -> None:
     appeared since you last approved; refuse when you don't approve."""
     from .approval import confirm
 
-    current = findings(config.root, hidden_folders(config))
+    current = sandbox_findings(config)
     approved = _load(store)
     if approved is None:  # first start with this check: what is there is yours
         save(store, current)
@@ -191,9 +208,7 @@ def unapproved(
     """What git would run now that you have not approved. `skip`: the folders
     that were hidden during the session (default: the ones hidden now)."""
     approved = _load(store) or []
-    if skip is None:
-        skip = hidden_folders(config)
-    return [line for line in findings(config.root, skip) if line not in approved]
+    return [line for line in sandbox_findings(config, skip) if line not in approved]
 
 
 def report(config: Config, store: Path, skip: Collection[Path] | None = None) -> None:

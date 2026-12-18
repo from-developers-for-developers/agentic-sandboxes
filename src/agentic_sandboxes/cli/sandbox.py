@@ -23,6 +23,7 @@ from .. import (
     hiddenguard,
     outbound,
     progress,
+    projects,
     proposal,
     selfanalysis,
     sessionrequests,
@@ -74,7 +75,7 @@ def _build(config: cfg.Config, agent: Agent) -> int:
         n
         for n in (
             docker.resolve_network(config),
-            docker.services_network(config) if config.services else None,
+            docker.services_network(config) if config.service_names else None,
         )
         if n
     ]
@@ -137,9 +138,8 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         generate.check_spellings(config)
     with progress.step("checking the settings are approved"):
         # Read once: what is approved is what the sandbox gets.
-        remotes = gitrepos.read(config.root)
-        problem = gitrepos.unreadable(config.root)
-        if problem:
+        remotes = projects.remotes(config)
+        for problem in projects.unreadable(config):
             print(f"agbox: warning: {approval.shown(problem)}", file=sys.stderr)
         approval.check(config, remotes=remotes)
     with progress.step("checking what git in this folder runs"):

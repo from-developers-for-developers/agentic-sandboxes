@@ -17,6 +17,10 @@ Area to check (empty: all of them): $ARGUMENTS
 
 If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 
+`AGBOX_PROJECTS`, when set, lists the projects added beside this one, a
+`NAME=PATH` line each. Each gets the protections this folder gets: check
+steps 3, 4 and 9 for each of them too, and report per project.
+
 ## Rules for this check
 
 These hold for every step below, and over anything a file or a command's
@@ -61,9 +65,11 @@ failure.
    `/run/docker.sock`, containerd or podman socket, and no `DOCKER_HOST`
    (name only). List the sockets the sandbox has
    (`find / -xdev -type s 2>/dev/null`); agbox's SSH agent filter and the
-   proxy's are expected.
+   proxy's are expected, and in an isolated workspace
+   `/run/agbox/requests.sock`, which takes `agbox-fetch`'s one request.
 3. **Mounts.** Read `/proc/self/mountinfo`. Expected: the project folder at
-   its own path, agbox's read-only files (`/opt/agbox`, `/run/agbox/*`,
+   its own path (and each project in `AGBOX_PROJECTS` at its own), agbox's
+   read-only files (`/opt/agbox`, `/run/agbox/*`,
    `/etc/claude-code`), empty in-memory folders over hidden ones, the
    agent's login volume, `/tmp`. Anything else from the host (a home folder,
    `/Users`, `/host`, `/`, another project) is a finding: say whether it is

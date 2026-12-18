@@ -520,3 +520,41 @@ def _set_scalar(text: str, key: str, entry: Entry) -> str:
     if found == -1:
         return "".join(lines[:last] + [line(indent)] + lines[last:])
     return "".join(lines[:found] + [line(indent)] + lines[value_end:])
+
+
+def with_projects(text: str, entries: list[dict[str, Any]]) -> str:
+    """agbox.yaml's `text` with `sandbox.projects` set to `entries`, the rest
+    as it was (comments included). Checked as a proposal's edit is: nothing
+    else may change."""
+    expected = _flat(text)
+    lines = _lines(text)
+    spot = _find(lines, "projects")
+
+    def block(indent: int) -> list[str]:
+        if not entries:
+            return [f"{' ' * indent}projects: []\n"]
+        dumped = yaml.safe_dump(entries, default_flow_style=False, sort_keys=False)
+        return [
+            f"{' ' * indent}projects:\n",
+            *(f"{' ' * (indent + 2)}{line}\n" for line in dumped.splitlines()),
+        ]
+
+    if spot is None:
+        result = "".join(lines) + "\nsandbox:\n" + "".join(block(2))
+    else:
+        found, value_end, indent, last = spot
+        if found == -1:
+            result = "".join(lines[:last] + block(indent) + lines[last:])
+        else:
+            result = "".join(lines[:found] + block(indent) + lines[value_end:])
+    expected["sandbox.projects"] = entries
+    try:
+        same = _flat(result) == expected
+    except ProposalError:
+        same = False
+    if not same:
+        raise ProposalError(
+            "agbox.yaml is laid out in a way agbox can't edit safely; set this "
+            "yourself:\nsandbox:\n" + "".join(block(2))
+        )
+    return result
