@@ -50,9 +50,12 @@ def settings(root: Path, **values: object) -> cfg.Config:
     )
 
 
-def helper(config: cfg.Config, clone: Path, action: str) -> list[str]:
+def helper(config: cfg.Config | workspace.Clone, clone: Path, action: str) -> list[str]:
+    where = (
+        config if isinstance(config, workspace.Clone) else workspace.Clone.of(config)
+    )
     clone.mkdir(exist_ok=True)
-    transfer = workspace.transfer_dir(config)
+    transfer = where.transfer
     environment = {
         **os.environ,
         "AGBOX_WORKSPACE": str(clone),
@@ -64,13 +67,15 @@ def helper(config: cfg.Config, clone: Path, action: str) -> list[str]:
         "GIT_COMMITTER_EMAIL": "agent@example.invalid",
     }
     subprocess.run(["sh", str(SCRIPT), action], check=True, env=environment)
-    lines = workspace.report(config)
+    lines = workspace.report(where)
     (transfer / "out" / workspace.REPORT_FILE).unlink(missing_ok=True)
     return lines
 
 
 def start(config: cfg.Config, clone: Path, action: str = workspace.START) -> list[str]:
-    workspace.prepare_inbound(config, config.root, git=True, files=True)
+    workspace.prepare_inbound(
+        workspace.Clone.of(config), config.root, git=True, files=True
+    )
     return helper(config, clone, action)
 
 
@@ -95,14 +100,63 @@ def _agent_env() -> dict[str, str]:
 
 
 def fetch(config: cfg.Config, clone: Path, prune: bool = False) -> str | None:
-    workspace.prepare_inbound(config, config.root, git=False, files=False)
+    workspace.prepare_inbound(
+        workspace.Clone.of(config), config.root, git=False, files=False
+    )
     helper(config, clone, workspace.EXPORT)
-    bundle = workspace.outbound_bundle(config)
+    bundle = workspace.outbound_bundle(workspace.Clone.of(config))
     if bundle is None:  # as `agbox fetch` does
         if prune:
-            workspace.drop_fetched(config)
+            workspace.drop_fetched(workspace.Clone.of(config))
         return None
-    return workspace.fetch(config, bundle, prune)
+    return workspace.fetch(workspace.Clone.of(config), bundle, prune)
+
+
+def test_an_added_project_s_branches_come_out_under_the_sandbox_s_name(
+    host: Path, tmp_path: Path
+) -> None:
+    billing = (tmp_path / "billing").resolve()
+    billing.mkdir()
+    git(billing, "init", "-q", "-b", "main")
+    git(billing, "config", "user.email", "you@example.invalid")
+    git(billing, "config", "user.name", "You")
+    (billing / "b.txt").write_text("billing\n")
+    git(billing, "add", ".")
+    git(billing, "commit", "-qm", "first")
+    added = workspace.Clone(settings(host), settings(billing), "billing")
+    clone = tmp_path / "billing-clone"
+    workspace.check_repository(added)
+    workspace.prepare_inbound(added, billing, git=True, files=True)
+    helper(added, clone, workspace.START)
+    assert git(clone, "symbolic-ref", "--short", "HEAD") == "main"
+    agent_commits(clone, "c.txt", "agent\n")
+
+    workspace.prepare_inbound(added, billing, git=False, files=False)
+    helper(added, clone, workspace.EXPORT)
+    bundle = workspace.outbound_bundle(added)
+    assert bundle is not None
+    workspace.fetch(added, bundle, prune=False)
+    # In billing's repository, under the main project's name: a sandbox of
+    # billing's own fetches into agbox/, and the two never meet.
+    refs = git(billing, "for-each-ref", "--format=%(refname)").splitlines()
+    assert "refs/remotes/agbox-host/main" in refs
+    assert not any(r.startswith("refs/remotes/agbox/") for r in refs)
+    assert git(billing, "rev-parse", "agbox-host/main") == git(
+        clone, "rev-parse", "main"
+    )
+    # Its own branch untouched; nothing reached the main project's repository.
+    assert git(billing, "log", "-1", "--format=%s", "main") == "first"
+    assert git(host, "for-each-ref", "refs/remotes/agbox-host/") == ""
+    # Pruned under its own name only.
+    git(clone, "branch", "-q", "-m", "main", "renamed")
+    workspace.prepare_inbound(added, billing, git=False, files=False)
+    helper(added, clone, workspace.EXPORT)
+    bundle = workspace.outbound_bundle(added)
+    assert bundle is not None
+    workspace.fetch(added, bundle, prune=True)
+    refs = git(billing, "for-each-ref", "--format=%(refname)").splitlines()
+    assert "refs/remotes/agbox-host/main" not in refs
+    assert "refs/remotes/agbox-host/renamed" in refs
 
 
 def test_the_clone_starts_on_your_branch_with_your_remotes(
@@ -126,7 +180,7 @@ def test_a_worktree_start_follows_the_worktrees_branch(
     tree = tmp_path / "tree"
     git(host, "worktree", "add", "-q", "-b", "feature/foo-123", str(tree))
     config = settings(host)
-    workspace.prepare_inbound(config, tree, git=True, files=False)
+    workspace.prepare_inbound(workspace.Clone.of(config), tree, git=True, files=False)
     clone = tmp_path / "clone"
     helper(config, clone, workspace.START)
     assert git(clone, "symbolic-ref", "--short", "HEAD") == "feature/foo-123"
@@ -188,7 +242,7 @@ def test_uncommitted_work_is_reported_not_fetched(host: Path, tmp_path: Path) ->
     clone = tmp_path / "clone"
     start(config, clone)
     (clone / "a.txt").write_text("changed\n")
-    workspace.prepare_inbound(config, host, git=False, files=False)
+    workspace.prepare_inbound(workspace.Clone.of(config), host, git=False, files=False)
     lines = helper(config, clone, workspace.EXPORT)
     assert any("uncommitted change(s) on dev stay in the sandbox" in x for x in lines)
 
@@ -276,7 +330,9 @@ def test_copy_refuses_a_hidden_entry(host: Path) -> None:
     (host / ".env").write_text("SECRET=1\n")
     config = settings(host, copy=[".env"], hidden=[".env"])
     with pytest.raises(cfg.ConfigError, match="hidden from the agent"):
-        workspace.prepare_inbound(config, host, git=False, files=True)
+        workspace.prepare_inbound(
+            workspace.Clone.of(config), host, git=False, files=True
+        )
 
 
 def test_copy_refuses_a_path_through_a_link(host: Path, tmp_path: Path) -> None:
@@ -285,12 +341,16 @@ def test_copy_refuses_a_path_through_a_link(host: Path, tmp_path: Path) -> None:
     (host / "conf").symlink_to(tmp_path / "elsewhere")
     config = settings(host, copy=["conf/x.yml"])
     with pytest.raises(cfg.ConfigError, match="symbolic link"):
-        workspace.prepare_inbound(config, host, git=False, files=True)
+        workspace.prepare_inbound(
+            workspace.Clone.of(config), host, git=False, files=True
+        )
 
 
 def test_a_remote_with_a_secret_in_its_url_is_left_out(host: Path) -> None:
     git(host, "remote", "add", "leaky", "https://user:tok3n@git.example.invalid/a.git")
-    inbound = workspace.prepare_inbound(settings(host), host, git=True, files=False)
+    inbound = workspace.prepare_inbound(
+        workspace.Clone.of(settings(host)), host, git=True, files=False
+    )
     assert [name for name, _ in inbound.remotes] == ["origin"]
     assert any(line.startswith("leaky:") for line in inbound.skipped)
     remotes = (workspace.transfer_dir(settings(host)) / "in" / "remotes").read_text()
@@ -301,32 +361,32 @@ def test_the_folder_must_be_a_repository_with_a_commit(tmp_path: Path) -> None:
     plain = tmp_path / "plain"
     plain.mkdir()
     with pytest.raises(AgboxError, match="git repository"):
-        workspace.check_repository(settings(plain))
+        workspace.check_repository(workspace.Clone.of(settings(plain)))
     git(plain, "init", "-q")
     with pytest.raises(AgboxError, match="needs a commit"):
-        workspace.check_repository(settings(plain))
+        workspace.check_repository(workspace.Clone.of(settings(plain)))
 
 
 def test_a_subfolder_of_a_repository_is_refused(host: Path) -> None:
     sub = host / "sub"
     sub.mkdir()
     with pytest.raises(AgboxError, match="inside"):
-        workspace.check_repository(settings(sub))
+        workspace.check_repository(workspace.Clone.of(settings(sub)))
 
 
 def test_what_comes_out_is_read_without_following_links(
     host: Path, tmp_path: Path
 ) -> None:
     config = settings(host)
-    workspace.prepare_inbound(config, host, git=False, files=False)
+    workspace.prepare_inbound(workspace.Clone.of(config), host, git=False, files=False)
     out = workspace.transfer_dir(config) / "out"
     (tmp_path / "secret").write_text("not for the report\n")
     (out / workspace.REPORT_FILE).symlink_to(tmp_path / "secret")
     with pytest.raises(AgboxError):
-        workspace.report(config)
+        workspace.report(workspace.Clone.of(config))
     (out / workspace.OUTBOUND_BUNDLE).symlink_to(tmp_path / "secret")
     with pytest.raises(AgboxError, match="not a file"):
-        workspace.outbound_bundle(config)
+        workspace.outbound_bundle(workspace.Clone.of(config))
 
 
 def test_an_oversized_bundle_is_refused(
@@ -336,11 +396,11 @@ def test_an_oversized_bundle_is_refused(
     clone = tmp_path / "clone"
     start(config, clone)
     agent_commits(clone, "b.txt", "agent\n")
-    workspace.prepare_inbound(config, host, git=False, files=False)
+    workspace.prepare_inbound(workspace.Clone.of(config), host, git=False, files=False)
     helper(config, clone, workspace.EXPORT)
     monkeypatch.setattr(workspace, "MAX_BUNDLE_BYTES", 10)
     with pytest.raises(AgboxError, match="push them instead"):
-        workspace.outbound_bundle(config)
+        workspace.outbound_bundle(workspace.Clone.of(config))
 
 
 def test_prune_removes_branches_the_sandbox_dropped(host: Path, tmp_path: Path) -> None:
@@ -377,7 +437,7 @@ def test_the_paths_mounted_over_are_listed_for_the_helper(host: Path) -> None:
     config = settings(
         host, hidden=[".env", "secrets/"], replace={"config/.env": ".env.agbox"}
     )
-    workspace.prepare_inbound(config, host, git=True, files=False)
+    workspace.prepare_inbound(workspace.Clone.of(config), host, git=True, files=False)
     listed = (
         workspace.transfer_dir(config) / "in" / workspace.MOUNTPOINTS_FILE
     ).read_text()

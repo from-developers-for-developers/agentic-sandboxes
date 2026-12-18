@@ -30,23 +30,39 @@ def _tell(line: str) -> None:
 
 
 def fill(config: cfg.Config, agent: Agent) -> None:
-    """Before a start: make the clone, or bring your commits and sandbox.copy
-    in. A sandbox of the folder already running keeps its checkout."""
-    workspace.check_repository(config)
+    """Before a start: make each clone, or bring your commits and
+    sandbox.copy in. A sandbox of the folder already running keeps its
+    checkouts."""
+    clones = workspace.clones(config)
+    for clone in clones:
+        workspace.check_repository(clone)
     workspace.make_folders(config)
+    image = generate.image_name(config, agent)
     with startlock.workspace(config):
-        inbound = workspace.prepare_inbound(
-            config, started_in or config.root, git=True, files=True
-        )
-        for line in inbound.skipped:
-            print(f"agbox: warning: remote {approval.shown(line)}", file=sys.stderr)
-        image = generate.image_name(config, agent)
-        if _running(config):
-            _helper(config, image, workspace.SYNC_GIT)
-            _helper(config, image, workspace.SYNC_FILES)
-        else:
-            _helper(config, image, workspace.START)
+        running = _running(config)
+        for clone in clones:
+            inbound = workspace.prepare_inbound(
+                clone, _start(clone), git=True, files=True
+            )
+            for line in inbound.skipped:
+                print(
+                    f"agbox: warning: {clone.label}remote {approval.shown(line)}",
+                    file=sys.stderr,
+                )
+            if running and docker.volume_exists(clone.volume):
+                _helper(clone, image, workspace.SYNC_GIT)
+                _helper(clone, image, workspace.SYNC_FILES)
+            else:
+                # A project added since the sandbox started gets its clone
+                # now; the running session sees it at its next start.
+                _helper(clone, image, workspace.START)
     _hint_ww(config)
+
+
+def _start(clone: workspace.Clone) -> Path:
+    """Whose checkout the clone follows: the main folder's where agbox
+    started (a worktree of it, say); an added project's own folder."""
+    return (started_in or clone.root) if clone.name is None else clone.root
 
 
 def fetch(
@@ -57,35 +73,53 @@ def fetch(
     quiet: bool = False,
     agent: Agent | None = None,
 ) -> int:
-    """`agbox fetch`: the agent's branches as agbox/<branch> here. quiet:
-    the helper's output is not shown, only told through `say` when it fails;
+    """`agbox fetch`: the agent's branches as agbox/<branch> here (in an
+    added project's repository, agbox-<this project>/<branch>). quiet: the
+    helper's output is not shown, only told through `say` when it fails;
     agent: whose image the helper runs in (None: the folder's default)."""
     image = _ready(config, "fetch", agent)
+    fetched: list[workspace.Clone] = []
     with startlock.workspace(config):
-        workspace.prepare_inbound(config, config.root, git=False, files=False)
-        _helper(config, image, workspace.EXPORT, say, quiet)
-        bundle = workspace.outbound_bundle(config)
-        if bundle is None:  # the helper said why
-            if prune:
-                for name in workspace.drop_fetched(config):
-                    say(f"- [deleted] {approval.shown(name)}")
-            return 0
-        try:
-            with progress.step("fetching the sandbox's branches"):
-                told = workspace.fetch(config, bundle, prune)
-        finally:
-            shutil.rmtree(workspace.transfer_dir(config) / "out", ignore_errors=True)
+        for clone in workspace.clones(config):
+            if clone.name is not None and not docker.volume_exists(clone.volume):
+                say(f"{clone.label}no clone yet: the next start makes it")
+                continue
+            if _fetch_one(clone, image, prune, say, quiet):
+                fetched.append(clone)
+    if not hint or not fetched:
+        return 0
+    for clone in fetched:
+        where = f" in {clone.root}" if clone.name else " here"
+        say(
+            f"{clone.label}the sandbox's branches are {clone.namespace}/<branch>"
+            f"{where}: `git log`, `git diff` or `git switch -c NAME "
+            f"{clone.namespace}/<branch>` them"
+        )
+    return 0
+
+
+def _fetch_one(
+    clone: workspace.Clone, image: str, prune: bool, say: Say, quiet: bool
+) -> bool:
+    """One clone's branches, fetched; whether it had any. The caller holds
+    the workspace lock."""
+    workspace.prepare_inbound(clone, clone.root, git=False, files=False)
+    _helper(clone, image, workspace.EXPORT, say, quiet)
+    bundle = workspace.outbound_bundle(clone)
+    if bundle is None:  # the helper said why
+        if prune:
+            for name in workspace.drop_fetched(clone):
+                say(f"{clone.label}- [deleted] {approval.shown(name)}")
+        return False
+    try:
+        with progress.step(f"{clone.label}fetching the sandbox's branches"):
+            told = workspace.fetch(clone, bundle, prune)
+    finally:
+        shutil.rmtree(clone.transfer / "out", ignore_errors=True)
     for line in told.splitlines():
         if not line.startswith("From "):
-            say(approval.shown(line.strip()))
-    if not hint:
-        return 0
-    say(
-        f"the sandbox's branches are {workspace.SANDBOX_NAMESPACE}/<branch> "
-        "here: `git log`, `git diff` or `git switch -c NAME "
-        f"{workspace.SANDBOX_NAMESPACE}/<branch>` them"
-    )
-    return 0
+            say(clone.label + approval.shown(line.strip()))
+    return True
 
 
 def fetch_for_session(config: cfg.Config, agent: Agent) -> list[str]:
@@ -117,21 +151,27 @@ def after_session(config: cfg.Config) -> None:
 
 
 def sync(config: cfg.Config, what: str) -> int:
-    """`agbox sync [git|files]`: your commits, sandbox.copy, or both, into the
-    clone now. A running sandbox keeps its checkout: your newer commits wait
-    at host/<branch> for the agent."""
+    """`agbox sync [git|files]`: your commits, sandbox.copy, or both, into
+    each clone now. A running sandbox keeps its checkouts: your newer commits
+    wait at host/<branch> for the agent."""
     image = _ready(config, "sync")
     git, files = what in ("all", "git"), what in ("all", "files")
-    workspace.check_repository(config)
+    clones = workspace.clones(config)
+    for clone in clones:
+        workspace.check_repository(clone)
     with startlock.workspace(config):
-        workspace.prepare_inbound(
-            config, started_in or config.root, git=git, files=files
-        )
         running = _running(config)
-        if git:
-            _helper(config, image, workspace.SYNC_GIT if running else workspace.START)
-        if files and (running or not git):
-            _helper(config, image, workspace.SYNC_FILES)
+        for clone in clones:
+            if clone.name is not None and not docker.volume_exists(clone.volume):
+                _tell(f"{clone.label}no clone yet: the next start makes it")
+                continue
+            workspace.prepare_inbound(clone, _start(clone), git=git, files=files)
+            if git:
+                _helper(
+                    clone, image, workspace.SYNC_GIT if running else workspace.START
+                )
+            if files and (running or not git):
+                _helper(clone, image, workspace.SYNC_FILES)
     return 0
 
 
@@ -156,19 +196,20 @@ def _ready(config: cfg.Config, command: str, agent: Agent | None = None) -> str:
 
 
 def _helper(
-    config: cfg.Config,
+    clone: workspace.Clone,
     image: str,
     action: str,
     say: Say = _tell,
     quiet: bool = False,
 ) -> None:
-    """Run the workspace helper; the caller holds the workspace lock."""
-    transfer = workspace.transfer_dir(config)
-    script = generate.write_workspace_script(config)
+    """Run the workspace helper on one clone; the caller holds the
+    workspace lock."""
+    transfer = clone.transfer
+    script = generate.write_workspace_script(clone.sandbox)
     args = docker.helper_command(
         image,
-        workspace.volume_name(config),
-        str(config.root),
+        clone.volume,
+        str(clone.root),
         [
             (str(transfer / "in"), workspace.HELPER_IN, True),
             (str(transfer / "out"), workspace.HELPER_OUT, False),
@@ -177,16 +218,17 @@ def _helper(
         workspace.HELPER_SCRIPT,
         action,
     )
-    with progress.step(f"workspace: {action}"):
+    with progress.step(f"workspace: {clone.label}{action}"):
         code, output = docker.run_helper(args, quiet=quiet)
-    for line in workspace.report(config):
-        say(f"sandbox: {approval.shown(line)}")
+    for line in workspace.report(clone):
+        say(f"sandbox: {clone.label}{approval.shown(line)}")
     (transfer / "out" / workspace.REPORT_FILE).unlink(missing_ok=True)
     if code != 0:
         last = output.splitlines()[-1:] if output else []
         raise AgboxError(
-            f"the sandbox's clone could not be brought up to date ({action}, exit "
-            f"{code}); " + (approval.shown(last[0]) if last else "see above")
+            f"the sandbox's clone{f' of {clone.name}' if clone.name else ''} could "
+            f"not be brought up to date ({action}, exit {code}); "
+            + (approval.shown(last[0]) if last else "see above")
         )
 
 

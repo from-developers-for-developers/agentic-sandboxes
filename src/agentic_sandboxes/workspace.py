@@ -18,6 +18,11 @@ The git work inside the volume runs in a helper container (`docker.py`,
 `assets/workspace.sh`) with no network, as the agent's user; this module
 prepares what goes in, checks what comes out, and owns the names and paths.
 
+With `sandbox.projects`, each added project's repository is cloned the same
+way, at its own path, in a volume of its own (a `Clone`): its branches come
+out as `agbox-<main project>/<branch>` in its repository, apart from the
+`agbox/<branch>` a sandbox of its own fetches there.
+
 A project that uses ww keeps the sandbox's ww state outside the clone, in a
 folder of this machine that ww here reads as a peer (`ww peer add`), and
 receives task cards (`ww peer send`) in a folder mounted read-only.
@@ -35,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import gitrepos, hidden
-from .config import Config, ConfigError, data_dir, replacements
+from .config import Config, ConfigError, data_dir, project_name, replacements
 from .errors import AgboxError
 from .rules import RULES_NAME
 
@@ -61,7 +66,6 @@ MOUNTPOINTS_FILE = "mountpoints"
 REPORT_FILE = "report"
 # What `agbox fetch` takes from the sandbox: its branches, as agbox/<branch>.
 SANDBOX_NAMESPACE = "agbox"
-FETCH_REFSPEC = f"+refs/heads/*:refs/remotes/{SANDBOX_NAMESPACE}/*"
 # Big enough for any source repository; a bundle larger than this is refused
 # rather than fetched.
 MAX_BUNDLE_BYTES = 4 * 2**30
@@ -82,6 +86,60 @@ def volume_name(config: Config) -> str:
     return f"agbox-{config.folder_id}_workspace"
 
 
+@dataclass(frozen=True)
+class Clone:
+    """One repository an isolated sandbox works in a clone of: the main
+    folder's, or an added project's. Its volume, transfer folder and the
+    prefix its branches are fetched under are the sandbox's (named after the
+    main folder): a sandbox of the added project itself keeps its own."""
+
+    sandbox: Config  # the main project's settings
+    folder: Config  # the cloned folder's own (the sandbox's, for the main one)
+    name: str | None = None  # the added project's name; None: the main folder
+
+    @classmethod
+    def of(cls, config: Config) -> Clone:
+        """The main folder's clone."""
+        return cls(config, config)
+
+    @property
+    def root(self) -> Path:
+        return self.folder.root
+
+    @property
+    def volume(self) -> str:
+        main = volume_name(self.sandbox)
+        return f"{main}-{self.name}" if self.name else main
+
+    @property
+    def transfer(self) -> Path:
+        """The bundles and files of one helper run, and its report."""
+        main = transfer_dir(self.sandbox)
+        return main.with_name(f"{main.name}-{self.name}") if self.name else main
+
+    @property
+    def namespace(self) -> str:
+        """Its branches in the folder's repository: agbox/<branch> for the
+        main folder, agbox-<main project>/<branch> for an added one."""
+        if self.name is None:
+            return SANDBOX_NAMESPACE
+        return f"{SANDBOX_NAMESPACE}-{project_name(self.sandbox.root)}"
+
+    @property
+    def label(self) -> str:
+        """Before a line about it: nothing for the main folder."""
+        return f"{self.name}: " if self.name else ""
+
+
+def clones(config: Config) -> list[Clone]:
+    """Every repository the sandbox clones: the main folder's, then each
+    added project's."""
+    return [
+        Clone.of(config),
+        *(Clone(config, p.config, p.name) for p in config.projects),
+    ]
+
+
 def folder(config: Config) -> Path:
     """What the workspace keeps on this machine for the folder: the
     sandbox's ww state and its task cards. Kept with agbox's data, not its
@@ -90,7 +148,7 @@ def folder(config: Config) -> Path:
 
 
 def transfer_dir(config: Config) -> Path:
-    """The bundles and files of one helper run, and its report."""
+    """The main folder's clone's transfer folder (Clone.transfer)."""
     return config.state_dir / "workspace"
 
 
@@ -153,24 +211,30 @@ class Inbound:
     copied: list[str]  # sandbox.copy entries found, relative paths
 
 
-def check_repository(config: Config) -> None:
+def check_repository(clone: Clone) -> None:
     """The folder must be the top of a git repository with a commit: the
     clone is made from it."""
+    config = clone.folder
+    what = (
+        f"added project `{clone.name}`"
+        if clone.name
+        else "`sandbox.workspace: isolated`"
+    )
     top = _git(config.root, "rev-parse", "--show-toplevel")
     if top is None:
         raise AgboxError(
-            "`sandbox.workspace: isolated` needs the folder to be a git "
-            f"repository; {config.root} is not one (git init, commit, then start)"
+            f"{what} needs the folder to be a git repository in an isolated "
+            f"workspace; {config.root} is not one (git init, commit, then start)"
         )
     if Path(top).resolve() != config.root.resolve():
         raise AgboxError(
-            "`sandbox.workspace: isolated` clones the repository the folder is "
-            f"the top of; {config.root} is inside {top}: set the sandbox up there"
+            f"{what}: an isolated workspace clones the repository the folder is "
+            f"the top of; {config.root} is inside {top}: name that folder"
         )
     if _git(config.root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
         raise AgboxError(
-            "`sandbox.workspace: isolated` needs a commit to clone; commit "
-            "something first"
+            f"{what}: an isolated workspace needs a commit to clone in "
+            f"{config.root}; commit something first"
         )
 
 
@@ -192,12 +256,13 @@ def checked_out(config: Config, start: Path) -> tuple[str | None, str]:
     return branch or None, head
 
 
-def prepare_inbound(config: Config, start: Path, git: bool, files: bool) -> Inbound:
+def prepare_inbound(clone: Clone, start: Path, git: bool, files: bool) -> Inbound:
     """Write what the helper takes in: with `git`, a bundle of your branches
     and tags, the remotes and the branch checked out where agbox started;
     with `files`, the sandbox.copy entries. Returns what it wrote."""
-    inbound = _fresh(transfer_dir(config) / "in")
-    _fresh(transfer_dir(config) / "out")
+    config = clone.folder
+    inbound = _fresh(clone.transfer / "in")
+    _fresh(clone.transfer / "out")
     branch, head = checked_out(config, start)
     remotes: list[tuple[str, str]] = []
     skipped: list[str] = []
@@ -324,11 +389,11 @@ def _copy_file(source: Path, target: Path) -> None:
     shutil.copymode(source, target)
 
 
-def report(config: Config) -> list[str]:
+def report(clone: Clone) -> list[str]:
     """The lines the helper reported, read without following a link. They
     come from the agent's repository (branch names): print them with
     approval.shown."""
-    path = transfer_dir(config) / "out" / REPORT_FILE
+    path = clone.transfer / "out" / REPORT_FILE
     try:
         descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     except FileNotFoundError:
@@ -343,11 +408,11 @@ def report(config: Config) -> list[str]:
     return [line for line in lines if line.strip()]
 
 
-def outbound_bundle(config: Config) -> Path | None:
+def outbound_bundle(clone: Clone) -> Path | None:
     """The agent's branches as the helper bundled them, checked to be a
     plain file of a sensible size; None when it had none to bundle. Read
     after the helper has exited: nothing else writes its folder."""
-    path = transfer_dir(config) / "out" / OUTBOUND_BUNDLE
+    path = clone.transfer / "out" / OUTBOUND_BUNDLE
     try:
         found = os.lstat(path)
     except FileNotFoundError:
@@ -363,17 +428,18 @@ def outbound_bundle(config: Config) -> Path | None:
     return path
 
 
-def drop_fetched(config: Config) -> list[str]:
+def drop_fetched(clone: Clone) -> list[str]:
     """`agbox fetch --prune` when the sandbox has nothing of its own: every
-    refs/remotes/agbox/<branch> goes. Returns the branches dropped."""
-    prefix = f"refs/remotes/{SANDBOX_NAMESPACE}/"
-    listed = _run_git(config.root, ["for-each-ref", "--format=%(refname)", prefix])
+    refs/remotes/agbox/<branch> (or its added project's prefix) goes.
+    Returns the branches dropped."""
+    prefix = f"refs/remotes/{clone.namespace}/"
+    listed = _run_git(clone.root, ["for-each-ref", "--format=%(refname)", prefix])
     if listed.returncode != 0:
         raise AgboxError(f"listing {prefix}* failed: {listed.stderr.strip()}")
     refs = [r for r in listed.stdout.splitlines() if r.startswith(prefix)]
     if refs:
         result = _run_git(
-            config.root,
+            clone.root,
             ["update-ref", "--stdin"],
             "".join(f"delete {r}\n" for r in refs),
         )
@@ -382,10 +448,11 @@ def drop_fetched(config: Config) -> list[str]:
     return [r.removeprefix("refs/remotes/") for r in refs]
 
 
-def fetch(config: Config, bundle: Path, prune: bool) -> str:
+def fetch(clone: Clone, bundle: Path, prune: bool) -> str:
     """Fetch the agent's branches from `bundle` into the folder's repository,
-    as refs/remotes/agbox/<branch>: no tags, no submodules, every object
-    checked. Returns git's account of what changed."""
+    as refs/remotes/agbox/<branch> (or its added project's prefix): no tags,
+    no submodules, every object checked. Returns git's account of what
+    changed."""
     args = [
         "-c",
         "transfer.fsckObjects=true",
@@ -397,9 +464,9 @@ def fetch(config: Config, bundle: Path, prune: bool) -> str:
         "--no-write-fetch-head",
         *(["--prune"] if prune else []),
         str(bundle),
-        FETCH_REFSPEC,
+        f"+refs/heads/*:refs/remotes/{clone.namespace}/*",
     ]
-    result = _run_git(config.root, args)
+    result = _run_git(clone.root, args)
     if result.returncode != 0:
         raise AgboxError(
             "fetching the sandbox's branches failed: "

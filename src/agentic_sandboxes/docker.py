@@ -713,3 +713,12 @@ def run_helper(args: list[str], quiet: bool = False) -> tuple[int, str]:
 
 def volume_exists(name: str) -> bool:
     return _quiet(["docker", "volume", "inspect", name]).returncode == 0
+
+
+def volumes_starting(prefix: str) -> list[str]:
+    """The volumes whose names start with `prefix`."""
+    result = _quiet(["docker", "volume", "ls", "--quiet", "--filter", f"name={prefix}"])
+    if result.returncode != 0:
+        return []
+    # The filter matches anywhere in the name: keep those that start so.
+    return [n for n in result.stdout.split() if n.startswith(prefix)]

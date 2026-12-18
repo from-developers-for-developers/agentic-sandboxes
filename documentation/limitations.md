@@ -254,9 +254,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 - Added projects (`sandbox.projects`) share one agent and one outbound list:
-  what it reads in one project can steer it in another. They work with a
-  shared workspace only, and nothing warns when a folder is mounted writable
-  in two running sandboxes at once.
+  what it reads in one project can steer it in another. Nothing warns when,
+  in shared workspaces, a folder is mounted writable in two running
+  sandboxes at once.
 - An isolated workspace sends whole bundles: every start bundles all your
   branches, and `agbox fetch` all the sandbox's, however little changed. Fine
   for source repositories; slow for very large ones, all the more since the

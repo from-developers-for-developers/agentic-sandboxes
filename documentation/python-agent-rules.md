@@ -28,6 +28,9 @@ changelog and in [limitations.md](limitations.md):
 - A project added to the sandbox (`sandbox.projects`) gets every protection
   the main folder gets, worked out from its own folder, and its own
   settings can only add to them; they are approved with the main settings.
+  Every check against "the folder the agent writes" covers each mounted
+  folder. In an isolated workspace each is a clone of its own, whose
+  branches come out only under the main sandbox's prefix.
 - Nothing the agent can write decides what the sandbox may do. Settings files,
   `.git/hooks` and `.git/config` are read-only inside; the outbound list and
   the approved settings live on the host; the agent's managed settings are

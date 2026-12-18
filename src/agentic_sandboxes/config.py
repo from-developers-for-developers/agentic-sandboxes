@@ -1070,11 +1070,7 @@ def load(
     workspace = _choice(data, "sandbox.workspace", WORKSPACES, path)
     # An added project's own `projects:` is never followed: only the main
     # project's list counts, so two projects that add each other just work.
-    projects = (
-        []
-        if added
-        else _projects(data, path, root, is_global, hidden, services, workspace)
-    )
+    projects = [] if added else _projects(data, path, root, is_global, hidden, services)
     for project in projects:
         auth, access = _merge_project(project, auth, access, path)
     config = Config(
@@ -1134,7 +1130,6 @@ def _projects(
     is_global: bool,
     hidden: list[str],
     services: list[str],
-    workspace: str,
 ) -> list[Project]:
     """sandbox.projects: each added project, its own settings read, every
     name in the sandbox checked against the others."""
@@ -1145,11 +1140,6 @@ def _projects(
     if is_global:
         raise ConfigError(
             f"{where} is for a folder's own agbox.yaml, not the global one"
-        )
-    if workspace == WORKSPACE_ISOLATED:
-        raise ConfigError(
-            f"{where}: added projects work with `sandbox.workspace: shared` for "
-            "now; an isolated workspace takes the main project alone"
         )
     if not isinstance(value, list):
         raise ConfigError(f"{where} must be a list of projects (`- path: ../other`)")

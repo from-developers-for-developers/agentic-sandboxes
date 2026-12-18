@@ -590,9 +590,16 @@ def compose_yaml(
         if isolated
         else [{"type": "bind", "source": root, "target": root}]
     )
-    # Added projects, each at its own path, under the same covers below.
+    # Added projects, each at its own path, under the same covers below: in
+    # an isolated workspace, each its own clone.
     volumes += [
-        {"type": "bind", "source": str(p.root), "target": str(p.root)}
+        {
+            "type": "volume",
+            "source": f"{WORKSPACE_VOLUME}-{p.name}",
+            "target": str(p.root),
+        }
+        if isolated
+        else {"type": "bind", "source": str(p.root), "target": str(p.root)}
         for p in config.projects
     ]
     for f in files:
@@ -716,10 +723,11 @@ def compose_yaml(
     if isolated:
         # Made by the workspace helper before every start: without it the
         # start fails rather than run on an empty volume.
-        home_volumes[WORKSPACE_VOLUME] = {
-            "name": workspace.volume_name(config),
-            "external": True,
-        }
+        for clone in workspace.clones(config):
+            volume_key = (
+                f"{WORKSPACE_VOLUME}-{clone.name}" if clone.name else WORKSPACE_VOLUME
+            )
+            home_volumes[volume_key] = {"name": clone.volume, "external": True}
     for (volume, global_name), d in zip(
         _home_volumes(config, agent), agent.home_dirs, strict=True
     ):

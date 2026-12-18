@@ -107,10 +107,31 @@ The sandbox then shows `.env.agbox`, read-only, where `.env` is; your own
 `.env` is unchanged, and its secrets never enter. A host name written into
 the code itself has to change there.
 
+## In an isolated workspace
+
+With `sandbox.workspace: isolated`, each added project is cloned like the
+main folder (see [isolated-workspace.md](isolated-workspace.md)): its
+repository goes into a Docker volume of its own, mounted at its path, and
+nothing the agent writes there reaches your folder but the commits you
+fetch. So each added folder must be the top of a git repository with a
+commit; `agbox add-project` checks.
+
+- A start or `agbox sync` takes each project's branches in, following the
+  branch checked out in its folder; its `sandbox.copy` comes from its own
+  `agbox.yaml`.
+- `agbox fetch`, and the fetch when a session ends or the agent commits,
+  bring every clone's branches out. An added project's arrive in its own
+  repository as `agbox-<main project>/<branch>` (`agbox-shop/feature/x` in
+  billing's), apart from the `agbox/<branch>` a sandbox of billing's own
+  fetches there.
+- Its clone is the main sandbox's, not billing's own sandbox's: the two never
+  share a checkout. `agbox reset --all` removes every clone of the sandbox,
+  one of a project since taken out included.
+- A project added while a session runs gets its clone at the next start.
+- ww's side of an isolated workspace is the main project's alone.
+
 ## Not yet
 
-- Added projects work with `sandbox.workspace: shared`. An isolated
-  workspace takes the main project alone for now.
 - A folder mounted writable in two running sandboxes (shop's, with billing
   added, and billing's own) has two agents writing it at once; agbox doesn't
   warn about it.

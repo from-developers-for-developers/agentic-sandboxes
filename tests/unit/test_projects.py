@@ -23,6 +23,7 @@ from agentic_sandboxes import (
     hiddenguard,
     projects,
     proposal,
+    workspace,
 )
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import AGENTS
@@ -129,12 +130,44 @@ def test_projects_that_aren_t_beside_the_others_are_refused(
         add(root, entries)
 
 
-def test_an_isolated_workspace_takes_no_added_project(tmp_path: Path) -> None:
-    root = project(tmp_path)
-    repository(tmp_path, "billing")
+def test_in_an_isolated_workspace_each_project_is_its_own_clone(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    touch(billing, ".env", "SECRET=1\n")
+    own_settings(billing, "")  # a sandbox of its own, too
     edit_config(root, "workspace: shared", "workspace: isolated")
-    with pytest.raises(cfg.ConfigError, match="shared` for now"):
-        add(root, "    - path: ../billing\n")
+    config = add(root, "    - path: ../billing\n")
+    compose = yaml.safe_load(generate.compose_yaml(config, CLAUDE, [], {}))
+    by_target = {v["target"]: v for v in compose["services"]["claude"]["volumes"]}
+    # Its clone, not this machine's folder; its secrets still covered.
+    assert by_target[str(billing)] == {
+        "type": "volume",
+        "source": "workspace-billing",
+        "target": str(billing),
+    }
+    assert by_target[str(billing / ".env")]["read_only"]
+    main, added = workspace.clones(config)
+    assert compose["volumes"]["workspace-billing"] == {
+        "name": added.volume,
+        "external": True,
+    }
+    # The sandbox's, apart from the main clone and from billing's own.
+    own = workspace.Clone.of(cfg.load(billing, added=True))
+    assert len({main.volume, added.volume, own.volume}) == 3
+    assert len({main.transfer, added.transfer, own.transfer}) == 3
+    assert (main.namespace, added.namespace) == ("agbox", "agbox-shop")
+
+
+def test_add_project_to_an_isolated_workspace_needs_a_repository(
+    tmp_path: Path,
+) -> None:
+    root = project(tmp_path, "shop")
+    (tmp_path / "plain").mkdir()
+    edit_config(root, "workspace: shared", "workspace: isolated")
+    with pytest.raises(AgboxError, match="added project `plain`.*git repository"):
+        projects_cli.add(cfg.load(root), "../plain", None, [], True, False)
 
 
 def test_its_own_settings_add_what_belongs_to_its_folder(tmp_path: Path) -> None:

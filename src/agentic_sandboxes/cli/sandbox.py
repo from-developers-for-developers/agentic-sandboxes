@@ -523,9 +523,11 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         if everything
         else []
     )
-    clone = workspace.volume_name(config)
-    # The clone goes with --all only: it holds the agent's work.
+    # The clones go with --all only: they hold the agent's work. A project
+    # taken out of `sandbox.projects` since leaves its clone: that goes too.
     isolated = everything and workspace.isolated(config)
+    main = workspace.volume_name(config)
+    clones = [main, *docker.volumes_starting(f"{main}-")] if isolated else []
     lines = [
         f"{len(containers)} running sandbox(es) of this folder: stopped",
         f"the image(s): {', '.join(images)}",
@@ -544,7 +546,8 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         ]
     if isolated:
         lines.append(
-            f"the sandbox's own clone ({clone}), with its uncommitted work and "
+            f"the sandbox's own clone(s) ({', '.join(clones)}), with their "
+            "uncommitted work and "
             "the branches neither fetched nor pushed, and its ww state "
             f"({workspace.folder(config)})"
         )
@@ -576,7 +579,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         failed = docker.remove("container", containers)
         failed += docker.remove("network", [docker.services_network(config)])
         failed += docker.remove("image", images)
-        failed += docker.remove("volume", volumes + ([clone] if isolated else []))
+        failed += docker.remove("volume", volumes + (clones if isolated else []))
         shutil.rmtree(config.state_dir, ignore_errors=True)
     if old:
         if legacy.is_symlink():  # never what it points to

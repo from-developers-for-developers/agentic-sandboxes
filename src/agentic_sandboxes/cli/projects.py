@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .. import access, detect, gitrepos, proposal, tui
+from .. import access, detect, gitrepos, proposal, tui, workspace
 from .. import config as cfg
 from ..approval import shown
 from ..errors import AgboxError
@@ -74,6 +74,9 @@ def add(
         raise AgboxError(f"another project is named `{name}`; pass --name")
 
     own = cfg.project_settings(folder, config.hidden)
+    if workspace.isolated(config):
+        # Cloned like the main folder: refused now rather than at the start.
+        workspace.check_repository(workspace.Clone(config, own, name))
     _tell_own_settings(ui, own, config)
     mapping = _services(ui, config, folder, name, services, interactive)
     for line in _env_hints(folder, mapping):
@@ -132,11 +135,6 @@ def _editable(config: cfg.Config) -> None:
         raise AgboxError(
             "added projects are for a folder's own agbox.yaml; run `agbox init` "
             "here first"
-        )
-    if config.workspace == cfg.WORKSPACE_ISOLATED:
-        raise AgboxError(
-            "added projects work with `sandbox.workspace: shared` for now; an "
-            "isolated workspace takes the main project alone"
         )
 
 

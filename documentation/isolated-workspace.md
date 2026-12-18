@@ -148,6 +148,12 @@ The first isolated start prints the `ww peer add` command to run once. If the
 folder was shared with a sandbox before, run `ww peer isolate` once: it marks
 the runs that were open then as untrusted.
 
+## Added projects
+
+With `sandbox.projects`, each added project gets a clone of its own the same
+way, and its branches come out in its repository as
+`agbox-<this project>/<branch>`; see [projects.md](projects.md).
+
 ## What it doesn't change
 
 - **History is the same.** The clone holds your branches' whole history; a
