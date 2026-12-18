@@ -121,13 +121,20 @@ commit; `agbox add-project` checks.
   `agbox.yaml`.
 - `agbox fetch`, and the fetch when a session ends or the agent commits,
   bring every clone's branches out. An added project's arrive in its own
-  repository as `agbox-<main project>/<branch>` (`agbox-shop/feature/x` in
-  billing's), apart from the `agbox/<branch>` a sandbox of billing's own
-  fetches there.
+  repository as `agbox-<main folder>-<hash>/<branch>`
+  (`agbox-shop-3f9a1c/feature/x` in billing's; the hash is of the main
+  folder's path, so two folders named `shop` that both add billing keep
+  apart), never under the `agbox/<branch>` a sandbox of billing's own
+  fetches there. One clone that fails to fetch doesn't stop the others.
 - Its clone is the main sandbox's, not billing's own sandbox's: the two never
-  share a checkout. `agbox reset --all` removes every clone of the sandbox,
-  one of a project since taken out included.
+  share a checkout. The clone belongs to the folder, not to the name it goes
+  by: renaming a project keeps its clone; pointing a name at another folder
+  starts a new one.
 - A project added while a session runs gets its clone at the next start.
+- A project taken out keeps its clone, but nothing fetches from it any more:
+  `agbox fetch` before `agbox remove-project`, or add it back (same folder)
+  to reach it again. `agbox reset --all` removes every clone of the sandbox,
+  one of a project taken out included.
 - ww's side of an isolated workspace is the main project's alone.
 
 ## Not yet

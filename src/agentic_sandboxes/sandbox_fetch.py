@@ -3,10 +3,10 @@
 """agbox-fetch, installed in the sandbox image as /usr/local/bin/agbox-fetch.
 
 In an isolated workspace, asks agbox on your machine to fetch the sandbox's
-branches now, as `agbox fetch` there would (agbox/<branch>), rather than when
-the session ends. It can ask for that and nothing else: the request has no
-arguments, and agbox decides what a fetch does. The clone's post-commit hook
-runs it after each commit, in the background.
+branches now, as `agbox fetch` there would (agbox/<branch>, every clone's),
+rather than when the session ends. It can ask for that and nothing else:
+the request has no arguments, and agbox decides what a fetch does. The
+clone's post-commit hook runs it after each commit, in the background.
 
   agbox-fetch                 fetch now; says what came out
   agbox-fetch --background    ask, and return at once (the hook's way)

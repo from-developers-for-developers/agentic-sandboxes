@@ -74,18 +74,25 @@ def fetch(
     agent: Agent | None = None,
 ) -> int:
     """`agbox fetch`: the agent's branches as agbox/<branch> here (in an
-    added project's repository, agbox-<this project>/<branch>). quiet: the
+    added project's repository, under Clone.namespace). quiet: the
     helper's output is not shown, only told through `say` when it fails;
     agent: whose image the helper runs in (None: the folder's default)."""
     image = _ready(config, "fetch", agent)
     fetched: list[workspace.Clone] = []
+    failed: list[str] = []
     with startlock.workspace(config):
         for clone in workspace.clones(config):
             if clone.name is not None and not docker.volume_exists(clone.volume):
                 say(f"{clone.label}no clone yet: the next start makes it")
                 continue
-            if _fetch_one(clone, image, prune, say, quiet):
-                fetched.append(clone)
+            # One clone that fails leaves the others to fetch.
+            try:
+                if _fetch_one(clone, image, prune, say, quiet):
+                    fetched.append(clone)
+            except AgboxError as error:
+                failed.append(f"{clone.label}{error}")
+    if failed:
+        raise AgboxError("; ".join(failed))
     if not hint or not fetched:
         return 0
     for clone in fetched:
@@ -135,7 +142,8 @@ def fetch_for_session(config: cfg.Config, agent: Agent) -> list[str]:
 
 def after_session(config: cfg.Config) -> None:
     """When a session ends: what the agent committed, fetched as
-    agbox/<branch> here, so it is there once you are back at your prompt. A
+    agbox/<branch> here (Clone.namespace in an added project's), so it is
+    there once you are back at your prompt. A
     failure only warns: `agbox fetch` tries again, and the commits stay in the
     clone meanwhile."""
     if not workspace.isolated(config):

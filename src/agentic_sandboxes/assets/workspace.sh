@@ -172,7 +172,8 @@ add_hook() {
   mkdir -p "$hooks"
   cat >"$hook" <<'HOOK'
 #!/bin/sh
-# agbox: fetch this commit to your machine now, as agbox/<branch> there.
+# agbox: fetch this commit to your machine now, as agbox/<branch> there
+# (agbox-<main folder>-<hash>/<branch> for a project added to a sandbox).
 # Delete the agbox-fetch line to stop it: agbox adds this file back only
 # when it is missing.
 command -v agbox-fetch >/dev/null 2>&1 && agbox-fetch --background

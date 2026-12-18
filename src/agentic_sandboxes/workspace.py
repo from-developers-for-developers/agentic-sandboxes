@@ -20,7 +20,7 @@ prepares what goes in, checks what comes out, and owns the names and paths.
 
 With `sandbox.projects`, each added project's repository is cloned the same
 way, at its own path, in a volume of its own (a `Clone`): its branches come
-out as `agbox-<main project>/<branch>` in its repository, apart from the
+out as `agbox-<main folder's Docker name>/<branch>` in its repository, apart from the
 `agbox/<branch>` a sandbox of its own fetches there.
 
 A project that uses ww keeps the sandbox's ww state outside the clone, in a
@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import gitrepos, hidden
-from .config import Config, ConfigError, data_dir, project_name, replacements
+from .config import Config, ConfigError, data_dir, replacements
 from .errors import AgboxError
 from .rules import RULES_NAME
 
@@ -49,6 +49,9 @@ HELPER_DIR = "/run/agbox-workspace"
 HELPER_IN = f"{HELPER_DIR}/in"
 HELPER_OUT = f"{HELPER_DIR}/out"
 HELPER_SCRIPT = f"{HELPER_DIR}/workspace.sh"
+# The compose file's name for the main clone's volume (an added project's:
+# Clone.compose_key).
+WORKSPACE_KEY = "workspace"
 # The helper's actions (assets/workspace.sh).
 START = "start"
 SYNC_GIT = "sync-git"
@@ -108,22 +111,35 @@ class Clone:
 
     @property
     def volume(self) -> str:
+        """Keyed by the added folder (its name and a hash of its path), never
+        by the name it goes by here: a name moved to another folder must not
+        reuse the first one's clone, and fetch its history there."""
         main = volume_name(self.sandbox)
-        return f"{main}-{self.name}" if self.name else main
+        return f"{main}-{self.folder.folder_id}" if self.name else main
+
+    @property
+    def compose_key(self) -> str:
+        """The clone's volume as the compose file names it."""
+        return f"{WORKSPACE_KEY}-{self.name}" if self.name else WORKSPACE_KEY
 
     @property
     def transfer(self) -> Path:
         """The bundles and files of one helper run, and its report."""
         main = transfer_dir(self.sandbox)
-        return main.with_name(f"{main.name}-{self.name}") if self.name else main
+        if self.name is None:
+            return main
+        return main.with_name(f"{main.name}-{self.folder.folder_id}")
 
     @property
     def namespace(self) -> str:
         """Its branches in the folder's repository: agbox/<branch> for the
-        main folder, agbox-<main project>/<branch> for an added one."""
+        main folder; for an added one agbox-<main folder's Docker name>/
+        <branch>, a hash of the main folder's path in it: two main folders
+        of one name adding one project must not overwrite, or prune, each
+        other's."""
         if self.name is None:
             return SANDBOX_NAMESPACE
-        return f"{SANDBOX_NAMESPACE}-{project_name(self.sandbox.root)}"
+        return f"{SANDBOX_NAMESPACE}-{self.sandbox.folder_id}"
 
     @property
     def label(self) -> str:

@@ -210,7 +210,8 @@ sandbox:
   #   isolated: a clone of this repository of its own, in a Docker volume;
   #     nothing it writes reaches this folder. Your commits go in at each
   #     start (`agbox sync` during a session), its commits come out as
-  #     agbox/<branch> branches with `agbox fetch`, or through its pushes.
+  #     agbox/<branch> branches with `agbox fetch` (added projects': see
+  #     documentation/projects.md), or through its pushes.
   workspace: {workspace}
 
   # With an isolated workspace: files and folders of this folder git doesn't

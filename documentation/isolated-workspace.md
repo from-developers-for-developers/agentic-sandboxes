@@ -152,7 +152,7 @@ the runs that were open then as untrusted.
 
 With `sandbox.projects`, each added project gets a clone of its own the same
 way, and its branches come out in its repository as
-`agbox-<this project>/<branch>`; see [projects.md](projects.md).
+`agbox-<this folder>-<hash>/<branch>`; see [projects.md](projects.md).
 
 ## What it doesn't change
 

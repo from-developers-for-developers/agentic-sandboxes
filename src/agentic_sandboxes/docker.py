@@ -715,10 +715,11 @@ def volume_exists(name: str) -> bool:
     return _quiet(["docker", "volume", "inspect", name]).returncode == 0
 
 
-def volumes_starting(prefix: str) -> list[str]:
-    """The volumes whose names start with `prefix`."""
+def volumes_starting(prefix: str) -> list[str] | None:
+    """The volumes whose names start with `prefix`; None when Docker can't
+    list them."""
     result = _quiet(["docker", "volume", "ls", "--quiet", "--filter", f"name={prefix}"])
     if result.returncode != 0:
-        return []
+        return None
     # The filter matches anywhere in the name: keep those that start so.
     return [n for n in result.stdout.split() if n.startswith(prefix)]

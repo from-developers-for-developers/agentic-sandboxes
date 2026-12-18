@@ -28,6 +28,7 @@ from agentic_sandboxes import (
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import AGENTS
 from agentic_sandboxes.cli import projects as projects_cli
+from agentic_sandboxes.cli import workspace as workspace_cli
 from agentic_sandboxes.errors import AgboxError
 from agentic_sandboxes.rules import RULES_NAME
 from tests.helpers import edit_config, project, touch
@@ -157,7 +158,56 @@ def test_in_an_isolated_workspace_each_project_is_its_own_clone(
     own = workspace.Clone.of(cfg.load(billing, added=True))
     assert len({main.volume, added.volume, own.volume}) == 3
     assert len({main.transfer, added.transfer, own.transfer}) == 3
-    assert (main.namespace, added.namespace) == ("agbox", "agbox-shop")
+    assert main.namespace == "agbox"
+    assert added.namespace == f"agbox-{config.folder_id}"
+
+
+def test_a_clone_belongs_to_its_folders_not_their_names(tmp_path: Path) -> None:
+    """The name billing pointed at another folder starts a clone of its own,
+    and two main folders of one name never share a prefix in billing."""
+    root = project(tmp_path, "shop")
+    repository(tmp_path, "billing")
+    repository(tmp_path, "payments")
+    edit_config(root, "workspace: shared", "workspace: isolated")
+    first = workspace.clones(add(root, "    - path: ../billing\n"))[1]
+    root_text = (root / cfg.CONFIG_NAME).read_text()
+    (root / cfg.CONFIG_NAME).write_text(
+        root_text.replace("- path: ../billing", "- {path: ../payments, name: billing}")
+    )
+    second = workspace.clones(cfg.load(root))[1]
+    assert first.name == second.name == "billing"
+    assert first.volume != second.volume
+    assert first.transfer != second.transfer
+    # Another folder named shop, adding billing too.
+    other = tmp_path / "elsewhere"
+    other.mkdir()
+    twin = project(other, "shop")
+    edit_config(twin, "workspace: shared", "workspace: isolated")
+    third = workspace.clones(add(twin, f"    - path: {tmp_path / 'billing'}\n"))[1]
+    assert third.namespace != first.namespace
+
+
+def test_one_clone_that_fails_to_fetch_leaves_the_others(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    repository(tmp_path, "billing")
+    edit_config(root, "workspace: shared", "workspace: isolated")
+    config = add(root, "    - path: ../billing\n")
+    tried: list[str | None] = []
+
+    def fetch_one(clone: workspace.Clone, *_: object) -> bool:
+        tried.append(clone.name)
+        if clone.name is None:
+            raise AgboxError("the bundle is too big")
+        return True
+
+    with (
+        mock.patch.object(workspace_cli, "_ready", return_value="image"),
+        mock.patch.object(docker, "volume_exists", return_value=True),
+        mock.patch.object(workspace_cli, "_fetch_one", side_effect=fetch_one),
+        pytest.raises(AgboxError, match="too big"),
+    ):
+        workspace_cli.fetch(config, prune=False, say=lambda _: None)
+    assert tried == [None, "billing"]
 
 
 def test_add_project_to_an_isolated_workspace_needs_a_repository(

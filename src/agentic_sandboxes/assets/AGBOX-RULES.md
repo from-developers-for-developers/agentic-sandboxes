@@ -43,7 +43,8 @@ limits whatever an agent does.
 ## Your work in an isolated workspace
 
 When `AGBOX_WORKSPACE` is `isolated`, you work in a clone of your own: only
-commits reach the user, as `agbox/<branch>` in their repository.
+commits reach the user, as `agbox/<branch>` in their repository (in an
+added project's, `agbox-<main project>-<hash>/<branch>`).
 
 - Commit your work on the branch you started on, before you stop: what isn't
   committed doesn't reach the user. Don't rename or delete that branch.

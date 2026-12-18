@@ -527,7 +527,18 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     # taken out of `sandbox.projects` since leaves its clone: that goes too.
     isolated = everything and workspace.isolated(config)
     main = workspace.volume_name(config)
-    clones = [main, *docker.volumes_starting(f"{main}-")] if isolated else []
+    clones = [main] if isolated else []
+    if isolated:
+        found = docker.volumes_starting(f"{main}-")
+        if found is None:
+            # The projects listed now, at least.
+            found = [c.volume for c in workspace.clones(config)[1:]]
+            print(
+                "agbox: warning: Docker didn't list the volumes: the clone of a "
+                "project taken out since may be left",
+                file=sys.stderr,
+            )
+        clones += found
     lines = [
         f"{len(containers)} running sandbox(es) of this folder: stopped",
         f"the image(s): {', '.join(images)}",

@@ -86,7 +86,8 @@ def build_parser() -> argparse.ArgumentParser:
         (
             "fetch",
             "with sandbox.workspace: isolated, the sandbox's branches here as "
-            "agbox/<branch>: commits only, never your branches, tags or files",
+            "agbox/<branch> (an added project's under agbox-<this folder>-<hash>/): "
+            "commits only, never your branches, tags or files",
         ),
         (
             "sync",
@@ -156,7 +157,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "--prune",
                 action="store_true",
-                help="also remove agbox/<branch> for branches the sandbox no "
+                help="also remove agbox/<branch> (and an added project's) for "
+                "branches the sandbox no "
                 "longer has",
             )
         if name == "add-project":

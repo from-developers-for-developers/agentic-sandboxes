@@ -138,15 +138,15 @@ def test_an_added_project_s_branches_come_out_under_the_sandbox_s_name(
     workspace.fetch(added, bundle, prune=False)
     # In billing's repository, under the main project's name: a sandbox of
     # billing's own fetches into agbox/, and the two never meet.
+    ns = added.namespace
+    assert ns.startswith("agbox-host-")
     refs = git(billing, "for-each-ref", "--format=%(refname)").splitlines()
-    assert "refs/remotes/agbox-host/main" in refs
+    assert f"refs/remotes/{ns}/main" in refs
     assert not any(r.startswith("refs/remotes/agbox/") for r in refs)
-    assert git(billing, "rev-parse", "agbox-host/main") == git(
-        clone, "rev-parse", "main"
-    )
+    assert git(billing, "rev-parse", f"{ns}/main") == git(clone, "rev-parse", "main")
     # Its own branch untouched; nothing reached the main project's repository.
     assert git(billing, "log", "-1", "--format=%s", "main") == "first"
-    assert git(host, "for-each-ref", "refs/remotes/agbox-host/") == ""
+    assert git(host, "for-each-ref", f"refs/remotes/{ns}/") == ""
     # Pruned under its own name only.
     git(clone, "branch", "-q", "-m", "main", "renamed")
     workspace.prepare_inbound(added, billing, git=False, files=False)
@@ -155,8 +155,8 @@ def test_an_added_project_s_branches_come_out_under_the_sandbox_s_name(
     assert bundle is not None
     workspace.fetch(added, bundle, prune=True)
     refs = git(billing, "for-each-ref", "--format=%(refname)").splitlines()
-    assert "refs/remotes/agbox-host/main" not in refs
-    assert "refs/remotes/agbox-host/renamed" in refs
+    assert f"refs/remotes/{ns}/main" not in refs
+    assert f"refs/remotes/{ns}/renamed" in refs
 
 
 def test_the_clone_starts_on_your_branch_with_your_remotes(
