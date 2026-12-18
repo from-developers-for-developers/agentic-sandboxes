@@ -93,10 +93,13 @@ git:
   agbox then gives the account's token to each `op` it runs, in that
   process's environment alone (not to the sandbox, not to your shell), with
   the 1Password app turned off for it: it never asks you to approve, and an
-  item outside the account's vaults stops the start instead. A start reads
-  all its references with one `op inject`, so `op` signs in to 1Password
-  once, not once per reference; when that fails, it reads each alone with
-  `op read`, to say which one 1Password refused and why.
+  item outside the account's vaults stops the start instead.
+
+  Either way, a start reads all the references it takes with one
+  `op inject`, so `op` signs in to 1Password (or asks the app) once, not
+  once per reference. When that fails, it reads each alone with `op read`,
+  to say which one 1Password refused and why; with the app, that asks to
+  approve again.
   `agbox auth 1password` says which way tokens are read;
   `agbox auth 1password clear` goes back to the app.
 

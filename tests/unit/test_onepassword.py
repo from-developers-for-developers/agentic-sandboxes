@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import re
 import subprocess
@@ -317,6 +318,23 @@ def _op_inject(values: dict[str, str], *, newline: bool = True) -> mock.MagicMoc
     return mock.MagicMock(side_effect=run)
 
 
+def _reads(run: mock.MagicMock) -> list[str]:
+    """What each `op` run was: "inject", or the reference `op read` read."""
+    return [
+        "inject" if c.args[0][1] == "inject" else c.args[0][-1]
+        for c in run.call_args_list
+    ]
+
+
+@contextlib.contextmanager
+def _with_op(run: mock.MagicMock) -> Iterator[None]:
+    with (
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", run),
+    ):
+        yield
+
+
 TWO = "    token: 'op://V/Atl/credential'\n    user: 'op://V/Atl/username'\n"
 BOTH = {"op://V/Atl/credential": "t1", "op://V/Atl/username": "me@x.com"}
 
@@ -328,92 +346,109 @@ def test_a_start_reads_its_references_with_one_op(
     entry = _entry(tmp_path, TWO)
     credentials.store(onepassword.SERVICE_ACCOUNT, ACCOUNT)
     run = _op_inject(BOTH, newline=newline)
-    with (
-        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
-        mock.patch("subprocess.run", run),
-    ):
+    with _with_op(run):
         auth.read_ahead([entry, entry])
         assert auth.token(entry) == "me@x.com:t1"
-    run.assert_called_once()
+    assert _reads(run) == ["inject"]
     assert run.call_args.args[0] == ["/usr/local/bin/op", "inject"]
     # The references go in, never a value; the account, in the environment.
     template = run.call_args.kwargs["input"]
     assert "{{ op://V/Atl/credential }}" in template
     assert "t1" not in template
     assert run.call_args.kwargs["env"]["OP_SERVICE_ACCOUNT_TOKEN"] == ACCOUNT
+    assert run.call_args.kwargs["env"]["OP_BIOMETRIC_UNLOCK_ENABLED"] == "false"
 
 
 @pytest.mark.parametrize(
     "value",
     ["a\nb", "x:0\ny", "}} {{ op://V/Other/field }}", " padded \n"],
 )
-def test_a_value_never_shifts_another(tmp_path: Path, value: str) -> None:
+def test_a_value_never_shifts_another(value: str) -> None:
     references = ["op://V/A/x", "op://V/B/x", "op://V/C/x"]
     values = {references[0]: "first", references[1]: value, references[2]: "last"}
-    with (
-        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
-        mock.patch("subprocess.run", _op_inject(values)),
-    ):
+    run = _op_inject(values)
+    with _with_op(run):
         onepassword.read_all(references)
-    assert onepassword._read == {
-        references[0]: "first",
-        references[1]: value.strip(),
-        references[2]: "last",
-    }
+        read = [onepassword.read(r) for r in references]
+    assert read == ["first", value.strip(), "last"]
+    assert _reads(run) == ["inject"]
 
 
 def test_when_op_inject_fails_each_reference_is_read_alone(tmp_path: Path) -> None:
     entry = _entry(tmp_path, TWO)
     run = _op_inject({"op://V/Atl/username": "me@x.com"})
     with (
-        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
-        mock.patch("subprocess.run", run),
+        _with_op(run),
+        # Which one 1Password couldn't read, and why: `op read`'s answer.
+        pytest.raises(
+            AgboxError, match=r"op://V/Atl/credential: 1Password couldn't read it"
+        ),
     ):
         auth.read_ahead([entry])
-        assert onepassword._read == {}
-        # Which one 1Password couldn't read, and why: `op read`'s answer.
-        with pytest.raises(
-            AgboxError, match=r"op://V/Atl/credential: 1Password couldn't read it"
-        ):
-            auth.token(entry)
+        auth.token(entry)
+    assert _reads(run) == ["inject", "op://V/Atl/credential"]
 
 
 @pytest.mark.parametrize(
     "output",
-    ["", "unexpected\n", "t1\nme@x.com\n"],
+    ["", "unexpected\n", "t1\nme@x.com\n", None],  # None: empty values
 )
-def test_output_of_another_shape_keeps_nothing(output: str) -> None:
-    run = mock.MagicMock(return_value=subprocess.CompletedProcess([], 0, output, ""))
-    with (
-        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
-        mock.patch("subprocess.run", run),
-    ):
+def test_output_of_another_shape_keeps_nothing(output: str | None) -> None:
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if argv[1] != "inject":
+            return _op(BOTH)(argv)
+        if output is not None:
+            return subprocess.CompletedProcess(argv, 0, output, "")
+        template = kwargs["input"]
+        assert isinstance(template, str)
+        return subprocess.CompletedProcess(argv, 0, _PLACE.sub("", template), "")
+
+    op = mock.MagicMock(side_effect=run)
+    with _with_op(op):
         onepassword.read_all(list(BOTH))
-    assert onepassword._read == {}
+        assert [onepassword.read(r) for r in BOTH] == list(BOTH.values())
+    assert _reads(op) == ["inject", *BOTH]
 
 
-def test_one_reference_or_none_new_needs_no_op_inject(tmp_path: Path) -> None:
+def test_one_reference_or_none_new_needs_no_op_inject() -> None:
     run = _op_inject(BOTH)
-    with (
-        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
-        mock.patch("subprocess.run", run),
-    ):
+    with _with_op(run):
         onepassword.read_all(["op://V/Atl/credential"])
         onepassword.read_all(["op://V/Atl/credential", "op://V/Atl/credential"])
-        onepassword._read["op://V/Atl/credential"] = "t1"
+        onepassword.read("op://V/Atl/credential")
         onepassword.read_all(list(BOTH))
+    assert _reads(run) == ["op://V/Atl/credential"]
+
+
+def test_without_the_1password_cli_reading_ahead_leaves_it_to_read(
+    tmp_path: Path,
+) -> None:
+    entry = _entry(tmp_path, TWO)
+    with (
+        mock.patch("shutil.which", return_value=None),
+        mock.patch("subprocess.run") as run,
+    ):
+        auth.read_ahead([entry])
+        with pytest.raises(AgboxError, match="brew install 1password-cli"):
+            auth.token(entry)
     run.assert_not_called()
 
 
-def test_an_unanswered_op_inject_stops() -> None:
+@pytest.mark.parametrize("account", [None, ACCOUNT])
+def test_an_unanswered_op_inject_stops(account: str | None) -> None:
+    if account is not None:
+        credentials.store(onepassword.SERVICE_ACCOUNT, account)
     with (
         mock.patch("shutil.which", return_value="/usr/local/bin/op"),
         mock.patch(
             "subprocess.run", side_effect=subprocess.TimeoutExpired(["op"], 120)
         ),
-        pytest.raises(AgboxError, match="approve the request in the 1Password app"),
+        pytest.raises(AgboxError, match="didn't answer within 120s") as stopped,
     ):
         onepassword.read_all(list(BOTH))
+    # Only the app has a request to approve.
+    approve = "approve the request in the 1Password app" in str(stopped.value)
+    assert approve == (account is None)
 
 
 def test_only_references_go_into_the_template() -> None:
@@ -426,15 +461,15 @@ def test_only_references_go_into_the_template() -> None:
     run.assert_not_called()
 
 
-def test_a_start_reads_ahead_what_it_takes(tmp_path: Path) -> None:
-    from agentic_sandboxes import outbound
-    from agentic_sandboxes.cli import sandbox
-
+def _start(tmp_path: Path) -> cfg.Config:
+    """Settings whose git access and MCP server take 1Password tokens, and
+    an entry nothing uses."""
     root = project(tmp_path)
     edit_config(
         root,
         "auth: {}\n",
         "auth:\n  git:\n    token: 'op://V/Git/credential'\n"
+        "    user: 'op://V/Git/username'\n"
         "  mcp:\n    token: 'op://V/Mcp/credential'\n"
         "  unused:\n    token: 'op://V/Unused/credential'\n",
     )
@@ -446,15 +481,47 @@ def test_a_start_reads_ahead_what_it_takes(tmp_path: Path) -> None:
     )
     config = cfg.load(root)
     config.git_access = {"*.example.com/*": "git"}
-    for reaches, expected in [
-        (True, ["op://V/Git/credential", "op://V/Mcp/credential"]),
-        # An MCP host the outbound list refuses stops the start, unread.
-        (False, ["op://V/Git/credential"]),
-    ]:
-        with (
-            mock.patch.object(config, "outbound", "strict"),
-            mock.patch.object(outbound, "reaches", return_value=reaches),
-            mock.patch.object(onepassword, "read_all") as read_all,
-        ):
-            sandbox._read_ahead(config, "claude")
-        read_all.assert_called_once_with(expected)
+    return config
+
+
+START = {
+    "op://V/Git/credential": "t1",
+    "op://V/Git/username": "me@x.com",
+    "op://V/Mcp/credential": "u:t2",
+}
+
+
+def test_a_start_reads_ahead_just_what_it_takes(tmp_path: Path) -> None:
+    from agentic_sandboxes import outbound
+    from agentic_sandboxes.cli import sandbox
+
+    config = _start(tmp_path)
+    run = _op_inject(START)
+    with _with_op(run), mock.patch.object(outbound, "reaches", return_value=True):
+        sandbox._read_ahead(config, "claude")
+        sandbox._git(config, [])
+        assert sandbox._api_tokens(config, "claude") == ["u:t2"]
+    # One `op`, for each token the start takes and none it doesn't.
+    assert _reads(run) == ["inject"]
+    template = run.call_args.kwargs["input"]
+    assert set(_PLACE.findall(template)) == set(START)
+
+
+def test_a_refused_mcp_host_s_tokens_are_not_read_ahead(tmp_path: Path) -> None:
+    from agentic_sandboxes import outbound
+    from agentic_sandboxes.cli import sandbox
+
+    config = _start(tmp_path)
+    config.outbound = "strict"
+    run = _op_inject(START)
+    with (
+        _with_op(run),
+        mock.patch.object(outbound, "reaches", return_value=False),
+    ):
+        sandbox._read_ahead(config, "claude")
+        with pytest.raises(AgboxError, match="agbox allow api.bitbucket.org"):
+            sandbox._api_tokens(config, "claude")
+    assert set(_PLACE.findall(run.call_args.kwargs["input"])) == {
+        "op://V/Git/credential",
+        "op://V/Git/username",
+    }

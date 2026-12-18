@@ -150,8 +150,8 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
     # Before a build: a missing token stops the start at once.
     with progress.step("getting the tokens and keys the sandbox uses"):
-        _read_ahead(config, agent.name)
         token = _token(config, agent)
+        _read_ahead(config, agent.name)
         git = _git(config, remotes)
         api_tokens = _api_tokens(config, agent.name)
     with progress.step("checking the sandbox image is up to date"):
@@ -268,15 +268,15 @@ def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
 
 def _read_ahead(config: cfg.Config, agent: str) -> None:
     """The 1Password tokens _git and _api_tokens take, read in one go: each
-    read alone signs in to 1Password anew. Not an MCP server's whose host a
-    strict outbound list refuses: _api_tokens stops before reading it."""
-    strict = config.outbound == "strict"
+    read alone signs in to 1Password anew. No MCP server's when a strict
+    outbound list refuses one of their hosts: _api_tokens stops there, and
+    reads none after it."""
     entries = [entry for entry in access.used(config) if entry.token]
-    entries += [
-        config.auth[api.auth]
-        for api in config.api(agent).values()
-        if not strict or outbound.reaches(config, api.host)
-    ]
+    apis = config.api(agent).values()
+    if config.outbound != "strict" or all(
+        outbound.reaches(config, api.host) for api in apis
+    ):
+        entries += [config.auth[api.auth] for api in apis]
     auth.read_ahead(entries)
 
 

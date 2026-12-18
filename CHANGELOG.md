@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-18
 
-- Changed: a start reads all its 1Password references (`token: "op://…"`, and a `user:` that is one) with a single `op inject` instead of one `op read` each, so `op` signs in once: with a service account, each `op read` was a round trip to 1Password of a second or more. The template `op inject` gets holds only the references; the values come back on its output alone, as with `op read`. When `op inject` fails, agbox reads each reference alone, as before, to say which one 1Password couldn't read and why.
+- Changed: a start reads the 1Password references it takes (`token: "op://…"`, and a `user:` that is one) with a single `op inject` instead of one `op read` each, so `op` signs in once: with a service account, each `op read` was a round trip to 1Password of a second or more. The template `op inject` gets holds only the references; the values come back on its output alone, as with `op read`. When `op inject` fails or answers in another shape, agbox reads each reference alone, as before, to say which one 1Password couldn't read and why; with the app, that asks to approve a second time. An MCP server's token is not read ahead when the strict outbound list refuses one of their hosts, since that start stops.
 
 ## 2026-12-16
 
