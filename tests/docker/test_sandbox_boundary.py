@@ -1,0 +1,304 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The sandbox's boundary with an added project, as Docker enforces it: the
+mounts compose would make, the workspace helper in its container, the
+session's request socket and the services of two stacks. Run with
+`scripts/test-docker`."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tempfile
+from collections.abc import Iterator
+from pathlib import Path
+from unittest import mock
+
+import pytest
+import yaml
+
+from agentic_sandboxes import (
+    approval,
+    buildguard,
+    docker,
+    generate,
+    sandbox_fetch,
+    sessionrequests,
+    workspace,
+)
+from agentic_sandboxes import config as cfg
+from agentic_sandboxes.agents import AGENTS
+from agentic_sandboxes.cli import workspace as workspace_cli
+from agentic_sandboxes.rules import RULES_NAME
+from tests.docker.conftest import docker as run_docker
+from tests.helpers import edit_config, project, touch
+
+CLAUDE = AGENTS["claude"]
+USER = f"{os.getuid()}:{os.getgid()}"
+AGENT = {
+    "GIT_AUTHOR_NAME": "Agent",
+    "GIT_AUTHOR_EMAIL": "agent@example.invalid",
+    "GIT_COMMITTER_NAME": "Agent",
+    "GIT_COMMITTER_EMAIL": "agent@example.invalid",
+}
+
+
+def git(where: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(where), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        env={**os.environ, **AGENT},
+    ).stdout.strip()
+
+
+def repository(folder: Path) -> Path:
+    folder.mkdir(parents=True)
+    git(folder, "init", "-q", "-b", "main")
+    touch(folder, "README", "readme\n")
+    git(folder, "add", ".")
+    git(folder, "commit", "-qm", "first")
+    return folder.resolve()
+
+
+def shop_with_billing(tmp_path: Path, entry: str = "path: ../billing") -> cfg.Config:
+    root = project(tmp_path, "shop")
+    edit_config(root, "  projects: []\n", f"  projects:\n    - {entry}\n")
+    return cfg.load(root)
+
+
+def run_mounts(volumes: list[dict]) -> list[str]:
+    """`docker run` options for the binds and tmpfs mounts of a compose
+    service, in order: as the sandbox gets them (its own volumes left out)."""
+    args: list[str] = []
+    for volume in volumes:
+        if volume["type"] == "bind":
+            args += [
+                "--mount",
+                f"type=bind,source={volume['source']},target={volume['target']}"
+                + (",readonly" if volume.get("read_only") else ""),
+            ]
+        elif volume["type"] == "tmpfs":
+            args += ["--tmpfs", f"{volume['target']}:mode=1777"]
+    return args
+
+
+CHECKS = r"""
+failed=0
+no() { echo "FAILED: $*"; failed=1; }
+writable() { ( : >>"$1" ) 2>/dev/null; }
+for path in "$@"; do
+  case "$path" in
+    write:*) p=${path#write:}; writable "$p" || no "can't write $p" ;;
+    readonly:*) p=${path#readonly:}; ! writable "$p" || no "$p is writable" ;;
+    empty:*) p=${path#empty:}; [ ! -s "$p" ] || no "$p is not empty" ;;
+    emptydir:*) p=${path#emptydir:}; [ -z "$(ls -A "$p")" ] || no "$p has files" ;;
+    nohook:*) p=${path#nohook:}
+      ! ( : >"$p/agent-hook" ) 2>/dev/null || no "wrote in $p" ;;
+  esac
+done
+exit $failed
+"""
+
+
+def test_an_added_project_s_mounts_hold_inside_docker(
+    tmp_path: Path, image: str
+) -> None:
+    billing = repository(tmp_path / "billing")
+    (billing / cfg.CONFIG_NAME).write_text(
+        "agent:\n  use: [claude]\nsecurity:\n  hidden: [certs/]\n"
+    )
+    touch(billing, ".env", "PASSWORD=billing\n")
+    touch(billing, "certs/key.pem", "KEY\n")
+    touch(billing, RULES_NAME, "rules\n")
+    touch(billing, "src/app.py", "print(1)\n")
+    config = shop_with_billing(tmp_path)
+    touch(config.root, ".env", "PASSWORD=shop\n")
+    config = cfg.load(config.root)
+    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
+    path = generate.write_all(
+        config, CLAUDE, dockerfile_text=text, networks=[], git_identity={}
+    )
+    service = yaml.safe_load(path.read_text())["services"]["claude"]
+
+    checks = [
+        f"write:{billing / 'src' / 'app.py'}",
+        f"empty:{billing / '.env'}",
+        f"readonly:{billing / '.env'}",
+        f"emptydir:{billing / 'certs'}",
+        f"nohook:{billing / '.git' / 'hooks'}",
+        f"readonly:{billing / '.git' / 'config'}",
+        f"readonly:{billing / cfg.CONFIG_NAME}",
+        f"readonly:{billing / RULES_NAME}",
+        f"empty:{config.root / '.env'}",
+        f"readonly:{config.root / cfg.CONFIG_NAME}",
+    ]
+    output = run_docker(
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--user",
+        USER,
+        *run_mounts(service["volumes"]),
+        image,
+        "sh",
+        "-c",
+        CHECKS,
+        "checks",
+        *checks,
+        check=False,
+    )
+    assert "FAILED" not in output, output
+    # What the sandbox wrote reached billing's folder; nothing else did.
+    assert (billing / ".env").read_text() == "PASSWORD=billing\n"
+    assert (billing / "certs" / "key.pem").read_text() == "KEY\n"
+    assert not (billing / ".git" / "hooks" / "agent-hook").exists()
+
+
+@pytest.fixture
+def helper_image(image: str) -> Iterator[None]:
+    """The workspace helper runs in the test image, not an agent's."""
+    with mock.patch.object(generate, "image_name", return_value=image):
+        yield
+
+
+def test_each_project_s_clone_in_the_helper_container(
+    tmp_path: Path, image: str, helper_image: None, cleanup: list[list[str]]
+) -> None:
+    billing = repository(tmp_path / "billing")
+    touch(billing, ".env", "PASSWORD=billing\n")  # untracked: stays out
+    root = project(tmp_path, "shop")
+    edit_config(root, "workspace: shared", "workspace: isolated")
+    edit_config(root, "  projects: []\n", "  projects:\n    - path: ../billing\n")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "settings")
+    config = cfg.load(root)
+    clones = workspace.clones(config)
+    for clone in clones:
+        cleanup.append(["volume", "rm", "-f", clone.volume])
+
+    workspace_cli.fill(config, CLAUDE)
+
+    # The agent commits in each clone, as its own user, in its own volume.
+    for clone in clones:
+        run_docker(
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--user",
+            USER,
+            "-e",
+            "HOME=/tmp",
+            *(a for k, v in AGENT.items() for a in ("-e", f"{k}={v}")),
+            "--mount",
+            f"type=volume,source={clone.volume},target={clone.root}",
+            "-w",
+            str(clone.root),
+            "--entrypoint",
+            "sh",
+            image,
+            "-c",
+            "test ! -e .env && test -x .git/hooks/post-commit "
+            "&& git switch -q -c feature/x && echo agent >work.txt "
+            "&& git add work.txt && git commit -qm work",
+        )
+
+    lines: list[str] = []
+    assert workspace_cli.fetch(config, prune=False, say=lines.append) == 0, lines
+    namespace = clones[1].namespace
+    assert git(root, "show", "agbox/feature/x:work.txt") == "agent"
+    assert git(billing, "show", f"{namespace}/feature/x:work.txt") == "agent"
+    assert git(billing, "for-each-ref", "refs/remotes/agbox/") == ""
+    assert git(billing, "status", "--porcelain") == "?? .env"
+
+
+def test_the_session_socket_reaches_the_agent_s_user(
+    image: str, tmp_path: Path
+) -> None:
+    # Short, as a socket path must be; under /tmp, which Docker Desktop shares.
+    folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))
+    try:
+        server = sessionrequests.Server(
+            folder / "requests" / "s.sock",
+            lambda: ["fetched feature/x"],
+            min_interval=0,
+        )
+        server.start()
+        try:
+            output = run_docker(
+                "run",
+                "--rm",
+                "--network",
+                "none",
+                "--user",
+                USER,
+                "--volume",
+                f"{server.path}:{sessionrequests.TARGET}",
+                "--mount",
+                f"type=bind,source={sandbox_fetch.__file__},target=/opt/fetch.py,"
+                "readonly",
+                image,
+                "python3",
+                "/opt/fetch.py",
+            )
+        finally:
+            server.stop()
+        assert "fetched feature/x" in output
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+COMPOSE = """services:
+  db:
+    image: {image}
+    command:
+      - sh
+      - -c
+      - echo {who} >/tmp/who && cd /tmp && exec python3 -m http.server 8000
+"""
+
+
+def test_two_stacks_services_answer_by_their_names(
+    tmp_path: Path, image: str, unique: str, cleanup: list[list[str]]
+) -> None:
+    billing = tmp_path / f"agboxtest-billing-{unique}"
+    billing.mkdir()
+    root = project(tmp_path, f"agboxtest-shop-{unique}")
+    for folder, who in ((root, "shop"), (billing, "billing")):
+        (folder / "compose.yaml").write_text(COMPOSE.format(image=image, who=who))
+        cleanup.append(
+            ["compose", "--project-directory", str(folder), "down", "-v", "-t", "0"]
+        )
+        run_docker("compose", "--project-directory", str(folder), "up", "-d")
+    edit_config(root, "  services: []\n", "  services: [db]\n")
+    edit_config(
+        root,
+        "  projects: []\n",
+        f"  projects:\n    - {{path: ../{billing.name}, name: billing, "
+        "services: [db]}\n",
+    )
+    config = cfg.load(root)
+    buildguard.save(approval.store(config), buildguard.inputs(config))
+    network = docker.connect_services(config, generate.project_name(config))
+    assert network is not None
+    cleanup.append(["network", "rm", network])
+
+    script = (
+        "import urllib.request as u, time\n"
+        "for _ in range(30):\n"
+        "    try:\n"
+        "        u.urlopen('http://db:8000/who', timeout=2); break\n"
+        "    except Exception: time.sleep(1)\n"
+        "for name in ('db', 'billing-db'):\n"
+        "    print(name, u.urlopen(f'http://{name}:8000/who', timeout=5)"
+        ".read().decode().strip())\n"
+    )
+    output = run_docker(
+        "run", "--rm", "--network", network, image, "python3", "-c", script
+    )
+    # `db` is the main project's alone: billing's answers only as billing-db.
+    assert {"db shop", "billing-db billing"} <= set(output.splitlines()), output

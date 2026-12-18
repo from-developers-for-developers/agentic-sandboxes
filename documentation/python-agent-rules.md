@@ -158,9 +158,12 @@ changelog and in [limitations.md](limitations.md):
 
 - Unit tests (`tests/unit/`) cover a module through its public functions;
   integration tests (`tests/integration/`) run git, shell commands or the
-  CLI. No test needs Docker.
+  CLI. None of them needs Docker.
 - A change to the sandbox boundary is also checked with a real container:
-  build one, and try from inside what must be refused.
+  `scripts/test-docker` runs `tests/docker/` (skipped elsewhere), which
+  check mounts, the workspace helper, the session socket and services as
+  Docker enforces them; add a case there for what the change allows or
+  refuses, or build a container and try it from inside.
 - For a bug fix, reproduce the failure and add a regression test when it
   protects meaningful behavior.
 - Avoid tests that merely duplicate constants or implementation structure.

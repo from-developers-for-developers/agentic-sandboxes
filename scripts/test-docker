@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Run the tests that need a real Docker (tests/docker): the sandbox's boundary
+# as Docker enforces it. Docker must be running; the first run builds a small
+# test image (agboxtest-boundary). Arguments go to pytest, as in
+# `scripts/test-docker -k socket`.
+set -eu
+cd "$(dirname "$0")/.."
+docker info >/dev/null 2>&1 || {
+    printf '%s\n' "Docker is not running (docker info failed)." >&2
+    exit 1
+}
+AGBOX_DOCKER_TESTS=1 exec scripts/test tests/docker -n 0 -v "$@"
