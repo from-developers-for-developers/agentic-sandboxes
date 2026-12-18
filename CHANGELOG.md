@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-18
+
+- Changed: a start reads all its 1Password references (`token: "op://…"`, and a `user:` that is one) with a single `op inject` instead of one `op read` each, so `op` signs in once: with a service account, each `op read` was a round trip to 1Password of a second or more. The template `op inject` gets holds only the references; the values come back on its output alone, as with `op read`. When `op inject` fails, agbox reads each reference alone, as before, to say which one 1Password couldn't read and why.
+
 ## 2026-12-16
 
 - Added: `sandbox.workspace: isolated` gives the agent a clone of the repository of its own, in a Docker volume at the folder's path, instead of mounting the folder: nothing it writes reaches your machine but the commits you fetch. Your branches and tags go in at every start and with `agbox sync` (as `host/<branch>`; the branch checked out where agbox started is the agent's, fast-forwarded when it hasn't committed on it), `sandbox.copy` brings files git doesn't hold, and `agbox fetch` brings its branches out as `refs/remotes/agbox/<branch>` only, from a git bundle with every object checked. The git work in the volume runs in a helper container with no network. A project that runs ww gets a ww side of its own (`WW_SIDE`), its ww state kept on your machine for `ww peer add`, and a read-only folder for `ww peer send`'s task cards. `agbox reset --all` removes the clone. See documentation/isolated-workspace.md.

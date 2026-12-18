@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import stat
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -87,6 +88,19 @@ def token(entry: Auth) -> str | None:
     if onepassword.is_reference(user):
         user = credentials.checked(onepassword.read(user))
     return f"{user}:{secret}"
+
+
+def read_ahead(entries: Iterable[Auth]) -> None:
+    """Read the 1Password references of the entries at once, for token() to
+    find (onepassword.read_all)."""
+    onepassword.read_all(
+        [
+            reference
+            for entry in entries
+            for reference in (entry.op, entry.op_user)
+            if onepassword.is_reference(reference)
+        ]
+    )
 
 
 # ---- which SSH agent holds the keys

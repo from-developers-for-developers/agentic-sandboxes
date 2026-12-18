@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tokens read from 1Password at each start: `token: "op://vault/item/field"`.
 
-agbox asks the 1Password CLI (`op read`), which the 1Password app unlocks
-(Touch ID or your password) and keeps unlocked for a while, so a start reads
-the token without it ever being stored by agbox. What is read goes where a
+agbox asks the 1Password CLI (`op inject` for all a start needs at once,
+`op read` for one alone), which the 1Password app unlocks (Touch ID or your
+password) and keeps unlocked for a while, so a start reads the token without
+it ever being stored by agbox. What is read goes where a
 stored token does: to the proxy in the sandbox, never to the agent.
 
 The app's approval lets `op` read your whole account for a while. With a
@@ -21,11 +22,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import subprocess
 from dataclasses import dataclass
+from typing import TypeGuard
 
-from . import credentials
+from . import credentials, progress
 from .errors import AgboxError
 
 # A secret reference: op://vault/item/field or op://vault/item/section/field,
@@ -46,7 +49,7 @@ SERVICE_ACCOUNT = "1password-service-account"
 _read: dict[str, str] = {}
 
 
-def is_reference(text: object) -> bool:
+def is_reference(text: object) -> TypeGuard[str]:
     return isinstance(text, str) and REFERENCE.fullmatch(text) is not None
 
 
@@ -69,14 +72,7 @@ def read(reference: str) -> str:
             env=environment,
         )
     except subprocess.TimeoutExpired:
-        raise AgboxError(
-            f"{reference}: 1Password didn't answer within {TIMEOUT}s"
-            + (
-                ""
-                if account
-                else "; approve the request in the 1Password app, then start again"
-            )
-        ) from None
+        raise _unanswered(reference, account) from None
     value = result.stdout.strip()
     if result.returncode != 0 or not value:
         reason = result.stderr.strip().splitlines()[-1:] or ["no value"]
@@ -93,6 +89,67 @@ def read(reference: str) -> str:
         )
     _read[reference] = value
     return value
+
+
+def read_all(references: list[str]) -> None:
+    """Read the references ahead, for read() to find, with one `op inject`:
+    `op` signs in once for all of them, where each `op read` signs in anew
+    (with a service account, a round trip to 1Password of a second or more
+    each; with the app, one approval asked for once). When `op inject`
+    fails, nothing is kept: read() then asks for each reference alone and
+    says which one 1Password couldn't read, and why."""
+    wanted = [r for r in dict.fromkeys(references) if r not in _read]
+    if len(wanted) <= 1:
+        return  # one `op read` is as quick, and says what went wrong
+    op = shutil.which("op")
+    if op is None:
+        return  # read() says how to get it
+    # A reference holds no `{`, `}`, `$` or line break (REFERENCE): it can't
+    # end the template's {{ }} or make `op inject` read anything else.
+    if not all(is_reference(r) for r in wanted):
+        raise AssertionError("only secret references are read from 1Password")
+    account = credentials.load(SERVICE_ACCOUNT)
+    environment = None if account is None else _as_service_account(account)
+    # Each value between lines of a marker no value can hold by chance.
+    marker = secrets.token_hex(16)
+    template = "".join(
+        f"{marker}:{i}\n{{{{ {reference} }}}}\n{marker}:{i}\n"
+        for i, reference in enumerate(wanted)
+    )
+    progress.note(f"reading {len(wanted)} references from 1Password at once")
+    try:
+        result = subprocess.run(
+            [op, "inject"],
+            input=template,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            env=environment,
+        )
+    except subprocess.TimeoutExpired:
+        raise _unanswered(", ".join(wanted), account) from None
+    if result.returncode != 0:
+        return
+    shape = "".join(f"{marker}:{i}\n(.*?)\n{marker}:{i}\n" for i in range(len(wanted)))
+    output = result.stdout if result.stdout.endswith("\n") else result.stdout + "\n"
+    found = re.fullmatch(shape, output, re.DOTALL)
+    if found is None:
+        return
+    values = [value.strip() for value in found.groups()]
+    if not all(values):
+        return  # read() says which is empty
+    _read.update(zip(wanted, values, strict=True))
+
+
+def _unanswered(what: str, account: str | None) -> AgboxError:
+    return AgboxError(
+        f"{what}: 1Password didn't answer within {TIMEOUT}s"
+        + (
+            ""
+            if account
+            else "; approve the request in the 1Password app, then start again"
+        )
+    )
 
 
 @dataclass(frozen=True)
