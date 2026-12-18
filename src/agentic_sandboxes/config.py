@@ -14,7 +14,7 @@ import hashlib
 import json
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -448,6 +448,15 @@ class Config:
     local_name: str = OVERRIDE_NAME
     # sandbox.projects: the projects mounted beside this one (see Project).
     projects: list[Project] = field(default_factory=list)
+    # The other folders the sandbox mounts with this one (the main project's
+    # and every added one's): the agent writes in each, so a link there is
+    # as untrusted as one here.
+    beside: list[Path] = field(default_factory=list, repr=False)
+
+    @property
+    def mounted(self) -> list[Path]:
+        """Every folder of the sandbox this one is mounted in: this one first."""
+        return [self.root, *self.beside]
 
     @property
     def config_dir(self) -> Path:
@@ -1068,7 +1077,7 @@ def load(
     )
     for project in projects:
         auth, access = _merge_project(project, auth, access, path)
-    return Config(
+    config = Config(
         settings=settings,
         root=root,
         agents=agents,
@@ -1099,6 +1108,10 @@ def load(
         local_name=local_name,
         projects=projects,
     )
+    mounted = [folder.root for folder in config.folders]
+    for folder in config.folders:
+        folder.beside = [other for other in mounted if other != folder.root]
+    return config
 
 
 PROJECT_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?")
@@ -1142,7 +1155,8 @@ def _projects(
         raise ConfigError(f"{where} must be a list of projects (`- path: ../other`)")
     found: list[Project] = []
     roots = [root.resolve()]
-    taken = {name: "this project's" for name in services}
+    # DNS names compare case-insensitively.
+    taken = {name.lower(): "this project's" for name in services}
     for number, item in enumerate(value, 1):
         at = f"{where}[{number}]"
         entry = {"path": item} if isinstance(item, str) else item
@@ -1174,14 +1188,14 @@ def _projects(
             )
         mapping = _project_services(entry.get("services"), name, at)
         for service, shown_as in mapping.items():
-            if shown_as in taken:
+            if shown_as.lower() in taken:
                 raise ConfigError(
                     f"{at}: services: `{shown_as}` ({name}'s `{service}`) is also "
-                    f"{taken[shown_as]}; two services of one name would each "
+                    f"{taken[shown_as.lower()]}; two services of one name would each "
                     f"answer it, at random: give one another name "
                     f"(`services: {{{service}: {name}-{service}}}`)"
                 )
-            taken[shown_as] = f"{name}'s `{service}`"
+            taken[shown_as.lower()] = f"{name}'s `{service}`"
         found.append(Project(name, project_settings(folder, hidden), mapping))
     return found
 
@@ -1268,12 +1282,41 @@ def _merge_project(
             target = f"{project.name}:{EVERY_REMOTE}"
         elif access_pattern(key):
             target = key
+            if covered_pattern(key, merged_access):
+                continue  # the main project's (or an earlier one's) rule stays
         else:
             target = f"{project.name}:{key}"
         if target in merged_access:
-            continue  # the main project's own rule for this pattern stays
+            continue
         merged_access[target] = renamed[entry_name]
     return merged_auth, merged_access
+
+
+def covered_pattern(key: str, access: dict[str, str]) -> bool:
+    """Whether a pattern already in `access` matches every repository `key`
+    does. An added project's pattern is then left out: the most specific
+    pattern wins (access.credential), so a narrower one of its own would
+    take the main project's repositories from the main project's credential.
+    A broader one only adds: the main project's stays more specific."""
+    from . import gitrepos
+
+    wanted = gitrepos.pattern(key)
+    if wanted is None:
+        return False
+    path = gitrepos.repo_key(wanted.path)
+    for other_key in access:
+        if other_key == EVERY_REMOTE or not access_pattern(other_key):
+            continue
+        other = gitrepos.pattern(other_key)
+        if other is None or other.host != wanted.host:
+            continue
+        mine = gitrepos.repo_key(other.path)
+        if not other.under:
+            if not wanted.under and path == mine:
+                return True
+        elif not mine or path.startswith(mine + "/") or path == mine and wanted.under:
+            return True
+    return False
 
 
 DEFAULT_HIDDEN = [".env", "*.key", "id_rsa", "id_ed25519", "secrets/"]
@@ -1519,31 +1562,33 @@ def replacements(config: Config) -> dict[Path, Path]:
         if not source_path.exists():
             raise ConfigError(f"replace: `{source}` (for `{target}`) does not exist")
         result[target_path] = checked_source(
-            source_path, config.root, f"replace: `{source}`"
+            source_path, config.mounted, f"replace: `{source}`"
         )
     return result
 
 
-def checked_source(path: Path, root: Path, what: str) -> Path:
-    """A host path to mount, refused when it lies in the folder (where the
-    agent can write) and reaches elsewhere through a link: the agent could
-    otherwise point it at any file on this machine before the next start."""
+def checked_source(path: Path, roots: Path | Iterable[Path], what: str) -> Path:
+    """A host path to mount, refused when it lies in a folder the sandbox
+    mounts (where the agent can write: `config.mounted`) and reaches elsewhere
+    through a link: the agent could otherwise point it at any file on this
+    machine before the next start."""
     absolute = Path(os.path.normpath(path))
-    real_root = root.resolve()
-    # The first part of the path that leads into the folder, however it is
+    real_roots = [r.resolve() for r in ([roots] if isinstance(roots, Path) else roots)]
+    # The first part of the path that leads into a folder, however it is
     # spelled (/tmp for /private/tmp, a link of yours to the folder): from
     # there on, every part must be what it seems.
     parts = absolute.parts
     for count in range(1, len(parts) + 1):
         real = Path(*parts[:count]).resolve()
-        if real == real_root or real_root in real.parents:
+        if any(real == root or root in real.parents for root in real_roots):
             expected = real.joinpath(*parts[count:])
             break
     else:
-        return absolute.resolve()  # outside the folder: the agent cannot change it
+        return absolute.resolve()  # outside the folders: the agent cannot change it
     if absolute.resolve() != expected:
         raise ConfigError(
-            f"{what} is a symbolic link, or inside one, in this folder; agbox does "
+            f"{what} is a symbolic link, or inside one, in a folder the sandbox "
+            "mounts; agbox does "
             "not follow links the agent could have changed: replace it with the "
             "real file"
         )

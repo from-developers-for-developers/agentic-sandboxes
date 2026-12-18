@@ -28,6 +28,10 @@ STATE_NAME = "hidden.json"
 def _patterns(config: Config) -> str:
     """What decides the covered set, apart from the folder's layout."""
     text = json.dumps([config.hidden, sorted(config.replace.items())])
+    if config.projects:  # alone, as it always was: a baseline stays valid
+        text = json.dumps(
+            [[str(f.root), f.hidden, sorted(f.replace.items())] for f in config.folders]
+        )
     return hashlib.sha256(text.encode()).hexdigest()
 
 
@@ -98,7 +102,9 @@ def check(config: Config, store: Path, covered: Iterable[Path]) -> None:
     }
     if not missing:
         return
-    moved = _find(config.root, set(missing))
+    moved: dict[tuple[int, int], Path] = {}
+    for folder in config.folders:  # an added project's too
+        moved.update(_find(folder.root, set(missing) - set(moved)))
     if not moved:
         return  # deleted: nothing left to hide
     lines = [

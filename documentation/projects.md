@@ -19,7 +19,7 @@ sandbox:
 lists billing's compose services to pick from, says what billing's own
 settings add and what still needs you, and shows the change before writing.
 `agbox projects` lists what is added; `agbox remove-project billing` takes one
-out. None of them approves anything: the next start shows the change and asks.
+out, even when its folder is gone or its settings no longer read. None of them approves anything: the next start shows the change and asks.
 
 Putting projects in one sandbox is a choice to trust one agent with all of
 them: what it reads in one (an issue, a dependency, a file) can steer what it
@@ -38,7 +38,14 @@ The same as the main project, worked out from its own folder:
 - its remotes that `git.access` gives a credential, pinned with their URLs
   when you approve;
 - the services of its compose stack you name, its stack's project name
-  approved like the main one's.
+  approved like the main one's;
+- hidden files there that the agent moves are noticed at the next start, as
+  in the main folder;
+- its folder counts as the agent's everywhere agbox refuses a link it could
+  have changed or a key it could swap: a `replace` source, a Dockerfile or
+  an SSH key or agent socket in any mounted folder is checked as one in the
+  main folder is, and a Dockerfile's build context leaves out every folder's
+  hidden files.
 
 The main project's settings decide everything else, for the whole sandbox:
 the image and `install`, the outbound list, `host_access`, the agent and its
@@ -55,8 +62,11 @@ folder is merged in:
 - `auth` and `git.access`, for its remotes: its entries are named
   `billing.ENTRY` here, its remotes `billing:REMOTE`, and its `"*"` reaches
   its own remotes alone. A token stays stored under its own name, so one you
-  set up for billing serves both. For a repository pattern both projects
-  give, the main project's credential is used.
+  set up for billing serves both. Its repository patterns only add: one
+  whose repositories a pattern of the main project's (or of a project added
+  before it) already covers is not used, since the more specific pattern
+  wins and would take those repositories from the main project's
+  credential. `agbox add-project` says which.
 
 Nothing else of it is used: its image, domains, MCP servers, its own
 `projects:` (only the main project's list counts, so two projects that add
@@ -74,7 +84,11 @@ The main project's services keep their names; an added project's are
 ```
 
 Two services of one name would each answer it, at random, so agbox refuses
-a name that two services would have.
+a name that two services would have (names compare without case, as DNS
+does). It cannot see a name another container on `sandbox.network` answers
+to: keep those apart yourself. Two stacks with one compose project name
+(folders of one name default to it) are refused too: give one a `name:` in
+its compose file.
 
 An added project's own code still looks for its services by the names its
 config uses (`DB_HOST=db`), which in this sandbox are another project's, or

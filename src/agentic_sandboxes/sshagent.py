@@ -53,13 +53,15 @@ def outside_folder(path: Path, config: Config, what: str) -> Path:
     """A host path agbox reads for an SSH key or agent, refused inside the folder: the
     agent could swap the key there for another of yours, or the socket for
     its own."""
-    path = checked_source(path, config.root, what)
-    real_root = config.root.resolve()
-    if path == real_root or real_root in path.parents:
-        raise ConfigError(
-            f"{what} is inside this folder, where the agent can change it; keep "
-            "it outside"
-        )
+    path = checked_source(path, config.mounted, what)
+    for root in config.mounted:
+        real_root = root.resolve()
+        if path == real_root or real_root in path.parents:
+            where = "this folder" if root == config.root else f"{root}"
+            raise ConfigError(
+                f"{what} is inside {where}, which the sandbox mounts and the agent "
+                "can change; keep it outside"
+            )
     return path
 
 

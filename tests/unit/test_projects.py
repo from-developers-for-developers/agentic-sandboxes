@@ -4,6 +4,7 @@ the main project's protections and what its own settings add."""
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from pathlib import Path
 from unittest import mock
@@ -14,10 +15,12 @@ import yaml
 from agentic_sandboxes import (
     access,
     approval,
+    auth,
     buildguard,
     docker,
     generate,
     gitguard,
+    hiddenguard,
     projects,
     proposal,
 )
@@ -84,6 +87,8 @@ def test_services_take_the_names_you_give(tmp_path: Path) -> None:
         # Two services one name: each would answer it, at random.
         (["db"], "services: {db: db}", "`db`.*is also this project's"),
         ([], "services: {db: x, api: x}", "`x`.*is also billing's"),
+        # DNS names compare without case.
+        (["db"], "services: {db: DB}", "`DB`.*is also this project's"),
     ],
 )
 def test_a_name_two_services_would_answer_is_refused(
@@ -158,6 +163,71 @@ def test_its_own_settings_add_what_belongs_to_its_folder(tmp_path: Path) -> None
     assert config.git_access["bitbucket.org/team/*"] == "own"
     assert config.git_access["billing:*"] == "billing.key"
     assert "*" not in config.git_access
+
+
+@pytest.mark.parametrize(
+    ("own", "used"),
+    [
+        # Narrower than the main project's: it would take shop from shop-ro.
+        ("github.com/acme/shop", False),
+        ("github.com/acme/*", False),
+        # Broader: the main project's stays more specific; it only adds.
+        ("github.com/*", True),
+        ("gitlab.com/acme/*", True),
+    ],
+)
+def test_its_repository_patterns_only_add(tmp_path: Path, own: str, used: bool) -> None:
+    root = project(tmp_path, "shop")
+    git(root, "init", "-q")
+    git(root, "remote", "add", "origin", "https://github.com/acme/shop.git")
+    billing = repository(tmp_path, "billing")
+    own_settings(
+        billing,
+        f"auth:\n  rw:\n    token: stored\ngit:\n  access:\n    {own}: rw\n",
+    )
+    edit_config(root, "  access: {}\n", "  access:\n    github.com/acme/*: ro\n")
+    edit_config(root, "auth: {}\n", "auth:\n  ro:\n    token: stored\n")
+    config = add(root, "    - path: ../billing\n")
+    assert (config.git_access.get(own) == "billing.rw") is used
+    [origin] = [r for r in projects.remotes(config) if r.name == "origin"]
+    assert access.credential(origin, config.git_access) == "ro"
+
+
+def test_its_folder_is_the_agent_s_for_links_and_keys(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    secret = touch(tmp_path, "elsewhere/id_ed25519", "PRIVATE")
+    # A `replace` source in another mounted folder, made a link by the agent.
+    (root / "stand.env").symlink_to(secret)
+    own_settings(
+        billing,
+        "security:\n  replace: {.env: ../shop/stand.env}\n"
+        "auth:\n  key:\n    ssh: keys/deploy.pub\n",
+    )
+    touch(billing, "keys/deploy.pub", "ssh-ed25519 AAAA x\n")
+    config = add(root, "    - path: ../billing\n")
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        generate.covered(config)
+    # A key in the added folder: the agent could swap it for another of yours.
+    with pytest.raises(cfg.ConfigError, match="inside .*billing.*the agent can"):
+        auth.ssh_key(config.auth["billing.key"], config)
+
+
+def test_a_hidden_file_moved_in_its_folder_stops_the_start(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    env = touch(billing, ".env", "PASSWORD=x")
+    config = add(root, "    - path: ../billing\n")
+    store = tmp_path / "store"
+    files, dirs, replaced = generate.covered(config)
+    assert env in files
+    hiddenguard.save(config, store, [*files, *dirs, *replaced])
+    env.rename(billing / "old.env")  # no pattern matches it there
+    files, dirs, replaced = generate.covered(config)
+    with pytest.raises(
+        cfg.ConfigError, match=r"\.\./billing/\.env -> \.\./billing/old\.env"
+    ):
+        hiddenguard.check(config, store, [*files, *dirs, *replaced])
 
 
 def test_its_star_reaches_its_own_remotes_alone(tmp_path: Path) -> None:
@@ -327,7 +397,27 @@ def test_add_project_writes_the_entry_and_keeps_the_rest(tmp_path: Path) -> None
     assert not approval.is_approved(cfg.load(root))
     with pytest.raises(AgboxError, match="already added"):
         projects_cli.add(cfg.load(root), "../billing", None, [], True, False)
-    assert projects_cli.remove(cfg.load(root), "billing", True, False) == 0
+    assert projects_cli.remove(root, "billing", True, False) == 0
+    assert cfg.load(root).projects == []
+
+
+def test_remove_project_takes_out_one_that_no_longer_loads(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    billing = repository(tmp_path, "billing")
+    repository(tmp_path, "auth")
+    add(root, "    - path: ../billing\n    - {path: ../auth, name: login}\n")
+    own_settings(billing, "security: [\n")  # its settings no longer read
+    with pytest.raises(cfg.ConfigError, match="added project"):
+        cfg.load(root)
+    with pytest.raises(
+        AgboxError, match=r"no project `nope` here \(added: billing, login"
+    ):
+        projects_cli.remove(root, "nope", True, False)
+    assert projects_cli.remove(root, "billing", True, False) == 0
+    assert [p.name for p in cfg.load(root).projects] == ["login"]
+    # Its folder gone altogether.
+    shutil.rmtree(tmp_path / "auth")
+    assert projects_cli.remove(root, "login", True, False) == 0
     assert cfg.load(root).projects == []
 
 

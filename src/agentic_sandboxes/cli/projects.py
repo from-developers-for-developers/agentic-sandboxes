@@ -74,7 +74,7 @@ def add(
         raise AgboxError(f"another project is named `{name}`; pass --name")
 
     own = cfg.project_settings(folder, config.hidden)
-    _tell_own_settings(ui, own)
+    _tell_own_settings(ui, own, config)
     mapping = _services(ui, config, folder, name, services, interactive)
     for line in _env_hints(folder, mapping):
         ui.note(line)
@@ -90,24 +90,41 @@ def add(
     text = _edited(before, entries)
     after = cfg.load(config.root, config.settings, text=text)
     _tell_git(ui, after, name)
-    return _write(config, before, text, yes, interactive, f"add {name}")
+    return _write(config.settings_file, before, text, yes, interactive, f"add {name}")
 
 
-def remove(config: cfg.Config, name: str, yes: bool, interactive: bool) -> int:
-    """`agbox remove-project NAME`: take it out of `sandbox.projects`."""
-    _editable(config)
-    names = [project.name for project in config.projects]
+def remove(root: Path, name: str, yes: bool, interactive: bool) -> int:
+    """`agbox remove-project NAME`: take it out of `sandbox.projects`. Read
+    as written, not loaded: a project whose folder is gone, or whose own
+    settings no longer read, must still be removable."""
+    settings = cfg.settings_file(root)
+    if settings is None:
+        raise AgboxError(f"no {cfg.CONFIG_NAME} in {root}")
+    before = settings.read_text(encoding="utf-8")
+    entries = _entries(before)
+    names = [_entry_name(entry, root) for entry in entries]
     if name not in names:
+        shown_names = ", ".join(n for n in names if n)
         raise AgboxError(
             f"no project `{name}` here"
-            + (f" (added: {', '.join(names)})" if names else "")
+            + (f" (added: {shown_names})" if shown_names else "")
         )
-    before = config.settings_file.read_text(encoding="utf-8")
-    entries = _entries(before)
     del entries[names.index(name)]
     text = _edited(before, entries)
-    cfg.load(config.root, config.settings, text=text)
-    return _write(config, before, text, yes, interactive, f"remove {name}")
+    return _write(settings, before, text, yes, interactive, f"remove {name}")
+
+
+def _entry_name(entry: Any, root: Path) -> str | None:
+    """The name a `sandbox.projects` entry goes by, as config.load would give
+    it, without needing its folder to be there."""
+    item = {"path": entry} if isinstance(entry, str) else entry
+    if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+        return None
+    if isinstance(item.get("name"), str):
+        return str(item["name"])
+    folder = Path(item["path"]).expanduser()
+    folder = Path(os.path.normpath(folder if folder.is_absolute() else root / folder))
+    return cfg.project_name(folder.resolve() if folder.is_dir() else folder)
 
 
 def _editable(config: cfg.Config) -> None:
@@ -146,7 +163,7 @@ def _written_path(given: str, folder: Path, root: Path) -> str:
     return os.path.relpath(folder, root.resolve())
 
 
-def _tell_own_settings(ui: tui.Terminal, own: cfg.Config) -> None:
+def _tell_own_settings(ui: tui.Terminal, own: cfg.Config, main: cfg.Config) -> None:
     if own.texts.get(cfg.CONFIG_NAME) is None:
         ui.note(
             f"{own.root} has no {cfg.CONFIG_NAME}: this sandbox's protections "
@@ -154,13 +171,19 @@ def _tell_own_settings(ui: tui.Terminal, own: cfg.Config) -> None:
         )
         return
     lines = []
-    extra = own.hidden  # the main project's come first; all apply
+    extra = [p for p in own.hidden if p not in main.hidden]  # main's apply too
     if extra:
         lines.append(f"hidden: {', '.join(extra)}")
     for target, source in own.replace.items():
         lines.append(f"replace: {target} with {source}")
     for key, entry in own.git_access.items():
-        lines.append(f"git.access: {key} uses its `{entry}`")
+        if cfg.access_pattern(key) and cfg.covered_pattern(key, main.git_access):
+            lines.append(
+                f"git.access: {key} is not used: this project's own rules cover "
+                "those repositories"
+            )
+        else:
+            lines.append(f"git.access: {key} uses its `{entry}`")
     ui.box(
         f"From its {cfg.CONFIG_NAME}, merged in",
         lines or ["nothing that belongs to its folder"],
@@ -260,7 +283,7 @@ def _tell_git(ui: tui.Terminal, config: cfg.Config, name: str) -> None:
 
 
 def _write(
-    config: cfg.Config,
+    settings: Path,
     before: str,
     text: str,
     yes: bool,
@@ -281,7 +304,7 @@ def _write(
         if not tui.Terminal().confirm(f"Write this to {cfg.CONFIG_NAME}?"):
             print("agbox: nothing written")
             return 1
-    cfg.write_in_folder(config.settings_file, text)
+    cfg.write_in_folder(settings, text)
     print(
         f"agbox: {cfg.CONFIG_NAME} written; the next start shows the change and "
         "asks you to approve it"

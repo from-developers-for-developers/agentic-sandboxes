@@ -62,6 +62,10 @@ def main(argv: list[str] | None = None) -> int:
             code = initialization.init(start, args.agent, interactive=True)
             if code or not cfg.has_settings(start):
                 return code
+        if args.command == "remove-project":  # works where loading fails
+            return projects_cli.remove(
+                cfg.find_root(start), args.name, args.yes, terminal
+            )
         config = cfg.find(start)
         if config.is_global:
             print(
@@ -86,7 +90,11 @@ def main(argv: list[str] | None = None) -> int:
             approval.approve(config, remotes=remotes)
             files, dirs, replaced = generate.covered(config)
             hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
-            if config.image or config.services or config.projects:
+            if (
+                config.image
+                or config.services
+                or any(project.services for project in config.projects)
+            ):
                 docker.require_docker()
                 buildguard.save(approval.store(config), buildguard.inputs(config))
             print(
@@ -108,8 +116,6 @@ def main(argv: list[str] | None = None) -> int:
             return projects_cli.add(
                 config, args.path, args.name, args.services, args.yes, terminal
             )
-        if args.command == "remove-project":
-            return projects_cli.remove(config, args.name, args.yes, terminal)
         if args.command == "projects":
             return projects_cli.show(config)
         if args.command == "fetch":

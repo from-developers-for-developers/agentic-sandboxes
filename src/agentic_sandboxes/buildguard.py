@@ -40,7 +40,7 @@ def dockerfile_path(config: Config) -> Path | None:
         return None
     # Not through a link in the folder: the agent could point it, and with it
     # the build context, at any folder of this machine.
-    return checked_source(path, config.root, f"image: {image}")
+    return checked_source(path, config.mounted, f"image: {image}")
 
 
 def inputs(config: Config) -> dict[str, str]:
@@ -63,10 +63,21 @@ def inputs(config: Config) -> dict[str, str]:
             if spec is not None:
                 result.update(_service_inputs(service, spec))
     # An added project's stack decides whose containers its services are.
+    stacks = {result["compose project"]: "this project"} if config.services else {}
     for added in config.projects:
         if added.services:
             stack = docker.compose_config(added.config)
-            result[f"compose project {added.name}"] = str(stack.get("name", ""))
+            name = str(stack.get("name", ""))
+            if name in stacks:
+                # Folders of one name (two `api` folders) default to one
+                # compose project: each would reach the other's containers.
+                raise ConfigError(
+                    f"added project `{added.name}`: its compose project is "
+                    f"`{name}`, as {stacks[name]}'s is; give one a `name:` of "
+                    "its own in its compose file"
+                )
+            stacks[name] = f"`{added.name}`"
+            result[f"compose project {added.name}"] = name
     return result
 
 

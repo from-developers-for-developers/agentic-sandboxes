@@ -582,8 +582,11 @@ def _build_dockerfile(config: Config, tag: str, path: Path, text: str) -> None:
     from . import hidden
     from .config import replacements
 
-    files, dirs = hidden.resolve(config.root, config.hidden)
-    excluded = {*files, *dirs, *replacements(config)}
+    # Every mounted folder's: the Dockerfile may be an added project's.
+    excluded: set[Path] = set()
+    for folder in config.folders:
+        files, dirs = hidden.resolve(folder.root, folder.hidden)
+        excluded |= {*files, *dirs, *replacements(folder)}
     context = path.parent
     config.state_dir.mkdir(parents=True, exist_ok=True)
     archive = config.state_dir / "context.tar"
