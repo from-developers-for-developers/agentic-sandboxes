@@ -231,26 +231,26 @@ def check_repository(clone: Clone) -> None:
     """The folder must be the top of a git repository with a commit: the
     clone is made from it."""
     config = clone.folder
-    what = (
-        f"added project `{clone.name}`"
+    whose = (
+        f"added project `{clone.name}` ({config.root})"
         if clone.name
-        else "`sandbox.workspace: isolated`"
+        else str(config.root)
     )
     top = _git(config.root, "rev-parse", "--show-toplevel")
     if top is None:
         raise AgboxError(
-            f"{what} needs the folder to be a git repository in an isolated "
-            f"workspace; {config.root} is not one (git init, commit, then start)"
+            f"an isolated workspace is a clone of a git repository, and {whose} is "
+            "not one: run `git init` there and commit, then start again"
         )
     if Path(top).resolve() != config.root.resolve():
         raise AgboxError(
-            f"{what}: an isolated workspace clones the repository the folder is "
-            f"the top of; {config.root} is inside {top}: name that folder"
+            f"an isolated workspace clones the repository a folder is the top of, "
+            f"and {whose} is inside {top}: name that folder instead"
         )
     if _git(config.root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
         raise AgboxError(
-            f"{what}: an isolated workspace needs a commit to clone in "
-            f"{config.root}; commit something first"
+            f"an isolated workspace needs a commit to clone, and {whose} has none "
+            "yet: commit something there, then start again"
         )
 
 

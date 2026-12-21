@@ -216,7 +216,9 @@ def test_add_project_to_an_isolated_workspace_needs_a_repository(
     root = project(tmp_path, "shop")
     (tmp_path / "plain").mkdir()
     edit_config(root, "workspace: shared", "workspace: isolated")
-    with pytest.raises(AgboxError, match="added project `plain`.*git repository"):
+    with pytest.raises(
+        AgboxError, match="git repository, and added project `plain`.*is not one"
+    ):
         projects_cli.add(cfg.load(root), "../plain", None, [], True, False)
 
 
