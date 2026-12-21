@@ -238,6 +238,10 @@ def test_the_session_socket_reaches_the_agent_s_user(image: str) -> None:
     # Short, as a socket path must be; under /tmp, which Docker Desktop shares.
     folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))
     try:
+        # Beside the socket, not from this checkout: Docker Desktop may not
+        # share it, or may still see a file git has since replaced.
+        script = folder / "fetch.py"
+        shutil.copyfile(sandbox_fetch.__file__, script)
         server = sessionrequests.Server(
             folder / "requests" / "s.sock",
             lambda: ["fetched feature/x"],
@@ -261,8 +265,7 @@ def test_the_session_socket_reaches_the_agent_s_user(image: str) -> None:
                 "--volume",
                 f"{server.path}:{sessionrequests.TARGET}",
                 "--mount",
-                f"type=bind,source={sandbox_fetch.__file__},target=/opt/fetch.py,"
-                "readonly",
+                f"type=bind,source={script},target=/opt/fetch.py,readonly",
                 "--entrypoint",
                 "sh",
                 image,
