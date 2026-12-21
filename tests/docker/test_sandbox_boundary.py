@@ -216,9 +216,25 @@ def test_each_project_s_clone_in_the_helper_container(
     assert git(billing, "status", "--porcelain") == "?? .env"
 
 
-def test_the_session_socket_reaches_the_agent_s_user(
-    image: str, tmp_path: Path
-) -> None:
+RELAY = """
+set -eu
+# As the entrypoint does it (start_requests_relay), then the agent's user asks.
+upstream_dir=$(dirname "$1")
+chown root:root "$upstream_dir"
+chmod 700 "$upstream_dir"
+setpriv --inh-caps=-all --bounding-set=-all,+dac_override \\
+  -- python3 -I /opt/fetch.py --relay "$1" "$2" </dev/null >/dev/null 2>&1 &
+for _ in $(seq 50); do [ -S "$2" ] && break; sleep 0.1; done
+# The agent's user can't reach the socket from your machine itself...
+if setpriv --reuid="$3" --regid="$4" --clear-groups -- test -r "$upstream_dir"/.; then
+  echo "FAILED: the agent's user can enter $upstream_dir"
+fi
+# ...only through the relay.
+exec setpriv --reuid="$3" --regid="$4" --clear-groups -- python3 -I /opt/fetch.py
+"""
+
+
+def test_the_session_socket_reaches_the_agent_s_user(image: str) -> None:
     # Short, as a socket path must be; under /tmp, which Docker Desktop shares.
     folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))
     try:
@@ -234,20 +250,34 @@ def test_the_session_socket_reaches_the_agent_s_user(
                 "--rm",
                 "--network",
                 "none",
-                "--user",
-                USER,
+                # Root with the sandbox's capabilities for this, as at a start.
+                "--cap-drop",
+                "ALL",
+                *(
+                    a
+                    for c in ("SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE")
+                    for a in ("--cap-add", c)
+                ),
                 "--volume",
                 f"{server.path}:{sessionrequests.TARGET}",
                 "--mount",
                 f"type=bind,source={sandbox_fetch.__file__},target=/opt/fetch.py,"
                 "readonly",
+                "--entrypoint",
+                "sh",
                 image,
-                "python3",
-                "/opt/fetch.py",
+                "-c",
+                RELAY,
+                "relay",
+                sessionrequests.TARGET,
+                sandbox_fetch.SOCKET,
+                str(os.getuid()),
+                str(os.getgid()),
             )
         finally:
             server.stop()
-        assert "fetched feature/x" in output
+        assert "FAILED" not in output, output
+        assert "fetched feature/x" in output, output
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 

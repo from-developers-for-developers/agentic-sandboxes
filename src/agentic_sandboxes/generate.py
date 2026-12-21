@@ -32,6 +32,8 @@ from . import (
     outbound,
     projects,
     proposal,
+    sandbox_fetch,
+    sessionrequests,
     spellings,
     sshagent,
     workspace,
@@ -128,6 +130,8 @@ def _asset(name: str) -> str:
         .replace("@SSH_KEYS_TARGET@", SSH_KEYS_TARGET)
         .replace("@SSH_AGENT_SOCKET@", sshagent.SOCKET_TARGET)
         .replace("@SSH_AGENT_UPSTREAM@", sshagent.UPSTREAM_TARGET)
+        .replace("@REQUESTS_UPSTREAM@", sessionrequests.TARGET)
+        .replace("@REQUESTS_SOCKET@", sandbox_fetch.SOCKET)
         .replace("@HOME@", HOME)
         .replace("@SKILLS_TARGET@", SKILLS_TARGET)
         .replace("@DNS_PORT@", str(DNS_PORT))
@@ -918,6 +922,7 @@ def capabilities(
     if (
         config.outbound == "strict"
         or (git is not None and git.agent_socket is not None)
+        or workspace.isolated(config)  # the session socket's relay
         or config.login_on_host
         or (git is not None and git.tokens)
         or (agent is not None and config.api(agent.name))

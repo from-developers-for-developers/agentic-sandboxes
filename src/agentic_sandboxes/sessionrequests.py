@@ -29,7 +29,9 @@ from .errors import AgboxError
 from .sandbox_fetch import REQUEST
 
 # Where the container sees the socket: sandbox_fetch.SOCKET.
-TARGET = "/run/agbox/requests.sock"
+# Where the sandbox mounts the socket: a folder only root enters; the
+# entrypoint relays it to the agent (sandbox_fetch.RELAY_UPSTREAM).
+TARGET = "/run/agbox-requests/upstream.sock"
 MIN_INTERVAL = 15.0  # seconds from one fetch's end to the next one's start
 MAX_CLIENTS = 8  # connections waiting at once; more are refused
 READ_TIMEOUT = 5.0  # for the request line

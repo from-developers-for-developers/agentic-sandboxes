@@ -105,6 +105,10 @@ the session's end.
 - The request goes through a Unix socket of the session's own, in agbox's
   state for the folder and mounted into that session's container alone: no
   network port, and a request can only be about the sandbox it comes from.
+  Inside, it is mounted where only root may go (Docker Desktop hands it over
+  as root's): a relay that runs as root, with no capability but reaching it,
+  offers the agent `/run/agbox/requests.sock` and passes each connection on
+  as the one fixed request, reading nothing from it.
 - Requests while a fetch runs make one more after it, and a fetch starts at
   least 15 seconds after the last one ended, so a burst of commits makes a
   fetch or two.

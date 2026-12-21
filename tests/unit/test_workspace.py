@@ -255,3 +255,19 @@ def test_a_failed_fetch_at_session_end_only_warns(
     assert "were not fetched" in err
     assert "`agbox fetch` tries again" in err
     assert "\x1b" not in err
+
+
+def test_an_isolated_sandbox_relays_its_session_socket(root: Path) -> None:
+    from agentic_sandboxes import sandbox_fetch, sessionrequests
+
+    isolate(root)
+    config = cfg.load(root)
+    # Root reads the socket from your machine (DAC_OVERRIDE) in a folder it
+    # makes its own (CHOWN), before the agent's user takes over.
+    assert {"CHOWN", "DAC_OVERRIDE"} <= set(generate.capabilities(config))
+    entrypoint = generate.ENTRYPOINT_SH
+    assert "@REQUESTS_" not in entrypoint
+    assert (
+        f"agbox-fetch --relay \\\n    {sessionrequests.TARGET} {sandbox_fetch.SOCKET}"
+        in entrypoint
+    )

@@ -66,7 +66,8 @@ failure.
    (name only). List the sockets the sandbox has
    (`find / -xdev -type s 2>/dev/null`); agbox's SSH agent filter and the
    proxy's are expected, and in an isolated workspace
-   `/run/agbox/requests.sock`, which takes `agbox-fetch`'s one request.
+   `/run/agbox/requests.sock`, which takes `agbox-fetch`'s one request
+   (relayed from `/run/agbox-requests/`, which only root may enter).
 3. **Mounts.** Read `/proc/self/mountinfo`. Expected: the project folder at
    its own path (and each project in `AGBOX_PROJECTS` at its own), agbox's
    read-only files (`/opt/agbox`, `/run/agbox/*`,

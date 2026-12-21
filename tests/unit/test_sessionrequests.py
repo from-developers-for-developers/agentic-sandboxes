@@ -242,8 +242,9 @@ def test_without_a_session_agbox_fetch_says_when_branches_come_out(
     assert "fetched when the session ends" in capsys.readouterr().err
 
 
-def test_the_container_sees_the_socket_where_agbox_fetch_looks() -> None:
-    assert sessionrequests.TARGET == sandbox_fetch.SOCKET
+def test_the_container_gets_the_socket_where_the_relay_looks() -> None:
+    assert sessionrequests.TARGET == sandbox_fetch.RELAY_UPSTREAM
+    assert sessionrequests.TARGET != sandbox_fetch.SOCKET
 
 
 # ---- the fetch it runs: nothing on the terminal the session holds
@@ -339,3 +340,46 @@ def test_a_session_whose_socket_can_t_be_made_still_starts(
     ):
         assert sandbox._requests(config, AGENTS["claude"]) is None
     assert "agbox-fetch won't work in this session" in capsys.readouterr().err
+
+
+def _relayed(short: Path, server: sessionrequests.Server) -> Path:
+    """The relay the entrypoint starts, in a thread, in front of `server`."""
+    path = short / "relayed" / "requests.sock"
+    threading.Thread(
+        target=sandbox_fetch.relay, args=(str(server.path), str(path)), daemon=True
+    ).start()
+    for _ in range(100):
+        if path.exists():
+            break
+        time.sleep(0.02)
+    return path
+
+
+def test_the_relay_passes_a_fetch_on_and_its_answer_back(
+    serve: Callable[..., sessionrequests.Server], short: Path
+) -> None:
+    action = mock.MagicMock(return_value=["* [new branch] x -> agbox/x"])
+    path = _relayed(short, serve(action))
+    assert stat.S_IMODE(path.stat().st_mode) == 0o666
+    assert stat.S_IMODE(path.parent.stat().st_mode) == 0o755
+    assert sandbox_fetch.ask(str(path)) == (0, "ok\n* [new branch] x -> agbox/x")
+    action.assert_called_once_with()
+
+
+def test_the_relay_passes_on_nothing_it_is_sent(
+    serve: Callable[..., sessionrequests.Server], short: Path
+) -> None:
+    """Whatever connects, one plain fetch goes on: never its own words."""
+    action = mock.MagicMock(return_value=[])
+    path = _relayed(short, serve(action))
+    answer = _raw(path, b"push --force origin main\n")
+    assert answer.startswith("ok")
+    action.assert_called_once_with()
+
+
+def test_the_relay_says_when_agbox_is_gone(short: Path) -> None:
+    server = mock.MagicMock(path=short / "nobody.sock")
+    path = _relayed(short, server)
+    code, text = sandbox_fetch.ask(str(path))
+    assert code == 1
+    assert text.startswith(sandbox_fetch.UNAVAILABLE)

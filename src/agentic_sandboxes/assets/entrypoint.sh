@@ -239,6 +239,20 @@ start_ssh_agent() {
   python3 -I /usr/local/bin/agbox-ssh-agent wait @SSH_AGENT_SOCKET@
 }
 
+# An isolated workspace's session socket (agbox-fetch): mounted from your
+# machine in a folder only root may enter, as Docker Desktop hands it over as
+# root's. The relay runs as root with no capability but reading it, and
+# offers the agent user a socket that passes each connection on as the one
+# request there is, reading nothing from it.
+start_requests_relay() {
+  upstream_dir=$(dirname @REQUESTS_UPSTREAM@)
+  chown root:root "$upstream_dir"
+  chmod 700 "$upstream_dir"
+  setpriv --inh-caps=-all --bounding-set=-all,+dac_override \
+    -- python3 -I /usr/local/bin/agbox-fetch --relay \
+    @REQUESTS_UPSTREAM@ @REQUESTS_SOCKET@ </dev/null >/dev/null 2>&1 &
+}
+
 if [ "$(id -u)" = 0 ]; then
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] || [ -n "${AGBOX_GIT_REPOS:-}" ] \
     || [ -n "${AGBOX_API_HOSTS:-}" ]; then
@@ -273,6 +287,9 @@ if [ "$(id -u)" = 0 ]; then
   trap - EXIT
   if [ -n "${AGBOX_SSH_AGENT_KEYS:-}" ]; then
     start_ssh_agent
+  fi
+  if [ -S @REQUESTS_UPSTREAM@ ]; then
+    start_requests_relay
   fi
   AGBOX_SET_UP=1 exec setpriv --reuid=agent --regid="$(id -g agent)" --init-groups \
     --inh-caps=-all --bounding-set=-all \
