@@ -54,15 +54,57 @@ elsewhere() {
 }
 clean() { [ -z "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]; }
 
+# Your branches as host/<branch> and your tags, from in/refs: all of them,
+# "<object> <ref>" a line. in/host.bundle, when there is one, holds only the
+# commits the clone didn't have yet; a clone that lost some of what it builds
+# on exits 75 (workspace.NEEDS_EVERYTHING), and agbox sends everything.
+take_refs() {
+  incoming=refs/agbox-incoming
+  if [ -s "$in/host.bundle" ]; then
+    if ! g bundle verify --quiet "$in/host.bundle" >/dev/null 2>&1; then
+      echo "workspace.sh: the clone lacks what the bundle builds on" >&2
+      exit 75
+    fi
+    g fetch --quiet --no-tags --no-write-fetch-head "$in/host.bundle" \
+      "+refs/heads/*:$incoming/heads/*" "+refs/tags/*:$incoming/tags/*"
+  fi
+  updates=""
+  while read -r object ref; do
+    case "$ref" in
+      refs/heads/*) target="refs/remotes/host/${ref#refs/heads/}" ;;
+      refs/tags/*) target="$ref" ;;
+      *) continue ;;
+    esac
+    if ! g cat-file -e "$object" 2>/dev/null; then
+      echo "workspace.sh: the clone lacks $ref" >&2
+      exit 75
+    fi
+    updates="$updates
+update $target $object"
+  done <"$in/refs"
+  # Your branches that are gone: gone from host/ too. Tags stay, as fetch
+  # left them.
+  set -f
+  for name in $(g for-each-ref --format='%(refname:strip=3)' refs/remotes/host/); do
+    cut -d' ' -f2- "$in/refs" | grep -qxF -- "refs/heads/$name" ||
+      updates="$updates
+delete refs/remotes/host/$name"
+  done
+  for ref in $(g for-each-ref --format='%(refname)' "$incoming/"); do
+    updates="$updates
+delete $ref"
+  done
+  set +f
+  printf '%s\n' "$updates" | sed '/^$/d' | g update-ref --stdin
+}
+
 take_in() {
   # $1: start or sync. Your branches as host/<branch>, your tags as they are.
   if [ ! -d .git ]; then
     g init --quiet
     report "made the sandbox's clone of your repository"
   fi
-  g fetch --quiet --prune --no-tags --no-write-fetch-head "$in/host.bundle" \
-    '+refs/heads/*:refs/remotes/host/*'
-  g fetch --quiet --no-write-fetch-head "$in/host.bundle" '+refs/tags/*:refs/tags/*'
+  take_refs
   while read -r name url; do
     [ -n "$name" ] || continue
     if g remote get-url "$name" >/dev/null 2>&1; then

@@ -26,7 +26,10 @@ sandbox:
   machine. It persists between sessions: uncommitted work, installed
   dependencies and caches stay. Only `agbox reset --all` removes it.
 - **At every start** agbox bundles your branches and tags with git on your
-  machine and takes them into the clone as `host/<branch>`. The branch
+  machine and takes them into the clone as `host/<branch>`: the first time
+  all of them, after that only the commits the clone doesn't have yet (none:
+  no bundle), and everything again when the clone has lost what those build
+  on. The branch
   checked out where you started agbox (the folder's, or a worktree's) is the
   agent's branch:
   - new to the clone: made from yours and checked out;

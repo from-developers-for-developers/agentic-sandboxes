@@ -257,12 +257,13 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   what it reads in one project can steer it in another. Nothing warns when,
   in shared workspaces, a folder is mounted writable in two running
   sandboxes at once.
-- An isolated workspace sends whole bundles: every start bundles all your
-  branches, and `agbox fetch` all the sandbox's, however little changed. Fine
-  for source repositories; slow for very large ones, all the more since the
-  agent's commits ask for a fetch (`agbox-fetch`, at most one every 15
-  seconds after the last ended): a large repository's are bundled and
-  checked again each time. Submodules and Git LFS
+- An isolated workspace's first start bundles your whole history, and so
+  does the start after the clone lost commits it had (`reset --all`, say);
+  later starts send only what is new. `agbox fetch` bundles every branch the
+  agent made or committed on, however little changed, and the agent's commits
+  ask for a fetch (`agbox-fetch`, at most one every 15 seconds after the last
+  ended): a very large repository's branches are bundled and checked again
+  each time. Submodules and Git LFS
   files are not set up in the clone (the agent can fetch them where the
   outbound list allows), your `.git/hooks` are not copied into it, and a
   hidden path git doesn't hold appears there as an empty file or folder.

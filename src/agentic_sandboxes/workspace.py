@@ -31,6 +31,7 @@ receives task cards (`ww peer send`) in a folder mounted read-only.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -59,6 +60,13 @@ SYNC_FILES = "sync-files"
 EXPORT = "export"
 
 INBOUND_BUNDLE = "host.bundle"
+# Every branch and tag of yours, "<object> <ref>" a line: the bundle holds
+# only the commits the clone doesn't have yet, so it can't say which refs
+# there are (git leaves an unchanged one out of it).
+REFS_FILE = "refs"
+# The helper's exit code when the clone lacks what a bundle builds on: agbox
+# sends everything again.
+NEEDS_EVERYTHING = 75
 OUTBOUND_BUNDLE = "sandbox.bundle"
 REMOTES_FILE = "remotes"
 BRANCH_FILE = "branch"
@@ -221,6 +229,9 @@ class Inbound:
     """What a start or `agbox sync` sends in."""
 
     branch: str | None  # checked out where agbox started (None: detached)
+    # The objects your branches and tags point at, sent: the clone has them
+    # once the helper has taken them in (remember_sent).
+    sent: list[str]
     head: str  # the commit checked out there
     remotes: list[tuple[str, str]]  # the remotes the clone gets, (name, URL)
     skipped: list[str]  # remotes left out, and why
@@ -282,24 +293,12 @@ def prepare_inbound(clone: Clone, start: Path, git: bool, files: bool) -> Inboun
     branch, head = checked_out(config, start)
     remotes: list[tuple[str, str]] = []
     skipped: list[str] = []
+    sent: list[str] = []
     if git:
-        bundle = inbound / INBOUND_BUNDLE
-        if (
-            _git(
-                config.root,
-                "bundle",
-                "create",
-                "--quiet",
-                str(bundle),
-                "--branches",
-                "--tags",
-            )
-            is None
-        ):
-            raise AgboxError(
-                f"could not bundle {config.root}'s branches for the sandbox; "
-                "see `git bundle create` there"
-            )
+        refs = _refs(config.root)
+        sent = sorted({obj for obj, _ in refs})
+        _write(inbound / REFS_FILE, "".join(f"{o} {r}\n" for o, r in refs))
+        _bundle_new(clone, refs, inbound / INBOUND_BUNDLE)
         for remote in gitrepos.read(config.root):
             if remote.secret:
                 skipped.append(
@@ -320,7 +319,87 @@ def prepare_inbound(clone: Clone, start: Path, git: bool, files: bool) -> Inboun
     if files:
         copied = _copy_in(config, inbound / COPY_DIR)
         _write(inbound / COPY_LIST, "".join(f"{entry}\n" for entry in copied))
-    return Inbound(branch, head, remotes, skipped, copied)
+    return Inbound(branch, sent, head, remotes, skipped, copied)
+
+
+def _refs(root: Path) -> list[tuple[str, str]]:
+    """(object, ref) of every branch and tag."""
+    listed = _run_git(
+        root,
+        [
+            "for-each-ref",
+            "--format=%(objectname) %(refname)",
+            "refs/heads",
+            "refs/tags",
+        ],
+    )
+    if listed.returncode != 0:
+        raise AgboxError(f"could not list {root}'s branches: {listed.stderr.strip()}")
+    found = []
+    for line in listed.stdout.splitlines():
+        obj, _, ref = line.partition(" ")
+        if obj and ref and "\n" not in ref:
+            found.append((obj, ref))
+    return found
+
+
+def _bundle_new(clone: Clone, refs: list[tuple[str, str]], bundle: Path) -> None:
+    """A bundle of what the clone doesn't have yet: everything, the first
+    time; after that, only the commits since what it took in last (none:
+    no bundle at all). A clone that lost some of those asks again
+    (NEEDS_EVERYTHING), and gets everything."""
+    root = clone.root
+    known = _still_here(root, _sent(clone))
+    if refs and {obj for obj, _ in refs} <= set(known):
+        return  # nothing new
+    args = ["bundle", "create", "--quiet", str(bundle), "--branches", "--tags"]
+    if known:
+        args += ["--not", *known]
+    result = _run_git(root, args)
+    if result.returncode != 0 and "empty bundle" not in result.stderr:
+        raise AgboxError(
+            f"could not bundle {root}'s branches for the sandbox; see `git bundle "
+            f"create` there ({result.stderr.strip()})"
+        )
+
+
+def _sent_file(clone: Clone) -> Path:
+    return clone.transfer.with_name(f"{clone.transfer.name}.sent")
+
+
+def _sent(clone: Clone) -> list[str]:
+    try:
+        text = _sent_file(clone).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [line for line in text.split() if re.fullmatch(r"[0-9a-f]{40,64}", line)]
+
+
+def _still_here(root: Path, objects: list[str]) -> list[str]:
+    """Those of `objects` the folder's repository still has: one it no longer
+    has can't be named to leave out."""
+    if not objects:
+        return []
+    result = _run_git(
+        root,
+        ["cat-file", "--batch-check=%(objectname)"],
+        "".join(f"{o}\n" for o in objects),
+    )
+    return [line for line in result.stdout.split() if line in set(objects)]
+
+
+def remember_sent(clone: Clone, inbound: Inbound) -> None:
+    """After the helper took `inbound` in: the clone has these now."""
+    path = _sent_file(clone)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        path.unlink()
+    path.write_text("".join(f"{o}\n" for o in inbound.sent), encoding="utf-8")
+
+
+def forget_sent(clone: Clone) -> None:
+    """The next bundle holds everything."""
+    _sent_file(clone).unlink(missing_ok=True)
 
 
 def mountpoints(config: Config) -> list[str]:

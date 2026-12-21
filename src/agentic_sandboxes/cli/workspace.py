@@ -41,22 +41,41 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     with startlock.workspace(config):
         running = _running(config)
         for clone in clones:
-            inbound = workspace.prepare_inbound(
-                clone, _start(clone), git=True, files=True
-            )
+            if running and docker.volume_exists(clone.volume):
+                inbound = _git_in(clone, image, workspace.SYNC_GIT, files=True)
+                _helper(clone, image, workspace.SYNC_FILES)
+            else:
+                # A project added since the sandbox started gets its clone
+                # now; the running session sees it at its next start.
+                inbound = _git_in(clone, image, workspace.START, files=True)
             for line in inbound.skipped:
                 print(
                     f"agbox: warning: {clone.label}remote {approval.shown(line)}",
                     file=sys.stderr,
                 )
-            if running and docker.volume_exists(clone.volume):
-                _helper(clone, image, workspace.SYNC_GIT)
-                _helper(clone, image, workspace.SYNC_FILES)
-            else:
-                # A project added since the sandbox started gets its clone
-                # now; the running session sees it at its next start.
-                _helper(clone, image, workspace.START)
     _hint_ww(config)
+
+
+def _prepare(clone: workspace.Clone, git: bool, files: bool) -> workspace.Inbound:
+    with progress.step(f"workspace: {clone.label}preparing what goes in"):
+        return workspace.prepare_inbound(clone, _start(clone), git=git, files=files)
+
+
+def _git_in(
+    clone: workspace.Clone, image: str, action: str, files: bool
+) -> workspace.Inbound:
+    """Your commits into the clone with `action` (START or SYNC_GIT): only
+    those it doesn't have yet, or all of them when it lost what those build
+    on. The caller holds the workspace lock."""
+    inbound = _prepare(clone, git=True, files=files)
+    try:
+        _helper(clone, image, action)
+    except _NeedsEverythingError:
+        workspace.forget_sent(clone)
+        inbound = _prepare(clone, git=True, files=files)
+        _helper(clone, image, action)
+    workspace.remember_sent(clone, inbound)
+    return inbound
 
 
 def _start(clone: workspace.Clone) -> Path:
@@ -173,11 +192,11 @@ def sync(config: cfg.Config, what: str) -> int:
             if clone.name is not None and not docker.volume_exists(clone.volume):
                 _tell(f"{clone.label}no clone yet: the next start makes it")
                 continue
-            workspace.prepare_inbound(clone, _start(clone), git=git, files=files)
             if git:
-                _helper(
-                    clone, image, workspace.SYNC_GIT if running else workspace.START
-                )
+                action = workspace.SYNC_GIT if running else workspace.START
+                _git_in(clone, image, action, files=files)
+            else:
+                _prepare(clone, git=False, files=files)
             if files and (running or not git):
                 _helper(clone, image, workspace.SYNC_FILES)
     return 0
@@ -231,6 +250,11 @@ def _helper(
     for line in workspace.report(clone):
         say(f"sandbox: {clone.label}{approval.shown(line)}")
     (transfer / "out" / workspace.REPORT_FILE).unlink(missing_ok=True)
+    if code == workspace.NEEDS_EVERYTHING and action in (
+        workspace.START,
+        workspace.SYNC_GIT,
+    ):
+        raise _NeedsEverythingError()
     if code != 0:
         last = output.splitlines()[-1:] if output else []
         raise AgboxError(
@@ -238,6 +262,10 @@ def _helper(
             f"not be brought up to date ({action}, exit {code}); "
             + (approval.shown(last[0]) if last else "see above")
         )
+
+
+class _NeedsEverythingError(AgboxError):
+    """The clone lacks what a bundle of only the new commits builds on."""
 
 
 def _running(config: cfg.Config) -> bool:

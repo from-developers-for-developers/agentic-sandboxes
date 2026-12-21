@@ -294,3 +294,64 @@ def test_a_clone_that_fails_leaves_the_others_fetched(
     namespace = workspace.clones(config)[1].namespace
     assert f"refs/remotes/{namespace}/feature/x" in refs(billing)
     assert "refs/remotes/agbox/feature/x" not in refs(config.root)
+
+
+def _sent_in(config: cfg.Config, name: str | None) -> Path:
+    [found] = [c for c in workspace.clones(config) if c.name == name]
+    return found.transfer / "in" / workspace.INBOUND_BUNDLE
+
+
+def test_a_start_sends_only_the_commits_the_clone_lacks(
+    tmp_path: Path, volumes: Volumes
+) -> None:
+    billing = repository(tmp_path / "billing")
+    git(billing, "branch", "dev")
+    git(billing, "branch", "old")
+    config = sandbox(tmp_path, "path: ../billing")
+    workspace_cli.fill(config, CLAUDE)
+    added = clone_of(volumes, config, "billing")
+    bundle = _sent_in(config, "billing")
+    assert bundle.is_file()  # the first time, everything
+
+    # Nothing new: no bundle; every branch still there.
+    workspace_cli.fill(config, CLAUDE)
+    assert not bundle.exists()
+    assert {"refs/remotes/host/dev", "refs/remotes/host/old"} <= set(refs(added))
+
+    # One new commit, one branch gone: a bundle of that commit alone.
+    commit(billing, "new.txt", "yours\n")
+    git(billing, "branch", "-D", "old")
+    git(billing, "tag", "v1")
+    workspace_cli.fill(config, CLAUDE)
+    assert "requires" in git(billing, "bundle", "verify", str(bundle))
+    assert git(added, "rev-parse", "host/main") == git(billing, "rev-parse", "main")
+    assert git(added, "rev-parse", "host/dev") == git(billing, "rev-parse", "dev")
+    assert git(added, "rev-parse", "v1") == git(billing, "rev-parse", "v1")
+    assert "refs/remotes/host/old" not in refs(added)
+    assert not any(r.startswith("refs/agbox-incoming/") for r in refs(added))
+    assert (added / "new.txt").read_text() == "yours\n"
+
+
+def test_a_clone_that_lacks_what_a_bundle_builds_on_gets_everything(
+    tmp_path: Path, volumes: Volumes
+) -> None:
+    billing = repository(tmp_path / "billing")
+    config = sandbox(tmp_path, "path: ../billing")
+    workspace_cli.fill(config, CLAUDE)
+    # A commit the clone never got, remembered as if it had (a reset clone,
+    # say), and a new one on top: the bundle would build on it.
+    git(billing, "switch", "-q", "-c", "side")
+    commit(billing, "side.txt", "1\n")
+    [added_clone] = [c for c in workspace.clones(config) if c.name == "billing"]
+    sent = added_clone.transfer.with_name(f"{added_clone.transfer.name}.sent")
+    sent.write_text(sent.read_text() + git(billing, "rev-parse", "side") + "\n")
+    commit(billing, "side.txt", "2\n")
+    git(billing, "switch", "-q", "main")
+
+    workspace_cli.fill(config, CLAUDE)
+    added = clone_of(volumes, config, "billing")
+    assert git(added, "rev-parse", "host/side") == git(billing, "rev-parse", "side")
+    # Sent in full: nothing for it to build on.
+    assert "requires" not in git(
+        billing, "bundle", "verify", str(_sent_in(config, "billing"))
+    )
