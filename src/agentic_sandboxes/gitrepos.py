@@ -23,6 +23,9 @@ from pathlib import Path
 
 # The proxy's git port in the sandbox (sandbox_proxy.GIT_LISTEN).
 GIT_PORT = 3130
+# SSH's own port: an SSH URL that names another can't be mapped to HTTPS.
+SSH_PORT = 22
+SSH_OVER_HTTPS_PORT = 443
 # The user name a token goes with, unless you give another: hosts that take
 # any name with a token take this one too.
 DEFAULT_USER = "x-token-auth"
@@ -61,6 +64,24 @@ class Remote:
     # The URL held a password or token (see secret_user): `url` has it
     # masked, and the remote gets nothing.
     secret: bool = False
+    # An SSH URL's port other than 22 (ssh://git@host:7999/…; 443 of a
+    # host's SSH-only name is mapped, _mapped_port): its HTTPS
+    # address can't be told from it (the port goes, and Bitbucket Server
+    # serves it under /scm/…), so `repo` is None and it gets no token.
+    port: int = 0
+
+    @property
+    def https_unknown(self) -> str | None:
+        """Why agbox can't send this SSH remote over HTTPS, with what to do;
+        None when it can (or it is no SSH remote with a port)."""
+        if not self.port:
+            return None
+        return (
+            f"remote {self.name}: {self.url} is an SSH address with a port, "
+            "whose HTTPS address agbox can't tell; use the remote's HTTPS "
+            f"address instead: on this machine, git remote set-url {self.name} "
+            "https://HOST/PATH.git (as your git host shows it for cloning)"
+        )
 
     @property
     def catches_siblings(self) -> bool:
@@ -233,11 +254,22 @@ def remote(name: str, url: str, resolve: Resolver | None = None) -> Remote:
     scheme, user, host, port, path = split
     if scheme == "https":
         return Remote(name, url, parse(url))
+    if not _mapped_port(host, port):
+        return Remote(name, url, None, ssh=True, port=port)
     hostname = (resolve or resolve_ssh)(host, user, port)
     repo_path = _path(path)
     if hostname is None or repo_path is None:
         return Remote(name, url, parse(url), ssh=True)
     return Remote(name, url, Repo(https_host(hostname), repo_path), ssh=True)
+
+
+def _mapped_port(host: str, port: int) -> bool:
+    """Whether an SSH URL's port leaves its HTTPS address known: none, SSH's
+    own, or 443 of a host's SSH-only name (ssh.github.com, altssh.gitlab.com),
+    which serves the host's repositories at their usual paths."""
+    if port in (0, SSH_PORT):
+        return True
+    return port == SSH_OVER_HTTPS_PORT and host.lower().startswith(_SSH_LABELS)
 
 
 def _line(path: Path) -> str | None:

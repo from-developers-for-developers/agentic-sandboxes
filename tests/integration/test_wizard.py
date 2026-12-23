@@ -215,6 +215,19 @@ def test_every_remote_gets_a_token_ssh_ones_too(root: Path) -> None:
     assert not any("SSH key" in line for line in ui.summary)
 
 
+def test_an_ssh_remote_with_a_port_is_offered_no_token(root: Path) -> None:
+    url = "ssh://git@git.example.com:7999/proj/app.git"
+    subprocess.run(["git", "-C", str(root), "remote", "add", "bb", url], check=True)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 6, wizard.CHANGE_ONE, 0, *[None] * 6)
+    answers = wizard.run(root, ui)
+    assert answers is not None
+    assert answers.git == []
+    said = [line for line in ui.lines if "SSH address with a port" in line]
+    # Said when the step starts, and again when you try to change it.
+    assert len(said) == 2
+    assert "git remote set-url bb https://HOST/PATH.git" in said[0]
+
+
 def test_no_git_access_is_one_answer(root: Path) -> None:
     subprocess.run(
         ["git", "-C", str(root), "remote", "add", "o", "https://example.com/a/b"],

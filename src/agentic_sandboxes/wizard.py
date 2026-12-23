@@ -644,6 +644,10 @@ def _git_remotes(
             + "; what you choose here replaces it."
         )
     choices = [_proposed(remote, context) for remote in context.remotes]
+    for remote in context.remotes:
+        unknown = remote.https_unknown
+        if unknown is not None:
+            ui.note(unknown + ".")
     while True:
         for choice in choices:
             ui.write(
@@ -675,6 +679,10 @@ def _proposed(remote: gitrepos.Remote, context: Context) -> GitChoice:
 
 def _change(ui: UI, choice: GitChoice, context: Context) -> GitChoice:
     remote = choice.remote
+    unknown = remote.https_unknown
+    if unknown is not None:
+        ui.note(unknown + ".")
+        return GitChoice(remote)
     if remote.repo is None:
         ui.note(f"{remote.url} is not a URL agbox can send a token with.")
         return GitChoice(remote)

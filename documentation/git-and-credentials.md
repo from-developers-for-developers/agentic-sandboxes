@@ -7,8 +7,17 @@ the sandbox rewrites them (`url.<https>.insteadOf <ssh>`, in a git config
 agbox writes and the agent can't change). An SSH remote written with an
 alias of your `~/.ssh/config` (such as `git@work-git:team/app.git`) is the
 repository on the host the alias names (`ssh -G` says which); a host name
-with an SSH-only label (`ssh.github.com`, `altssh.gitlab.com`) is the host
-without it. Neither SSH keys nor your SSH agent ever reach the sandbox.
+with an SSH-only label (`ssh.github.com`, `altssh.gitlab.com`, port 443
+included) is the host without it. Neither SSH keys nor your SSH agent ever
+reach the sandbox.
+
+An SSH remote whose URL names another port
+(`ssh://git@git.example.com:7999/proj/app.git`, as Bitbucket Server's are)
+can't be mapped: its HTTPS address drops the port and may have another path
+(`/scm/proj/app.git`). It is left as it is, so it can't connect from the
+sandbox, and `git.access` giving it a token stops the start (`agbox init`
+says so in its git step). Use the remote's HTTPS address instead, as your
+git host shows it for cloning: `git remote set-url NAME https://…`.
 
 ## Tokens
 

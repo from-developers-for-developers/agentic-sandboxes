@@ -119,6 +119,31 @@ def test_an_ssh_remote_agbox_cant_name_says_what_to_do(tmp_path: Path) -> None:
     assert "git remote set-url odd https://HOST/PATH.git" in setup.warnings[0]
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "ssh://git@git.example.com:7999/proj/app.git",
+        "ssh://git@github.com:2222/me/app.git",
+        "ssh://git@github.com:443/me/app.git",
+    ],
+)
+def test_an_ssh_remote_with_a_port_gets_no_token(tmp_path: Path, url: str) -> None:
+    # Its HTTPS address can't be told (Bitbucket Server serves it under
+    # /scm/...): a token for it is refused, with what to do.
+    config = config_with(tmp_path, TOKENS, {"origin": "deploy"})
+    origin = remote("origin", url)
+    assert origin.repo is None
+    with pytest.raises(cfg.ConfigError, match="SSH address with a port") as caught:
+        plan(config, [origin])
+    assert "git remote set-url origin https://HOST/PATH.git" in str(caught.value)
+    # Without one it is left as it is (git over SSH doesn't leave the
+    # sandbox), and said.
+    (tmp_path / "plain").mkdir()
+    setup = plan(config_with(tmp_path / "plain", {}, {}), [origin])
+    assert setup.rewrites == [] and setup.tokens == []
+    assert "SSH address with a port" in setup.warnings[0]
+
+
 def test_a_token_remote_s_rule_wins_over_a_plain_one(tmp_path: Path) -> None:
     # Two remotes of one repository, one with a token: the same SSH URL gets
     # one rule, the git port's.

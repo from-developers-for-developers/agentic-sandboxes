@@ -11,6 +11,11 @@ https://host/team/app.git):
   to its git requests only;
 - any other goes to its repository's HTTPS address, with no credential.
 
+An SSH remote whose URL names a port (Bitbucket Server's
+ssh://git@host:7999/proj/app.git) can't be mapped: the port goes, and the
+HTTPS path may differ (/scm/…). It is left as it is, so it can't connect,
+and git.access giving it a token stops the start.
+
 Git's `url.<to>.insteadOf <prefix>` rules send each URL where it belongs;
 the remotes keep their URLs.
 """
@@ -99,6 +104,9 @@ def plan(
         if given is None:
             plain.append(remote)
             continue
+        unknown = remote.https_unknown
+        if unknown is not None:
+            raise ConfigError(f"git.access: {unknown}")
         _warn_siblings(setup, remote)
         if remote.repo is None:
             setup.warnings.append(
@@ -124,6 +132,11 @@ def plan(
             rewrite(to, prefix)
     for remote in plain:
         if not remote.ssh:
+            continue
+        unknown = remote.https_unknown
+        if unknown is not None:
+            # Left as it is: git over SSH doesn't leave the sandbox.
+            setup.warnings.append(unknown)
             continue
         if remote.repo is None:
             setup.warnings.append(
