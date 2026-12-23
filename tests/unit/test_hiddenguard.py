@@ -154,3 +154,65 @@ def test_too_many_spellings_under_installed_code_names_the_folder(
     top = touch(tmp_path, "proj/server.pem")
     assert "e.g. `secrets/`" in spellings._too_many(top, root, 768)
     assert "in all" in spellings._too_many(top, root, None)
+
+
+def test_a_secret_moved_deep_into_installed_code_is_found_by_its_listing(
+    root: Path, tmp_path: Path
+) -> None:
+    """The whole folder is searched by the inodes folders list, with no
+    lstat of every entry: node_modules can hold a million."""
+    store = tmp_path / "store"
+    config = cfg.load(root)
+    start(config, store)
+    for n in range(20):
+        touch(root, f"node_modules/p{n}/index.js")
+    (root / "node_modules/p7/lib").mkdir()
+    (root / ".env").rename(root / "node_modules/p7/lib/settings")
+    identity = hiddenguard._identity(root / "node_modules/p7/lib/settings")
+    assert identity is not None
+    found = hiddenguard._find_listed(root, {identity})
+    assert found == {identity: root / "node_modules/p7/lib/settings"}
+    with pytest.raises(cfg.ConfigError, match=r"\.env -> node_modules/p7/lib/settings"):
+        start(config, store)
+
+
+def test_a_listing_that_disagrees_with_lstat_searches_by_lstat(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Some filesystems list other inodes than lstat gives: then every entry
+    is looked at by lstat, and a moved file is still found."""
+    store = tmp_path / "store"
+    config = cfg.load(root)
+    touch(root, "node_modules/p/index.js")
+    start(config, store)
+    (root / ".env").rename(root / "node_modules/settings")
+    identity = hiddenguard._identity(root / "node_modules/settings")
+    assert identity is not None
+    real = hiddenguard._identity
+
+    def shifted(path: Path) -> tuple[int, int] | None:
+        found = real(path)
+        if found is None or path.name != "node_modules":
+            return found
+        return found[0], found[1] + 1  # what lstat says, not the listing
+
+    monkeypatch.setattr(hiddenguard, "_identity", shifted)
+    with pytest.raises(hiddenguard._UnreliableListingError):
+        hiddenguard._find_listed(root, {identity})
+    with pytest.raises(cfg.ConfigError, match=r"\.env -> node_modules/settings"):
+        start(config, store)
+
+
+def test_a_search_says_so_with_verbose(
+    root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("AGBOX_VERBOSE", "1")
+    store = tmp_path / "store"
+    config = cfg.load(root)
+    start(config, store)
+    (root / ".env").unlink()
+    start(config, store)
+    assert "1 hidden last time no longer hidden" in capsys.readouterr().err

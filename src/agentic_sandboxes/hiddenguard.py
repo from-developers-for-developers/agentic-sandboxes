@@ -20,6 +20,7 @@ import os
 from collections.abc import Iterable
 from pathlib import Path
 
+from . import progress
 from .config import Config, ConfigError
 
 STATE_NAME = "hidden.json"
@@ -73,9 +74,60 @@ def save(config: Config, store: Path, covered: Iterable[Path]) -> None:
     (store / STATE_NAME).write_text(json.dumps(data, indent=1), encoding="utf-8")
 
 
+class _UnreliableListingError(Exception):
+    """A folder's listing gave an inode other than its entry's own."""
+
+
 def _find(root: Path, wanted: set[tuple[int, int]]) -> dict[tuple[int, int], Path]:
     """Where these files and folders are now, searching the whole folder:
     the folders `hidden` skips (node_modules, .git, …) included."""
+    try:
+        return _find_listed(root, wanted)
+    except _UnreliableListingError:
+        return _find_stated(root, wanted)
+
+
+def _find_listed(
+    root: Path, wanted: set[tuple[int, int]]
+) -> dict[tuple[int, int], Path]:
+    """_find by the inode each folder's listing gives, without a stat per
+    entry: a big folder (node_modules) has a million. A match is confirmed
+    by lstat. Every subfolder and one other entry of each folder are checked
+    against lstat; a listing that disagrees (some filesystems, a mount point)
+    raises _UnreliableListingError."""
+    inodes = {ino for _, ino in wanted}
+    found: dict[tuple[int, int], Path] = {}
+    folders = [str(root)]
+    while folders and len(found) < len(wanted):
+        try:
+            with os.scandir(folders.pop()) as listing:
+                entries = list(listing)
+        except OSError:
+            continue  # gone or unreadable: os.walk skipped it too
+        checked = False
+        for entry in entries:
+            try:
+                is_dir = entry.is_dir(follow_symlinks=False)
+            except OSError:
+                is_dir = False
+            if is_dir or not checked or entry.inode() in inodes:
+                identity = _identity(Path(entry.path))
+                if identity is None:
+                    continue
+                if identity[1] != entry.inode():
+                    raise _UnreliableListingError
+                checked = checked or not is_dir
+                if identity in wanted:
+                    found[identity] = Path(entry.path)
+            if is_dir:
+                folders.append(entry.path)
+    return found
+
+
+def _find_stated(
+    root: Path, wanted: set[tuple[int, int]]
+) -> dict[tuple[int, int], Path]:
+    """_find by an lstat of every entry."""
     found: dict[tuple[int, int], Path] = {}
     for dirpath, dirnames, filenames in os.walk(root):
         for name in [*dirnames, *filenames]:
@@ -102,6 +154,10 @@ def check(config: Config, store: Path, covered: Iterable[Path]) -> None:
     }
     if not missing:
         return
+    progress.note(
+        f"{len(missing)} hidden last time no longer hidden (deleted, rewritten "
+        "or moved): searching every folder for them"
+    )
     moved: dict[tuple[int, int], Path] = {}
     for folder in config.folders:  # an added project's too
         moved.update(_find(folder.root, set(missing) - set(moved)))

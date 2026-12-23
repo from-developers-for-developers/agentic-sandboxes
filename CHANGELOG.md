@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-23
+
+- Fixed: a start where something hidden last time was gone (a hidden build or cache folder recreated, a `.env` an editor saved anew) could take minutes in a big project: finding whether it was moved somewhere visible looked at every file of the folder, `node_modules` and `.git` included, one `lstat` each. It now compares the inode each folder's listing gives, and looks closer only at a match, which is many times faster; every file and folder is still searched. Where a filesystem lists other inodes than it reports for a file (some do, as does a mount point inside the folder), it looks at every entry as before. `agbox --verbose` says when this search runs.
+
 ## 2026-12-18
 
 - Changed: an isolated workspace's start sends into the clone only the commits it doesn't have yet, not your whole history each time: a start where nothing changed bundles nothing. The branch and tag list still goes in whole, so branches you deleted leave `host/` as before; a clone that lost what a bundle builds on gets everything again.
