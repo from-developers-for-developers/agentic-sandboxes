@@ -24,16 +24,17 @@ changelog and in [limitations.md](limitations.md):
 - The agent works in a clone of the folder's repository, in a Docker volume,
   and sees nothing else of the host: no folder of it mounted (only
   agbox's read-only files and the rules file), no home folder, no host
-  credentials, no Docker socket. Only commits cross: yours go in as a git
-  bundle, the agent's come out as `agbox/<branch>` refs, every object
+  credentials, no Docker socket. Only commits cross, and your uncommitted
+  work going in: yours go in as a git bundle and a patch git makes on the
+  host and `git apply` applies in the clone, the agent's come out as `agbox/<branch>` refs, every object
   checked by git; nothing the agent writes reaches the folder, its git
   config or hooks. Every folder the sandbox clones is the top of a git
   repository with a commit, or the sandbox does not start.
 - What `hidden` matches is never readable at its path in the clone, by the
   agent or through a mount agbox adds: the files of the commit checked out
   where agbox started (found with git; letter case ignored, so `.env`
-  covers `.ENV` too) are covered, and `sandbox.copy` leaves out what `hidden` matches
-  in its entries. A build from your own Dockerfile gets no hidden or
+  covers `.ENV` too) are covered, and `sandbox.copy` and the uncommitted
+  work's patch leave out what `hidden` matches or `replace` covers. A build from your own Dockerfile gets no hidden or
   replaced path of the folder on this machine either. A file ever committed
   is in the clone's history: `hidden` covers paths, not history.
 - A project added to the sandbox (`sandbox.projects`) gets every protection

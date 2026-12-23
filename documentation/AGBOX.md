@@ -37,13 +37,16 @@ Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
   `agbox/feature/foo-123`) or gets them through a push.
 - **Commit on the branch you start on.** It is the one checked out where
   agbox was started (the folder's, or a worktree's). Uncommitted changes stay
-  in the sandbox.
+  in the sandbox. The user's uncommitted work arrives in your working tree
+  at a start while you haven't changed the branch; once you have, it stays
+  out.
 - **The host's commits are `host/<branch>`.** agbox brings them in at each
   start (`agbox sync` during a session) and fast-forwards your branch when you
   haven't committed on it; otherwise it says so, and you rebase onto or merge
   `host/<branch>`. The host's other branches are local branches here too
   (`dev`, `main`), kept up to date until you commit on one.
-- **Only committed files are there**, plus what `sandbox.copy` lists. Ignored
+- **Committed files are there**, plus the user's uncommitted work as above
+  and what `sandbox.copy` lists. Ignored
   files (`.env`, `.venv`, `node_modules`, build output) are not: install
   dependencies inside, and expect local configuration to be missing.
 - **ww keeps its own state** for the sandbox's side (`WW_SIDE`); task cards

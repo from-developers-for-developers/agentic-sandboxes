@@ -72,8 +72,10 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   match covered is visible, and one under installed code (`node_modules`,
   `vendor`, `.tox`, `.nox`, Python and conda environments, which are not
   searched) stays visible; a hidden folder covers files created in it later.
-  Letter case is ignored: `.env` hides a committed `.ENV` too. A file git doesn't hold never reaches the clone, except through
-  `sandbox.copy`, which leaves out what `hidden` matches in its entries.
+  Letter case is ignored: `.env` hides a committed `.ENV` too. A file git
+  ignores never reaches the clone, except through `sandbox.copy`; that and
+  your uncommitted work (untracked files included) leave out what `hidden`
+  matches.
 - **Git history is not hidden.** A hidden file that was ever committed can be
   read from the repository's history (`git show`, `git log -p`) inside the
   sandbox's clone, which holds your branches' whole history. Remove it from
@@ -217,8 +219,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   each time. Submodules and Git LFS
   files are not set up in the clone (the agent can fetch them where the
   outbound list allows), your `.git/hooks` are not copied into it, and a
-  replaced path git doesn't hold appears there as an empty file. Uncommitted
-  work on your machine doesn't reach the clone: commit it first.
+  replaced path git doesn't hold appears there as an empty file. Your
+  uncommitted work reaches the clone only while the agent hasn't changed its
+  branch since the last start (no commit, no change in the working tree);
+  otherwise it stays out until the agent's changes are committed and the
+  branch is yours again, and agbox says so at each start. Untracked files
+  over 16 MiB and links stay out, and so does all of it above 256 MiB.
 
 ## Platforms
 

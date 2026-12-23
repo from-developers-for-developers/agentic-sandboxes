@@ -9,8 +9,9 @@ requests, this costs you nothing.
 
 So the folder must be the top of a git repository with at least one commit
 (`git init` and commit first if it isn't), and so must every added project's
-and a folder started with your global settings. What the agent should see,
-commit: uncommitted work isn't in the clone yet.
+and a folder started with your global settings. What you haven't committed
+comes in too, on the agent's branch, while the agent hasn't changed it (see
+below); files git ignores come only through `sandbox.copy`.
 
 ```yaml
 sandbox:
@@ -47,7 +48,29 @@ needed: remove the line.
   yours while the agent hasn't committed on them and no worktree of the
   clone has them checked out. One the agent committed on is its own, and
   left alone.
-  The clone's remotes get your remotes' URLs, so pushing works as configured
+- **Your uncommitted work** reaches the agent's branch at every start and
+  `agbox sync`, as git on your machine finds it where you started agbox:
+  staged and unstaged changes to tracked files (`git diff HEAD --binary`)
+  and the untracked files git doesn't ignore (`git ls-files -o
+  --exclude-standard`), as one patch the helper applies with `git apply`.
+  Nothing is searched but by git, and nothing of it is committed in the
+  clone.
+  - Left out: every path `security.hidden` matches (letter case ignored) or
+    `security.replace` covers, staged or not; untracked links and files over
+    16 MiB (agbox says how many); the whole patch above 256 MiB (agbox says
+    so: commit instead).
+  - Applied only while the agent has changed nothing: the agent's branch is
+    checked out in the clone, still at your commit (the agent hasn't
+    committed on it), and its working tree holds only what agbox brought in
+    at the last start. That is taken out again first, so your newer commits
+    fast-forward the branch and your work of now replaces it.
+  - Otherwise it stays out and agbox says why, in one line: "your
+    uncommitted changes were not brought in: the agent has its own changes
+    on dev" (or its own commits, or another branch checked out). During a
+    session (`agbox sync` while it runs) it waits for the next start.
+  - `agbox fetch` doesn't count your uncommitted work, as brought in, among
+    the agent's uncommitted changes.
+- **The clone's remotes** get your remotes' URLs, so pushing works as configured
   in `git.access`; a remote whose URL holds a password or token is left out.
 - **`sandbox.copy`** names files and folders git doesn't hold that the agent
   needs (a local configuration, test data). They are copied in at every
@@ -58,8 +81,9 @@ needed: remove the line.
 - **Hidden files** are found with git, not by searching your folder: the
   files of the commit checked out where you started agbox that
   `security.hidden` matches read as empty in the clone, matched folders
-  look empty, and `security.replace` shows its stand-in. Letter case counts,
-  as on the volume's disk: `.env` doesn't hide `.ENV`.
+  look empty, and `security.replace` shows its stand-in. Letter case is
+  ignored: `.env` hides `.ENV` too. Your uncommitted work leaves out what
+  they match before it goes in.
 - **`AGBOX-RULES.md`** is your machine's, mounted read-only over the
   clone's: the agent can't rewrite the rules its next session reads. A change to them reaches the sandbox once it is in your
   folder (committed or not), never from the agent's own edits.
@@ -141,8 +165,8 @@ agbox sync files       # only sandbox.copy
 
 During a session the agent's checkout is never touched: your new commits
 wait at `host/<branch>` for it, and a branch it doesn't have checked out is
-fast-forwarded when it can be. Uncommitted changes on your machine never
-reach the sandbox: commit them first.
+fast-forwarded when it can be. Your uncommitted changes wait for the next
+start, when they come in as above.
 
 ## With ww
 
