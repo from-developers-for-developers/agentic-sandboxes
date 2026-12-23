@@ -246,12 +246,12 @@ HOOK
 }
 
 # Your uncommitted work: in/uncommitted.patch, made by git on your machine
-# (`git diff HEAD --binary`, untracked files as new ones, hidden paths left
-# out). It goes onto the agent's branch at a start only while the agent has
-# changed nothing there: the branch is at your commit and its working tree
-# holds nothing but what agbox put there at the last start (.git/agbox-
-# uncommitted remembers that: the commit, the working tree as a tree object,
-# the branch). That is taken out again first, so your commits can
+# (`git diff HEAD --binary` of the files its index holds, never an untracked
+# one; hidden paths left out). It goes onto the agent's branch at a start
+# only while the agent has changed nothing there: the branch is at your
+# commit and its working tree holds nothing but what agbox put there at the
+# last start (.git/agbox-uncommitted remembers that: the commit, the working
+# tree as a tree object, the branch). That is taken out again first, so your commits can
 # fast-forward the branch and your work of now goes in in its place.
 mark=.git/agbox-uncommitted
 # The paths the sandbox mounts over, NUL-separated: Docker makes those

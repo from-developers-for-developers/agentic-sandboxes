@@ -50,15 +50,17 @@ longer needed: remove it.
   left alone.
 - **Your uncommitted work** reaches the agent's branch at every start and
   `agbox sync`, as git on your machine finds it where you started agbox:
-  staged and unstaged changes to tracked files (`git diff HEAD --binary`)
-  and the untracked files git doesn't ignore (`git ls-files -o
-  --exclude-standard`), as one patch the helper applies with `git apply`.
-  Nothing is searched but by git, and nothing of it is committed in the
-  clone.
+  staged and unstaged changes to the files git's index holds, new files
+  you staged included (`git diff HEAD --binary`), as one patch the helper
+  applies with `git apply`. Nothing is searched but by git, and nothing of
+  it is committed in the clone.
+  - Untracked files never come in, whether git ignores them or not: stage a
+    new file (`git add FILE`) to bring it in, or name it in `sandbox.copy`.
+    So a `.gitignore` that stops ignoring a file (a merge, say) brings
+    nothing new into the sandbox.
   - Left out: every path `security.hidden` matches (letter case ignored) or
-    `security.replace` covers, staged or not; untracked links and files over
-    16 MiB (agbox says how many); the whole patch above 256 MiB (agbox says
-    so: commit instead).
+    `security.replace` covers, staged or not; the whole patch above 256 MiB
+    (agbox says so: commit instead).
   - Applied only while the agent has changed nothing: the agent's branch is
     checked out in the clone, still at your commit (the agent hasn't
     committed on it), and its working tree holds only what agbox brought in

@@ -96,6 +96,7 @@ def test_the_folder_s_hidden_patterns_apply_from_it_too(work: Path) -> None:
     # Uncommitted work leaves it out too.
     touch(work, "api/config/key.json", "{changed}")
     touch(work, "api/new.txt", "new")
+    git(work / "api", "add", "-A")
     clone = workspace.clones(config)[0]
     patch = clone.transfer / "uncommitted.patch"
     patch.parent.mkdir(parents=True, exist_ok=True)

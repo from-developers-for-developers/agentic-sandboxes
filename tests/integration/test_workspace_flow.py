@@ -633,10 +633,14 @@ def test_your_uncommitted_work_reaches_the_agents_branch(
     (host / "gone.txt").unlink()
     (host / "logo.bin").write_bytes(bytes(range(255, -1, -1)) * 3)
     (host / "new").mkdir()
-    (host / "new" / "notes.md").write_text("untracked\n")
+    (host / "new" / "notes.md").write_text("staged\n")
     (host / "new" / "blob.bin").write_bytes(b"\0\1\2\3" * 1000)
     (host / "run.sh").write_text("#!/bin/sh\n")
     (host / "run.sh").chmod(0o755)
+    git(host, "add", "new", "run.sh")
+    (host / "new" / "notes.md").write_text("staged\nand changed since\n")
+    # Untracked: never brought in, ignored by git or not.
+    (host / "draft.md").write_text("untracked\n")
     (host / "link").symlink_to("/etc/hostname")
     (host / "conf").mkdir()
     (host / "conf" / "ignored.yml").write_text("ignored\n")
@@ -647,16 +651,22 @@ def test_your_uncommitted_work_reaches_the_agents_branch(
     assert (clone / "a.txt").read_text() == "staged\nand not\n"
     assert not (clone / "gone.txt").exists()
     assert (clone / "logo.bin").read_bytes() == bytes(range(255, -1, -1)) * 3
-    assert (clone / "new" / "notes.md").read_text() == "untracked\n"
+    assert (clone / "new" / "notes.md").read_text() == "staged\nand changed since\n"
     assert (clone / "new" / "blob.bin").read_bytes() == b"\0\1\2\3" * 1000
     assert os.access(clone / "run.sh", os.X_OK)
+    assert not (clone / "draft.md").exists()
     assert not os.path.lexists(clone / "link")
     assert not (clone / "conf").exists()
     # Not committed in the clone either: the agent's branch is yours.
     assert git(clone, "rev-parse", "HEAD") == git(host, "rev-parse", "HEAD")
     # The host's own index and files are as they were.
-    assert git(host, "diff", "--cached", "--name-only") == "a.txt"
-    assert "new/" in git(host, "status", "--porcelain")
+    assert git(host, "diff", "--cached", "--name-only").split() == [
+        "a.txt",
+        "new/blob.bin",
+        "new/notes.md",
+        "run.sh",
+    ]
+    assert "?? draft.md" in git(host, "status", "--porcelain")
     # Nothing of it is the agent's: a fetch says nothing about it.
     workspace.prepare_inbound(workspace.Clone.of(config), host, git=False, files=False)
     lines = helper(config, clone, workspace.EXPORT)
@@ -670,12 +680,14 @@ def test_your_newer_uncommitted_work_replaces_the_last(
     clone = tmp_path / "clone"
     (host / "a.txt").write_text("first try\n")
     (host / "draft.txt").write_text("draft\n")
+    git(host, "add", "draft.txt")
     start(config, clone)
+    assert (clone / "draft.txt").read_text() == "draft\n"
     # You committed part, threw the rest away and changed something else.
-    git(host, "add", "a.txt")
-    git(host, "commit", "-qm", "yours")
-    (host / "draft.txt").unlink()
+    git(host, "commit", "-qm", "yours", "--", "a.txt")
+    git(host, "rm", "-qf", "draft.txt")
     (host / "b.txt").write_text("next\n")
+    git(host, "add", "b.txt")
     lines = start(config, clone)
     assert "dev: brought up to date with yours" in lines
     assert "dev: your uncommitted changes brought in" in lines
@@ -683,7 +695,7 @@ def test_your_newer_uncommitted_work_replaces_the_last(
     assert not (clone / "draft.txt").exists()
     assert (clone / "b.txt").read_text() == "next\n"
     # And nothing left uncommitted: the clone is clean again.
-    (host / "b.txt").unlink()
+    git(host, "rm", "-qf", "b.txt")
     lines = start(config, clone)
     assert not _patch(config).exists()
     assert not any("uncommitted" in x for x in lines)
@@ -704,8 +716,13 @@ def test_hidden_and_replaced_paths_never_come_in_uncommitted(
     (host / "config" / "DB.yml").write_text("password: 1\n")
     (host / "stand-in.yml").write_text("password: none\n")
     (host / "ok.txt").write_text("fine\n")
-    if staged:
-        git(host, "add", ".")
+    git(host, "add", ".")
+    if not staged:
+        # Committed, then changed and left unstaged.
+        git(host, "commit", "-qm", "files")
+        for path in (".ENV", "Secrets/key.pem", "config/DB.yml", "ok.txt"):
+            (host / path).write_text((host / path).read_text() + "2\n")
+        (host / "app" / ".Env.local").write_text("not hidden\n2\n")
     config = settings(
         host,
         hidden=[".env", "secrets/"],
@@ -717,11 +734,13 @@ def test_hidden_and_replaced_paths_never_come_in_uncommitted(
     patch = _patch(config).read_bytes()
     for secret in (b"KEY", b"SECRET=1", b"password: 1"):
         assert secret not in patch
-    assert not (clone / ".ENV").exists()
-    assert not (clone / "Secrets").exists()
-    assert not (clone / "config" / "DB.yml").exists()
-    assert (clone / "ok.txt").read_text() == "fine\n"
-    assert (clone / "app" / ".Env.local").read_text() == "not hidden\n"
+    if staged:
+        assert not (clone / ".ENV").exists()
+        assert not (clone / "Secrets").exists()
+        assert not (clone / "config" / "DB.yml").exists()
+    more = "" if staged else "2\n"
+    assert (clone / "ok.txt").read_text() == "fine\n" + more
+    assert (clone / "app" / ".Env.local").read_text() == "not hidden\n" + more
 
 
 def test_a_change_to_a_committed_hidden_file_stays_out(
@@ -750,6 +769,7 @@ def test_uncommitted_work_stays_out_once_the_agent_changed_the_tree(
     start(config, clone)
     (clone / "a.txt").write_text("the agent's\n")
     (host / "b.txt").write_text("more of yours\n")
+    git(host, "add", "b.txt")
     lines = start(config, clone)
     assert (
         "your uncommitted changes were not brought in: the agent has its own "
@@ -801,19 +821,30 @@ def test_nothing_uncommitted_means_no_patch(host: Path, tmp_path: Path) -> None:
     assert not any("uncommitted" in x for x in lines)
 
 
-def test_a_large_untracked_file_stays_out_and_is_said(
-    host: Path, monkeypatch: pytest.MonkeyPatch
+def test_untracked_files_never_come_in_whatever_gitignore_says(
+    host: Path, tmp_path: Path
 ) -> None:
-    monkeypatch.setattr(workspace, "MAX_UNTRACKED_FILE_BYTES", 10)
-    (host / "big.txt").write_text("x" * 11)
-    (host / "small.txt").write_text("x\n")
-    inbound = workspace.prepare_inbound(
-        workspace.Clone.of(settings(host)), host, git=True, files=False
-    )
-    assert any("1 untracked file(s)" in x for x in inbound.left_out)
-    patch = _patch(settings(host)).read_text()
-    assert "small.txt" in patch
-    assert "big.txt" not in patch
+    # Your .gitignore stops ignoring credentials.json (a merge, say): it is
+    # still untracked, so it stays out; a file you staged comes in.
+    (host / ".gitignore").write_text("credentials.json\n")
+    git(host, "add", ".gitignore")
+    git(host, "commit", "-qm", "ignore")
+    (host / "credentials.json").write_text('{"secret": "s3cr3t"}\n')
+    (host / ".gitignore").write_text("")
+    (host / "stray.txt").write_text("untracked\n")
+    (host / "staged.txt").write_text("staged\n")
+    git(host, "add", "staged.txt")
+    config = settings(host)
+    clone = tmp_path / "clone"
+    lines = start(config, clone)
+    assert "dev: your uncommitted changes brought in" in lines
+    patch = _patch(config).read_bytes()
+    assert b"s3cr3t" not in patch
+    assert b"stray.txt" not in patch
+    assert not (clone / "credentials.json").exists()
+    assert not (clone / "stray.txt").exists()
+    assert (clone / "staged.txt").read_text() == "staged\n"
+    assert (clone / ".gitignore").read_text() == ""
 
 
 def test_a_worktree_start_brings_the_worktrees_uncommitted_work(

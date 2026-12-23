@@ -77,9 +77,7 @@ MOUNTPOINTS_FILE = "mountpoints"
 REPORT_FILE = "report"
 # Your uncommitted work, as a patch git applies in the clone (uncommitted()).
 UNCOMMITTED_PATCH = "uncommitted.patch"
-# An untracked file larger than this stays out; so does a patch larger than
-# MAX_UNCOMMITTED_BYTES, whole.
-MAX_UNTRACKED_FILE_BYTES = 16 * 2**20
+# A patch larger than this stays out, whole.
 MAX_UNCOMMITTED_BYTES = 256 * 2**20
 # Paths a single `git diff` names, at most.
 _PATHS_PER_DIFF = 500
@@ -599,45 +597,25 @@ def sandbox_covered(config: Config, started_in: Path | None) -> Covered:
 
 def uncommitted(clone: Clone, start: Path, patch: Path) -> list[str]:
     """Write what you haven't committed where agbox started as one patch for
-    `git apply` in the clone: staged and unstaged changes to tracked files
-    (`git diff HEAD`) and the untracked files git doesn't ignore (regular
-    files, none over MAX_UNTRACKED_FILE_BYTES), less every path `hidden`
-    matches or `replace` covers, letter case ignored. Found with git alone,
-    never by walking the folder. Returns lines for you about what stayed
-    out; writes no patch when there is nothing to bring."""
+    `git apply` in the clone: the changes to the files git's index holds,
+    staged or not, new files you staged included (`git diff HEAD`), less
+    every path `hidden` matches or `replace` covers, letter case ignored.
+    Untracked files never come in, whatever `.gitignore` says: stage one to
+    bring it. Found with git alone, never by walking the folder. Returns
+    lines for you about what stayed out; writes no patch when there is
+    nothing to bring."""
     config = clone.folder
     top = Path(_git(_checkout_of(config, start), "rev-parse", "--show-toplevel") or "")
     if not top.is_absolute():
         return []
     left_out: list[str] = []
-    changed = _listed(
-        top,
-        ["diff", "HEAD", "--name-only", "-z", "--no-renames", "--no-relative"]
-        + ["--ignore-submodules=all"],
-    )
-    untracked: list[str] = []
-    too_big = 0
-    for rel in _listed(top, ["ls-files", "-o", "--exclude-standard", "-z"]):
-        # A trailing "/": a repository of its own inside, never brought.
-        if rel.endswith("/"):
-            continue
-        try:
-            found = os.lstat(top / rel)
-        except OSError:
-            continue
-        if not stat.S_ISREG(found.st_mode):
-            continue
-        if found.st_size > MAX_UNTRACKED_FILE_BYTES:
-            too_big += 1
-            continue
-        untracked.append(rel)
-    if too_big:
-        left_out.append(
-            f"{too_big} untracked file(s) over {MAX_UNTRACKED_FILE_BYTES // 2**20} "
-            "MiB were not brought into the sandbox: commit them, or name them in "
-            "`sandbox.copy`"
+    candidates = sorted(
+        _listed(
+            top,
+            ["diff", "HEAD", "--name-only", "-z", "--no-renames", "--no-relative"]
+            + ["--ignore-submodules=all"],
         )
-    candidates = sorted({*changed, *untracked})
+    )
     if not candidates:
         return left_out
     hidden_files, hidden_dirs = hidden_in(clone, candidates)
@@ -653,17 +631,7 @@ def uncommitted(clone: Clone, start: Path, patch: Path) -> list[str]:
     kept = [rel for rel in candidates if not _is_covered(rel.casefold(), *covering)]
     if not kept:
         return left_out
-    new = sorted(set(untracked) & set(kept))
-    index = clone.transfer.with_name(f"{clone.transfer.name}.index")
-    environment: dict[str, str] = {}
-    try:
-        if new:
-            # Your untracked files as git's "new file" entries, in a copy of
-            # the index: yours is never written.
-            environment = _intent_index(top, index, new)
-        _diff(top, kept, patch, environment)
-    finally:
-        index.unlink(missing_ok=True)
+    _diff(top, kept, patch)
     size = patch.stat().st_size if patch.exists() else 0
     if size > MAX_UNCOMMITTED_BYTES:
         patch.unlink()
@@ -695,29 +663,7 @@ def _listed(top: Path, args: list[str]) -> list[str]:
     ]
 
 
-def _intent_index(top: Path, index: Path, paths: list[str]) -> dict[str, str]:
-    """A copy of `top`'s index at `index` with `paths` added as new files to
-    come (`git add -N`): the environment that has git use it."""
-    own = _git(top, "rev-parse", "--path-format=absolute", "--git-path", "index")
-    index.unlink(missing_ok=True)
-    if own is not None and Path(own).is_file():
-        shutil.copyfile(own, index)
-    environment = {"GIT_INDEX_FILE": str(index)}
-    if not index.exists():
-        _git_bytes(top, ["read-tree", "HEAD"], environment)
-    _git_bytes(
-        top,
-        ["--literal-pathspecs", "add", "-N", "--pathspec-from-file=-"]
-        + ["--pathspec-file-nul"],
-        environment,
-        "".join(f"{p}\0" for p in paths).encode("utf-8", "surrogateescape"),
-    )
-    return environment
-
-
-def _diff(
-    top: Path, paths: list[str], patch: Path, environment: dict[str, str]
-) -> None:
+def _diff(top: Path, paths: list[str], patch: Path) -> None:
     """`git diff HEAD --binary` of `paths` (and nothing else) into `patch`,
     in the format `git apply` takes whatever your git config says."""
     args = [
@@ -738,19 +684,16 @@ def _diff(
     with patch.open("ab") as writing:
         for at in range(0, len(paths), _PATHS_PER_DIFF):
             chunk = paths[at : at + _PATHS_PER_DIFF]
-            writing.write(_git_bytes(top, [*args, *chunk], environment))
+            writing.write(_git_bytes(top, [*args, *chunk]))
             if writing.tell() > MAX_UNCOMMITTED_BYTES:
                 return
 
 
-def _git_bytes(
-    top: Path, args: list[str], environment: dict[str, str], stdin: bytes = b""
-) -> bytes:
+def _git_bytes(top: Path, args: list[str]) -> bytes:
     result = subprocess.run(
         ["git", "-C", str(top), *args],
-        input=stdin,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
-        env={**os.environ, **environment},
         check=False,
     )
     if result.returncode != 0:

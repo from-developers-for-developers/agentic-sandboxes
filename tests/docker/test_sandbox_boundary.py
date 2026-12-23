@@ -242,9 +242,11 @@ def test_your_uncommitted_work_in_the_helper_container(
     git(root, "add", ".")
     git(root, "commit", "-qm", "settings")
     touch(root, "README.md", "changed\n")
-    touch(root, "notes/todo.txt", "untracked\n")
+    touch(root, "notes/todo.txt", "staged\n")
     touch(root, "Secrets/key.json", "KEY\n")  # hidden: secrets/, any case
     touch(root, ".ENV", "PASSWORD=shop\n")  # hidden: .env, any case
+    git(root, "add", "notes/todo.txt", "Secrets/key.json", ".ENV")
+    touch(root, "stray.txt", "untracked: never brought in\n")
     config = cfg.load(root)
     volume = workspace.volume_name(config)
     cleanup.append(["volume", "rm", "-f", volume])
@@ -274,7 +276,7 @@ def test_your_uncommitted_work_in_the_helper_container(
     assert "main: your uncommitted changes brought in" in capsys.readouterr().err
     in_clone(
         'test "$(cat README.md)" = changed && test -f notes/todo.txt '
-        "&& test ! -e Secrets && test ! -e .ENV"
+        "&& test ! -e Secrets && test ! -e .ENV && test ! -e stray.txt"
     )
     # Your newer work replaces it while the agent changed nothing...
     touch(root, "README.md", "changed again\n")
