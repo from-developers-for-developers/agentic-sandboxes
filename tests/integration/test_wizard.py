@@ -63,7 +63,6 @@ def test_defaults_all_the_way(root: Path) -> None:
     assert answers.agents == ["claude"]
     assert answers.image == "service:app"
     assert answers.services == ["mysql"]
-    assert answers.network is None
     assert ".env" in answers.hidden
     assert "config/gcp.json" in answers.hidden
     assert answers.git_identity == {}
@@ -79,7 +78,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
         None,  # agents
         lambda options: len(options) - 2,  # base: custom
         "python:3.12-slim",
-        wizard.WHOLE_NETWORK,
+        wizard.NO_SERVICES,
         1,  # internet: open
         None,  # hidden: as proposed
         "storage/app/private/, *.p8",  # more patterns
@@ -92,7 +91,6 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
     wizard.write(root, answers)
     config = cfg.load(root)
     assert config.image == "python:3.12-slim"
-    assert config.network == "sail"
     assert config.services == []
     assert config.outbound == "open"
     assert config.git_identity == {

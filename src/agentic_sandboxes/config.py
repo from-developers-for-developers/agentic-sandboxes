@@ -45,7 +45,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "image",
         "install",
         "services",
-        "network",
+        "network",  # gone: refused with how to move on (GONE)
         "host_values",
         "workspace",  # gone: refused with how to move on (GONE)
         "copy",
@@ -57,8 +57,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
 }
 KEYS = (*GROUPS, "auth", "git")
 # Settings agbox no longer has, still known so that the message says how to
-# move on (_workspace_gone, _login_gone), not "unknown".
-GONE = ("sandbox.workspace", "agent.login")
+# move on (_workspace_gone, _login_gone, _network_gone), not "unknown".
+GONE = ("sandbox.workspace", "agent.login", "sandbox.network")
 # What agbox.local.yaml holds: your own settings, which win over
 # agbox.yaml's, and this machine's (MACHINE), which only it holds.
 MACHINE = ("sandbox.memory", "sandbox.mounts")
@@ -77,7 +77,7 @@ MOVED = {
     "image": "sandbox.image",
     "install": "sandbox.install",
     "services": "sandbox.services",
-    "network": "sandbox.network",
+    "network": "sandbox.services (joining a whole network is gone)",
     "host_values": "sandbox.host_values",
     "outbound": "security.outbound",
     "host_access": "security.host_access",
@@ -223,9 +223,6 @@ sandbox:
   # over a private network. Each one listed becomes part of what the agent
   # can use: it should hold nothing hidden from the agent.
   services: {services}
-
-  # Or join a whole Docker network (all its containers).
-  network:{network}
 
   # Files and folders of this folder git doesn't hold (a local config, test
   # data) copied into the clone at each start and with `agbox sync files`;
@@ -429,7 +426,6 @@ class Config:
     agents: list[str]
     default_agent: str
     image: str | None = None
-    network: str | None = None
     services: list[str] = field(default_factory=list)
     host_access: bool = False
     outbound: str = "strict"
@@ -1122,6 +1118,7 @@ def load(
     hidden = _str_list(data, "security.hidden", path)
     services = _str_list(data, "sandbox.services", path)
     _workspace_gone(data, path)
+    _network_gone(data, path)
     # An added project's own `projects:` is never followed: only the main
     # project's list counts, so two projects that add each other just work.
     projects = [] if added else _projects(data, path, root, is_global, hidden, services)
@@ -1133,7 +1130,6 @@ def load(
         agents=agents,
         default_agent=default,
         image=_opt_str(data, "sandbox.image", path),
-        network=_opt_str(data, "sandbox.network", path),
         services=services,
         host_access=_bool(data, "security.host_access", path),
         outbound=_choice(data, "security.outbound", ("strict", "open"), path),
@@ -1421,7 +1417,6 @@ def render(
     agents: list[str],
     image: str | None = None,
     services: list[str] | None = None,
-    network: str | None = None,
     hidden: list[str] | None = None,
     git_identity: dict[str, str] | None = None,
     outbound: str = "strict",
@@ -1455,7 +1450,6 @@ def render(
             install=_block(install or [], 4, "[]"),
             host_values=_block(host_values or {}, 4, "{}"),
             services="[" + ", ".join(scalar(s) for s in services or []) + "]",
-            network=f" {scalar(network)}" if network else "",
             copy=_block(copy or [], 4, "[]"),
             projects=_block(projects or [], 4, "[]"),
             hidden="\n".join(f"    - {scalar(p)}" for p in hidden)
@@ -2333,6 +2327,18 @@ def _workspace_gone(data: dict[str, Any], path: Path) -> None:
         "in a clone of the folder's repository (what `isolated` was); remove "
         "the line"
     )
+
+
+def _network_gone(data: dict[str, Any], path: Path) -> None:
+    """`sandbox.network`, refused: the sandbox reaches the services listed,
+    never a whole network."""
+    if "sandbox.network" in data:
+        raise ConfigError(
+            f"{path}: `sandbox.network` is gone: joining a whole Docker network "
+            "gave the agent every container on it. Remove the line and use "
+            "`sandbox.services`: the compose services of this folder the agent "
+            "may reach by name (`sandbox.projects` for another project's)"
+        )
 
 
 def _choice(

@@ -48,8 +48,7 @@ what happens at a start, and where state is kept.
   `Host` header, given once, must name the site that was checked. On the
   internet, only the domains on your outbound list are reachable.
 - **Only the services you list** from the folder's compose stack
-  (`sandbox.services`), reachable by name over a private network; or a whole
-  Docker network.
+  (`sandbox.services`), reachable by name over a private network.
 - **No way to become root**: the agent runs with no capabilities, no sudo, and
   `no-new-privileges`, so it cannot change the firewall rule. Root itself
   gets only the few capabilities setting the sandbox up takes, and a session

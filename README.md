@@ -159,7 +159,7 @@ remotes, SSH keys and tokens in
 - **What the agent can do with what you give it**: it can push to a
   repository its credential opens, send what it reads to an allowed domain,
   and commit anything in its clone. Review its work before you run it.
-- **The services and networks you let it reach**: whatever they hold, the
+- **The services you let it reach**: whatever they hold, the
   agent can read and change.
 - **Docker itself**: the sandbox is a container, not a virtual machine; a
   flaw in Docker or the kernel could let it out.

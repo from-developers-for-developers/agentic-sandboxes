@@ -533,3 +533,10 @@ def test_start_over_keeps_the_auth_entries_kept_servers_use(tmp_path: Path) -> N
     bad = text.replace("  jira:\n    token: stored\n", "  jira:\n    ssh: k.pub\n")
     with pytest.raises(cfg.ConfigError, match="must be a token to be kept"):
         cfg.local_mcp_auth(bad, path, cfg.local_mcp(bad, path))
+
+
+@pytest.mark.parametrize("value", ["sail", "''"])
+def test_a_whole_network_is_refused_naming_services(root: Path, value: str) -> None:
+    edit_config(root, "  services: []\n", f"  services: []\n  network: {value}\n")
+    with pytest.raises(cfg.ConfigError, match="`sandbox.network` is gone.*services"):
+        cfg.load(root)

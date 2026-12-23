@@ -85,7 +85,6 @@ def test_a_build_needs_no_network_to_exist_yet(tmp_path: Path) -> None:
         mock.patch.object(
             sandbox, "_recipe", return_value=("base", "FROM x\n", "", {})
         ),
-        mock.patch.object(docker, "resolve_network", return_value=None),
         mock.patch.object(docker, "services_network", return_value="agbox-x-services"),
         mock.patch.object(
             docker, "network_gateways", side_effect=AssertionError("inspected")

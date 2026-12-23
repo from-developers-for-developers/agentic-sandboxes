@@ -35,7 +35,7 @@ from .config import (
 from .docker import DEFAULT_IMAGE, Check
 
 # The services step's choices, in the order shown.
-PICK_SERVICES, WHOLE_NETWORK, NO_SERVICES = range(3)
+PICK_SERVICES, NO_SERVICES = range(2)
 # How many found files a hidden-file choice names.
 FOUND_SHOWN = 3
 # The first screen's choices.
@@ -128,7 +128,6 @@ class Answers:
     agents: list[str]
     image: str | None = None
     services: list[str] = field(default_factory=list)
-    network: str | None = None
     hidden: list[str] = field(default_factory=list)
     git_identity: dict[str, str] = field(default_factory=dict)
     outbound: str = "strict"
@@ -172,13 +171,9 @@ class Answers:
             f"agents     {', '.join(AGENTS[a].title for a in self.agents)}",
             f"base       {self.image or 'agbox default (' + DEFAULT_IMAGE + ')'}",
         ]
-        if self.network:
-            lines.append(f"reaches    the whole network `{self.network}`")
-        else:
-            lines.append(
-                "reaches    "
-                f"{', '.join(self.services) if self.services else 'no services'}"
-            )
+        lines.append(
+            f"reaches    {', '.join(self.services) if self.services else 'no services'}"
+        )
         lines.append(
             f"hidden     {', '.join(self.hidden) if self.hidden else 'nothing'}"
         )
@@ -597,37 +592,13 @@ def _services(
         "Everything else in the stack stays out of reach.",
     )
     assert compose is not None  # the step runs only when compose has services
-    networks = compose.networks
     now = context.current
     default = PICK_SERVICES
-    if now is not None:
-        default = (
-            WHOLE_NETWORK
-            if now.network
-            else PICK_SERVICES
-            if now.services
-            else NO_SERVICES
-        )
-    how = ui.select(
-        [
-            "Only the services I pick  recommended",
-            "The whole network  every container on "
-            f"{'`' + networks[0] + '`' if len(networks) == 1 else 'it'}",
-            "None",
-        ],
-        default,
-    )
-    answers.services, answers.network = [], None
+    if now is not None and not now.services:
+        default = NO_SERVICES
+    how = ui.select(["Only the services I pick  recommended", "None"], default)
+    answers.services = []
     if how == NO_SERVICES:
-        return
-    if how == WHOLE_NETWORK:
-        answers.network = (
-            networks[0] if len(networks) == 1 else networks[ui.select(networks, 0)]
-        )
-        ui.note(
-            "Every container on it is reachable, including any that can read your "
-            "hidden files."
-        )
         return
     if any(s.sees_folder for s in compose.services):
         ui.note(
@@ -953,7 +924,6 @@ def current(config: Config) -> Answers:
         agents=list(config.agents),
         image=config.image,
         services=list(config.services),
-        network=config.network,
         hidden=list(config.hidden),
         git_identity=dict(config.git_identity),
         outbound=config.outbound,
@@ -993,7 +963,6 @@ def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
         answers.agents,
         image=answers.image,
         services=answers.services,
-        network=answers.network,
         hidden=answers.hidden,
         outbound=answers.outbound,
         shared=local,

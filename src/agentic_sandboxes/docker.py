@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from . import progress
-from .config import Config, ConfigError, cache_dir, config_home, slug
+from .config import Config, ConfigError, cache_dir, config_home
 
 DEFAULT_IMAGE = "debian:bookworm-slim"
 # The approved Dockerfile's name inside the build context agbox sends.
@@ -274,21 +274,6 @@ def running_containers(project: str, service: str) -> list[tuple[str, str]]:
 
 def network_exists(name: str) -> bool:
     return _quiet(["docker", "network", "inspect", name]).returncode == 0
-
-
-def resolve_network(config: Config) -> str | None:
-    """The Docker name of the configured network: as given, or as a compose
-    project in this folder would name it (<folder>_<network>)."""
-    if not config.network:
-        return None
-    candidates = [config.network, f"{slug(config.root.name)}_{config.network}"]
-    for name in candidates:
-        if network_exists(name):
-            return name
-    raise ConfigError(
-        f"network `{config.network}` not found (tried {', '.join(candidates)}); "
-        "is the stack that creates it running?"
-    )
 
 
 def resolve_base(config: Config, build: bool) -> str:

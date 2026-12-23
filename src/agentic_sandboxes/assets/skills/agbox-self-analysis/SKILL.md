@@ -115,7 +115,6 @@ setting does:
   `install` as `$NAME` (e.g. `NODE_VERSION: node --version`, to match the
   host). Only the user can add these.
 - `sandbox.services`: the project's compose services to reach by name.
-- `sandbox.network`: a whole Docker network to join.
 - `security.host_access: true`: reach the host and the local network
   (weakens the sandbox; say so).
 - `security.replace`: show a file in place of a hidden one, e.g.

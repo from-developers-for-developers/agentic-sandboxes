@@ -126,8 +126,7 @@ The main project's services keep their names; an added project's are
 
 Two services of one name would each answer it, at random, so agbox refuses
 a name that two services would have (names compare without case, as DNS
-does). It cannot see a name another container on `sandbox.network` answers
-to: keep those apart yourself. Two stacks with one compose project name
+does). Two stacks with one compose project name
 (folders of one name default to it) are refused too: give one a `name:` in
 its compose file.
 

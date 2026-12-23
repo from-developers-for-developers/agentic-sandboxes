@@ -17,7 +17,6 @@ def test_detects_the_stack(tmp_path: Path) -> None:
     app = compose.app()
     assert app is not None
     assert app.name == "app"
-    assert compose.networks == ["sail"]
     by_name = {s.name: s for s in compose.services}
     assert by_name["app"].sees_folder
     assert not by_name["mysql"].sees_folder  # one file from vendor/ only

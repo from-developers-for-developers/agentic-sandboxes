@@ -67,14 +67,7 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
 
 def _build(config: cfg.Config, agent: Agent) -> int:
     base, text, _, _ = _recipe(config, agent, build=True)
-    networks = [
-        n
-        for n in (
-            docker.resolve_network(config),
-            docker.services_network(config) if config.service_names else None,
-        )
-        if n
-    ]
+    networks = [docker.services_network(config)] if config.service_names else []
     compose = generate.write_all(
         config,
         agent,
@@ -161,14 +154,8 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     outbound.publish(config)  # picks up changed defaults too
     project = generate.project_name(config)
     with progress.step("connecting the sandbox's networks"):
-        networks = [
-            n
-            for n in (
-                docker.resolve_network(config),
-                docker.connect_services(config, project),
-            )
-            if n
-        ]
+        services = docker.connect_services(config, project)
+        networks = [services] if services else []
         gateways = docker.network_gateways(networks)
     with progress.step("writing the sandbox's files"):
         # Regenerated every time, so newly matching hidden paths are covered.

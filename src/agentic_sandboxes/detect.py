@@ -83,7 +83,6 @@ class Service:
 class Compose:
     path: Path
     services: list[Service] = field(default_factory=list)
-    networks: list[str] = field(default_factory=list)
 
     def app(self) -> Service | None:
         """The service most likely running this folder's code."""
@@ -111,11 +110,7 @@ def compose(root: Path) -> Compose | None:
         return Compose(path)
     if not isinstance(data, dict):
         return Compose(path)
-    result = Compose(
-        path,
-        networks=[n for n in (data.get("networks") or {}) if isinstance(n, str)]
-        or ["default"],
-    )
+    result = Compose(path)
     for name, spec in (data.get("services") or {}).items():
         if not isinstance(spec, dict):
             continue
