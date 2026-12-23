@@ -100,13 +100,9 @@ folder is merged in:
   `security.replace`;
 - `sandbox.copy`, copied into its clone;
 - `auth` and `git.access`, for its remotes: its entries are named
-  `billing.ENTRY` here, its remotes `billing:REMOTE`, and its `"*"` reaches
-  its own remotes alone. A token stays stored under its own name, so one you
-  set up for billing serves both. Its repository patterns only add: one
-  whose repositories a pattern of the main project's (or of a project added
-  before it) already covers is not used, since the more specific pattern
-  wins and would take those repositories from the main project's
-  credential. `agbox add-project` says which.
+  `billing.ENTRY` here, its remotes `billing:REMOTE` (the main project's
+  `git.access` may name `billing:REMOTE` too, and wins). A token stays
+  stored under its own name, so one you set up for billing serves both.
 
 Nothing else of it is used: its image, domains, MCP servers, its own
 `projects:` (only the main project's list counts, so two projects that add

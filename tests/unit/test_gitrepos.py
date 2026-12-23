@@ -128,21 +128,6 @@ def test_an_aliased_remote_names_the_real_repository() -> None:
     assert remote.shown == "git.example.com/team/app"
 
 
-def test_patterns() -> None:
-    under = gitrepos.pattern("bitbucket.org/Team/*")
-    assert under == gitrepos.Pattern("bitbucket.org", "Team", True)
-    assert under.matches(Repo("bitbucket.org", "Team/app"))
-    assert not under.matches(Repo("bitbucket.org", "Teams/app"))
-    exact = gitrepos.pattern("Example.com/a/b.git")
-    assert exact == gitrepos.Pattern("example.com", "a/b", False)
-    assert exact.text == "example.com/a/b"
-    assert gitrepos.pattern("example.com/*") == gitrepos.Pattern(
-        "example.com", "", True
-    )
-    for bad in ("example.com/a", "example.com/a/../b", "nohost/a/b", "x"):
-        assert gitrepos.pattern(bad) is None
-
-
 def test_remotes_are_read_from_git_config_as_a_file(tmp_path: Path) -> None:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     git = ["git", "-C", str(tmp_path)]
@@ -316,17 +301,6 @@ def test_files_the_agent_wrote_in_a_folder_named_worktrees_are_no_worktree(
     (root / "w" / "commondir").write_text("../..\n", encoding="utf-8")
     (root / "w" / "gitdir").write_text("../.git\n", encoding="utf-8")
     assert gitrepos.remotes(root) == []
-
-
-@pytest.mark.parametrize(
-    "path", ["team/Secret", "Team/Secret", "team/secret.git.git", "TEAM/SECRET.git"]
-)
-def test_a_pattern_matches_paths_as_hosts_compare_them(path: str) -> None:
-    found = gitrepos.pattern("github.com/team/*")
-    assert found is not None
-    assert found.matches(Repo("github.com", path))
-    exact = gitrepos.pattern("github.com/team/secret")
-    assert exact is not None and exact.matches(Repo("github.com", path))
 
 
 def test_repo_keys_agree_with_the_proxys() -> None:

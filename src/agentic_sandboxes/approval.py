@@ -252,8 +252,7 @@ def _read(folder: Path, names: list[str]) -> dict[str, str | None]:
 
 # ---- the remotes git.access gives a credential
 #
-# `git.access` gives a credential to a remote by its name, to the remotes a
-# pattern matches, or ("*", SSH keys only) to every remote; the URLs are in
+# `git.access` gives a credential to a remote by its name; the URLs are in
 # the folder's git config, and an agent that moved .git aside and wrote its
 # own could point them elsewhere. So every remote that gets a credential is
 # kept, with its URL, when you approve the settings ("pinned"), and any new

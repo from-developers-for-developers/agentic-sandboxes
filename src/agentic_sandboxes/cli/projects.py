@@ -180,13 +180,7 @@ def _tell_own_settings(ui: tui.Terminal, own: cfg.Config, main: cfg.Config) -> N
     for target, source in own.replace.items():
         lines.append(f"replace: {target} with {source}")
     for key, entry in own.git_access.items():
-        if cfg.access_pattern(key) and cfg.covered_pattern(key, main.git_access):
-            lines.append(
-                f"git.access: {key} is not used: this project's own rules cover "
-                "those repositories"
-            )
-        else:
-            lines.append(f"git.access: {key} uses its `{entry}`")
+        lines.append(f"git.access: {key} uses its `{entry}`")
     ui.box(
         f"From its {cfg.CONFIG_NAME}, merged in",
         lines or ["nothing that belongs to its folder"],
@@ -281,7 +275,7 @@ def _tell_git(ui: tui.Terminal, config: cfg.Config, name: str) -> None:
         ui.note(
             f"No credential reaches {name}'s remotes {', '.join(left)}: give one "
             f"in {name}'s own {cfg.CONFIG_NAME} (git.access, by remote name), or "
-            "here by repository pattern (git.access: {host/team/*: ENTRY})."
+            f"here as {name}:REMOTE (git.access: {{{name}:origin: ENTRY}})."
         )
 
 

@@ -12,7 +12,7 @@ from unittest import mock
 import pytest
 import yaml
 
-from agentic_sandboxes import access, auth, generate, gitrepos, outbound, proposal
+from agentic_sandboxes import access, auth, generate, outbound, proposal
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from tests.helpers import commit, edit_config, project, public_key, touch
@@ -625,7 +625,7 @@ def test_home_volume_names_follow_the_compose_project(root: Path) -> None:
 
 
 APP = access.TokenRoute("bitbucket.org", "team/app", False, "x-token-auth:test-token")
-GROUP = access.TokenRoute("example.com", "group", True, "x-token-auth:group-token")
+GROUP = access.TokenRoute("example.com", "group/b", False, "x-token-auth:group-token")
 ENDPOINT = APP.endpoint("team/app.git")
 GIT = access.Setup(
     tokens=[APP, GROUP],
@@ -634,7 +634,6 @@ GIT = access.Setup(
         ("ssh://git@git.example.com/team/x.git", "git@work-git:team/x.git"),
     ],
     known_hosts=["git.example.com ssh-ed25519 AAAA"],
-    excluded=[gitrepos.Repo("example.com", "group/keyed")],
 )
 
 
@@ -651,9 +650,9 @@ def test_remotes_with_a_token_go_through_the_proxys_git_port(root: Path) -> None
     service = data["services"]["claude"]
     environment = service["environment"]
     assert (
-        environment["AGBOX_GIT_REPOS"] == "bitbucket.org/team/app example.com/group/*"
+        environment["AGBOX_GIT_REPOS"] == "bitbucket.org/team/app example.com/group/b"
     )
-    assert environment["AGBOX_GIT_EXCLUDED"] == "example.com/group/keyed"
+    assert "AGBOX_GIT_EXCLUDED" not in environment
     assert environment["AGBOX_GIT_REWRITES"].splitlines() == [
         f"{ENDPOINT} git@bitbucket.org:team/app.git",
         "ssh://git@git.example.com/team/x.git git@work-git:team/x.git",
@@ -703,7 +702,6 @@ def test_ssh_keys_hosts_and_the_agent_reach_the_sandbox(
             access.SshHost("agbox-1", "github.com", "git", 22, 1),
             access.SshHost("agbox-2", "git.example.com", "git", 2222, 2),
         ],
-        every_host=[1],
         ssh_keys=[
             auth.SshKey("deploy", public_key(b"d"), "SHA256:d"),
             auth.SshKey("work", None, None, private_file=private),
@@ -721,7 +719,6 @@ def test_ssh_keys_hosts_and_the_agent_reach_the_sandbox(
         "agbox-1 github.com git 22 1",
         "agbox-2 git.example.com git 2222 2",
     ]
-    assert environment["AGBOX_SSH_EVERY_HOST"] == "1"
     assert bind(private, f"{generate.SSH_KEYS_TARGET}/2") in service["volumes"]
     sources = [v.get("source") for v in service["volumes"] if isinstance(v, dict)]
     assert str(tmp_path / "agent.sock") in sources
@@ -731,7 +728,7 @@ def test_the_entrypoint_writes_a_host_per_remote() -> None:
     text = generate.ENTRYPOINT_SH
     assert "AGBOX_SSH_HOSTS" in text
     assert "IdentitiesOnly yes" in text
-    assert "Host * !agbox-*" in text  # "*"'s key: not for a remote's own host
+    assert "Host * !agbox-*" not in text  # no key for every host
     assert 'rm -f "$HOME"/.ssh/agbox_key_*' in text  # an earlier start's keys
 
 

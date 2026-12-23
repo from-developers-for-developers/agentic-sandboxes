@@ -223,11 +223,10 @@ def test_its_own_settings_add_what_belongs_to_its_folder(tmp_path: Path) -> None
         billing,
         "security:\n  hidden: [certs/]\n  replace: {.env: .env.agbox}\n"
         "auth:\n  bb:\n    token: stored\n  key:\n    ssh: ~/.ssh/billing.pub\n"
-        "git:\n  access:\n    origin: bb\n    bitbucket.org/team/*: bb\n"
-        '    "*": key\n',
+        "git:\n  access:\n    origin: bb\n    upstream: key\n",
     )
     touch(billing, ".env.agbox", "DB_HOST=billing-db\n")
-    edit_config(root, "  access: {}\n", "  access:\n    bitbucket.org/team/*: own\n")
+    edit_config(root, "  access: {}\n", "  access:\n    billing:upstream: own\n")
     edit_config(root, "auth: {}\n", "auth:\n  own:\n    token: stored\n")
     config = add(root, "    - path: ../billing\n")
     [added] = config.projects
@@ -238,38 +237,9 @@ def test_its_own_settings_add_what_belongs_to_its_folder(tmp_path: Path) -> None
     entry = config.auth["billing.bb"]
     assert entry.token_name == f"auth:{cfg.load(billing, added=True).folder_id}:bb"
     assert config.git_access["billing:origin"] == "billing.bb"
-    # A pattern both give keeps the main project's credential.
-    assert config.git_access["bitbucket.org/team/*"] == "own"
-    assert config.git_access["billing:*"] == "billing.key"
-    assert "*" not in config.git_access
-
-
-@pytest.mark.parametrize(
-    ("own", "used"),
-    [
-        # Narrower than the main project's: it would take shop from shop-ro.
-        ("github.com/acme/shop", False),
-        ("github.com/acme/*", False),
-        # Broader: the main project's stays more specific; it only adds.
-        ("github.com/*", True),
-        ("gitlab.com/acme/*", True),
-    ],
-)
-def test_its_repository_patterns_only_add(tmp_path: Path, own: str, used: bool) -> None:
-    root = project(tmp_path, "shop")
-    git(root, "init", "-q")
-    git(root, "remote", "add", "origin", "https://github.com/acme/shop.git")
-    billing = repository(tmp_path, "billing")
-    own_settings(
-        billing,
-        f"auth:\n  rw:\n    token: stored\ngit:\n  access:\n    {own}: rw\n",
-    )
-    edit_config(root, "  access: {}\n", "  access:\n    github.com/acme/*: ro\n")
-    edit_config(root, "auth: {}\n", "auth:\n  ro:\n    token: stored\n")
-    config = add(root, "    - path: ../billing\n")
-    assert (config.git_access.get(own) == "billing.rw") is used
-    [origin] = [r for r in projects.remotes(config) if r.name == "origin"]
-    assert access.credential(origin, config.git_access) == "ro"
+    # The main project's own NAME:REMOTE wins.
+    assert config.git_access["billing:upstream"] == "own"
+    assert "origin" not in config.git_access
 
 
 def test_its_folder_is_the_agent_s_for_links_and_keys(tmp_path: Path) -> None:
@@ -291,22 +261,6 @@ def test_its_folder_is_the_agent_s_for_links_and_keys(tmp_path: Path) -> None:
     # A key in the added folder: the agent could swap it for another of yours.
     with pytest.raises(cfg.ConfigError, match="inside .*billing.*the agent can"):
         auth.ssh_key(config.auth["billing.key"], config)
-
-
-def test_its_star_reaches_its_own_remotes_alone(tmp_path: Path) -> None:
-    root = project(tmp_path, "shop")
-    git(root, "init", "-q")
-    git(root, "remote", "add", "origin", "git@github.com:me/shop.git")
-    billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
-    own_settings(
-        billing, 'auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    "*": key\n'
-    )
-    config = add(root, "    - path: ../billing\n")
-    found = {
-        r.name: access.credential(r, config.git_access)
-        for r in projects.remotes(config)
-    }
-    assert found == {"origin": None, "billing:origin": "billing.key"}
 
 
 def test_two_projects_that_add_each_other_load(tmp_path: Path) -> None:
@@ -518,3 +472,20 @@ def test_the_editor_refuses_a_layout_it_cant_keep() -> None:
     text = "sandbox: {image: x}\nagent:\n  use: [claude]\n"
     with pytest.raises(proposal.ProposalError, match="set this yourself"):
         proposal.with_projects(text, [{"path": "../b"}])
+
+
+def test_its_remotes_get_what_its_own_git_access_names_alone(tmp_path: Path) -> None:
+    root = project(tmp_path, "shop")
+    git(root, "init", "-q")
+    git(root, "remote", "add", "origin", "git@github.com:me/shop.git")
+    billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
+    own_settings(
+        billing,
+        "auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    origin: key\n",
+    )
+    config = add(root, "    - path: ../billing\n")
+    found = {
+        r.name: access.credential(r, config.git_access)
+        for r in projects.remotes(config)
+    }
+    assert found == {"origin": None, "billing:origin": "billing.key"}

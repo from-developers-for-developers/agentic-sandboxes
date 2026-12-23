@@ -110,12 +110,12 @@ RENAMED = {
     "ssh_key": (
         "`ssh_key` is now an `auth` entry that `git.access` uses: write\n"
         "  auth:\n    deploy:\n      ssh: {value}\n"
-        '  git:\n    access:\n      "*": deploy'
+        "  git:\n    access:\n      origin: deploy"
     ),
     "ssh_agent": (
         "`ssh_agent` is now an `auth` entry that `git.access` uses: write\n"
         "  auth:\n    deploy:\n      ssh: {value}\n"
-        '  git:\n    access:\n      "*": deploy\n'
+        "  git:\n    access:\n      origin: deploy\n"
         "(the public key line or .pub file; agbox finds the SSH agent that holds it)"
     ),
     "ssh_agent_socket": (
@@ -129,9 +129,8 @@ RENAMED = {
 }
 # A token's user name, as `user:` gives it (an email included).
 USER_NAME = re.compile(r"[^\s:]+")
-# An `auth` entry's name, and how `git.access` names every remote.
+# An `auth` entry's name.
 AUTH_NAME = re.compile(r"[A-Za-z0-9_-]+")
-EVERY_REMOTE = "*"
 # What `token:` may say: where the token comes from. `stored`: kept by agbox
 # on this machine (`agbox auth set`); else a 1Password secret reference
 # (onepassword.REFERENCE), read at each start.
@@ -319,10 +318,10 @@ auth:{auth}
 git:
   # The name and email on the agent's commits. Empty: yours, from git here.
   identity:{identity}
-  # Which credential each git remote uses: by remote name (origin), a
-  # repository pattern (git.example.com/team/*), or "*" (SSH keys only). A
-  # token goes only to the repositories listed; an SSH key can sign for any
-  # host the sandbox reaches, so give it a key of its own. E.g.:
+  # Which credential each git remote uses, by the remote's name (an added
+  # project's as PROJECT:REMOTE); no other remote gets one. Each one's URL
+  # is kept when you approve, and a changed one asks again. An SSH key can
+  # sign for any host the sandbox reaches, so give it a key of its own. E.g.:
   #   access:
   #     origin: deploy
   access:{access}
@@ -448,7 +447,7 @@ class Config:
     # Credentials by name: the folder's own and your global settings'.
     auth: dict[str, Auth] = field(default_factory=dict)
     git_identity: dict[str, str] = field(default_factory=dict)  # git.identity
-    git_access: dict[str, str] = field(default_factory=dict)  # remote/pattern -> auth
+    git_access: dict[str, str] = field(default_factory=dict)  # remote -> auth
     # Remote MCP servers' `auth:`, agent -> host -> which token the proxy
     # adds to its requests, and how (see `api`).
     mcp_auth: dict[str, dict[str, ApiAccess]] = field(default_factory=dict)
@@ -1375,8 +1374,7 @@ def _merge_project(
 ) -> tuple[dict[str, Auth], dict[str, str]]:
     """The main project's `auth` and `git.access` with the project's own
     added: its entries as `NAME.ENTRY` (stored under their own names), its
-    remotes as `NAME:REMOTE`, `"*"` as every remote of the project's. A
-    repository pattern both give keeps the main project's credential."""
+    remotes as `NAME:REMOTE`; the main project's own `NAME:REMOTE` wins."""
     own = project.config
     renamed = {entry_name: f"{project.name}.{entry_name}" for entry_name in own.auth}
     merged_auth = dict(auth)
@@ -1386,45 +1384,10 @@ def _merge_project(
         )
     merged_access = dict(access)
     for key, entry_name in own.git_access.items():
-        if key == EVERY_REMOTE:
-            target = f"{project.name}:{EVERY_REMOTE}"
-        elif access_pattern(key):
-            target = key
-            if covered_pattern(key, merged_access):
-                continue  # the main project's (or an earlier one's) rule stays
-        else:
-            target = f"{project.name}:{key}"
-        if target in merged_access:
-            continue
-        merged_access[target] = renamed[entry_name]
+        target = f"{project.name}:{key}"
+        if target not in merged_access:
+            merged_access[target] = renamed[entry_name]
     return merged_auth, merged_access
-
-
-def covered_pattern(key: str, access: dict[str, str]) -> bool:
-    """Whether a pattern already in `access` matches every repository `key`
-    does. An added project's pattern is then left out: the most specific
-    pattern wins (access.credential), so a narrower one of its own would
-    take the main project's repositories from the main project's credential.
-    A broader one only adds: the main project's stays more specific."""
-    from . import gitrepos
-
-    wanted = gitrepos.pattern(key)
-    if wanted is None:
-        return False
-    path = gitrepos.repo_key(wanted.path)
-    for other_key in access:
-        if other_key == EVERY_REMOTE or not access_pattern(other_key):
-            continue
-        other = gitrepos.pattern(other_key)
-        if other is None or other.host != wanted.host:
-            continue
-        mine = gitrepos.repo_key(other.path)
-        if not other.under:
-            if not wanted.under and path == mine:
-                return True
-        elif not mine or path.startswith(mine + "/") or path == mine and wanted.under:
-            return True
-    return False
 
 
 DEFAULT_HIDDEN = [".env", "*.key", "id_rsa", "id_ed25519", "secrets/"]
@@ -2531,35 +2494,22 @@ def _global_auth() -> dict[str, Auth]:
     return _auth(data, path, GLOBAL_SCOPE, folder)
 
 
-def access_pattern(key: str) -> bool:
-    """Whether a `git.access` key is a repository pattern, not a remote."""
-    return key == EVERY_REMOTE or ("." in key and "/" in key)
-
-
 def _access(git: dict[str, Any], path: Path, auth: dict[str, Auth]) -> dict[str, str]:
-    from . import gitrepos
-
+    """git.access: remote name -> auth name. Remotes alone: every remote
+    (`"*"`) and repository patterns or URLs are refused."""
     access = _str_map(git, "access", path)
     for key, name in access.items():
+        if key == "*" or any(c in key for c in "/*?[@ "):
+            raise ConfigError(
+                f"{path}: git.access: `{key}`: name the remote (`origin: {name}`; "
+                "an added project's as `PROJECT:REMOTE`); every remote (`*`), "
+                "repository patterns and URLs are gone, so that each credential "
+                "goes only to remotes you named, each pinned with its URL"
+            )
         if name not in auth:
             raise ConfigError(
                 f"{path}: git.access: `{key}` uses `{name}`, which `auth` doesn't "
                 f"have ({', '.join(auth) or 'none'})"
-            )
-        if key == EVERY_REMOTE and auth[name].token:
-            raise ConfigError(
-                f'{path}: git.access: `"*": {name}`: a token goes to the remotes '
-                "you name, not to every remote; name the remote (`origin: "
-                f"{name}`) or a pattern (`host/team/*: {name}`)"
-            )
-        if (
-            access_pattern(key)
-            and key != EVERY_REMOTE
-            and (gitrepos.pattern(key) is None)
-        ):
-            raise ConfigError(
-                f"{path}: git.access: `{key}` is not a repository pattern: "
-                "host/path, or host/path/* for the repositories under it"
             )
     return access
 

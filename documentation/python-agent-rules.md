@@ -76,9 +76,9 @@ changelog and in [limitations.md](limitations.md):
   only. So are the tokens remote MCP servers' `auth:` gives hosts: the proxy
   adds each to calls to its host alone, for MCP's methods. An SSH key from the user's agent is reached only through the
   filtering agent, which offers and signs with the keys `git.access` uses.
-  A credential goes only to the remotes and patterns `git.access` names, and
-  every remote that gets a credential (by name, pattern or "*") is pinned
-  with its URL at approval: a new or changed one asks first, also at the
+  A credential goes only to the remotes `git.access` names, by name (no
+  every-remote, pattern or URL key is accepted), and every remote that gets
+  a credential is pinned with its URL at approval: a new or changed one asks first, also at the
   first start; `agbox init` never pins, and approves only the exact
   text it wrote, and only while the file still holds it: agbox.yaml, and
   agbox.local.yaml only when what it kept there (MCP servers, variables,
@@ -86,12 +86,9 @@ changelog and in [limitations.md](limitations.md):
   `compose:` (re-run to change some settings, only when every file was
   approved). Repository paths compare as git hosts compare them,
   case-insensitively and without trailing `.git`, in agbox and the proxy
-  alike. A repository whose own remote has an SSH key gets a token at the
-  git port only from a route made for another of its own remotes, whose own
-  credential (by name, or the most specific pattern it matches) is that
-  token; that remote is pinned like any other. A pattern or URL entry alone
-  never reaches it. Two remotes of one repository given different tokens
-  stop the start.
+  alike. The git port gives a token only to the repository of a remote
+  `git.access` gives that token by name. Two remotes of one repository
+  given different tokens stop the start.
 - Files agbox writes into the folder from this machine (`agbox.yaml`,
   `agbox.local.yaml`, `.gitignore`, `AGBOX-RULES.md`, the agents'
   instruction files) are never written through a link: one there, dangling

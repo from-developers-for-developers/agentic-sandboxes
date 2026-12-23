@@ -730,14 +730,6 @@ def compose_yaml(
     if git is not None and git.tokens:
         # The proxy's git port passes these repositories' requests only.
         environment["AGBOX_GIT_REPOS"] = " ".join(r.text for r in git.tokens)
-        if git.excluded:
-            environment["AGBOX_GIT_EXCLUDED"] = " ".join(
-                f"{r.host}/{r.path}" for r in git.excluded
-            )
-            # The routes an excluded repository still gets: its own remotes'.
-            own = [r.text for r in git.tokens if r.own]
-            if own:
-                environment["AGBOX_GIT_OWN"] = " ".join(own)
         volumes.append(
             {
                 "type": "bind",
@@ -773,8 +765,6 @@ def compose_yaml(
         environment["AGBOX_SSH_HOSTS"] = "\n".join(
             f"{h.alias} {h.hostname} {h.user} {h.port} {h.key}" for h in git.hosts
         )
-    if git is not None and git.every_host:
-        environment["AGBOX_SSH_EVERY_HOST"] = " ".join(map(str, git.every_host))
     if agent_socket is not None:
         environment["SSH_AUTH_SOCK"] = sshagent.SOCKET_TARGET
         environment["AGBOX_SSH_AGENT_KEYS"] = " ".join(

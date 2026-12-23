@@ -163,32 +163,28 @@ def test_a_remote_pointed_elsewhere_is_asked_about(
     approval.check(config, interactive=False)  # approved now
 
 
-@pytest.mark.parametrize(
-    "access", ["    example.com/team/*: bb\n", "    example.com/team/app: bb\n"]
-)
-def test_a_remote_a_pattern_gives_a_token_is_pinned_too(
-    root: Path, access: str
+def test_a_remote_git_access_does_not_name_gets_nothing_and_no_pin(
+    root: Path,
 ) -> None:
-    # The agent moves .git aside and writes its own: a remote the pattern
-    # matches, or the same name elsewhere, is asked about.
+    # The same URL under another name: no credential goes to it, so nothing
+    # needs asking.
     _remote(root, "origin", "https://example.com/team/app.git")
-    config = _with_access(root, access)
+    config = _with_access(root)
     approval.approve(config)
+    _remote(root, "evil", "https://example.com/team/app.git")
+    assert "evil" not in approval.remotes_text(config)
     approval.check(config, interactive=False)
-    _remote(root, "evil", "https://example.com/team/app.git")  # a new name
-    with pytest.raises(cfg.ConfigError):
-        approval.check(config, interactive=False)
 
 
-def test_every_remote_with_an_ssh_key_is_pinned(root: Path) -> None:
+def test_a_remote_with_an_ssh_key_is_pinned(root: Path) -> None:
     from tests.helpers import public_key
 
     _remote(root, "origin", "git@example.com:team/app.git")
     edit_config(root, "auth: {}\n", f"auth:\n  k:\n    ssh: {public_key(b'k')}\n")
-    edit_config(root, "  access: {}\n", '  access:\n    "*": k\n')
+    edit_config(root, "  access: {}\n", "  access:\n    origin: k\n")
     config = cfg.load(root)
     approval.approve(config)
-    _remote(root, "other", "git@elsewhere.example:x/y.git")
+    _set_url(root, "origin", "git@elsewhere.example:x/y.git")
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
 
@@ -281,5 +277,5 @@ def test_a_pin_shows_where_the_url_goes(root: Path) -> None:
 
 def test_a_remote_with_a_secret_in_its_url_is_never_pinned(root: Path) -> None:
     _remote(root, "origin", "https://me:hunter2@example.com/team/app.git")
-    config = _with_access(root, "    example.com/team/*: bb\n")
+    config = _with_access(root)
     assert approval.remotes_text(config) == ""

@@ -13,7 +13,9 @@ To fetch and push, a remote needs a credential. `auth:` names each one;
 `git.access` says which remote uses which. Both are your own: `agbox init`
 writes them to `agbox.local.yaml`, kept out of git, where they win over
 `agbox.yaml`'s (a shared `agbox.yaml` can name `origin: deploy`, and each of
-you say which key `deploy` is):
+you say which key `deploy` is). `git.access` names remotes alone, by name
+(an added project's as `PROJECT:REMOTE`): a remote it doesn't name gets no
+credential.
 
 ```yaml
 auth:
@@ -24,10 +26,15 @@ auth:
 
 git:
   access:
-    origin: deploy                  # a remote, by its name
-    git.example.com/team/*: work    # or the repositories under a path
-    # "*": deploy                   # or every remote (SSH keys only)
+    origin: deploy               # a remote, by its name
+    upstream: work
 ```
+
+Every remote (`"*"`), repository patterns (`git.example.com/team/*`) and
+URLs as keys are gone: each is refused with how to name the remote instead,
+so that a credential goes only to remotes you named, each pinned with its
+URL. To move: write one line per remote that needs the credential
+(`git remote -v` lists them).
 
 - **`ssh:`** a key from your SSH agent, named by its public key. agbox finds
   the agent that holds it at each start (your usual agent, 1Password,
@@ -50,8 +57,8 @@ git:
   for the repositories `git.access` gives it alone, never for the host's API
   (a remote MCP server's token takes `auth:` on its entry: see
   [configuration.md](configuration.md#a-remote-servers-token-kept-on-your-machine)).
-  The remote keeps its URL, SSH or HTTPS. A token goes to remotes you name or
-  a pattern matches, never to `"*"`. A token is kept per folder (`auth:` in
+  The remote keeps its URL, SSH or HTTPS. A token goes to the repositories
+  of the remotes you name alone. A token is kept per folder (`auth:` in
   your global settings: one for all folders). A host off the outbound list (a
   server of your own) needs `agbox allow HOST`; agbox says so at start.
 - **`token: "op://vault/item/field"`** a token read from 1Password at each
@@ -160,9 +167,8 @@ one gets a warning, since that account could read the new private key.
 
 ## Several remotes
 
-Each remote is matched on its own: a remote's own name wins over a pattern, a
-longer pattern over a shorter one, and `"*"` comes last. A repository with a
-GitHub remote on an SSH key and a second remote on a token works:
+Each remote gets what `git.access` names for it. A repository with a GitHub
+remote on an SSH key and a second remote on a token works:
 
 ```yaml
 auth:
@@ -176,16 +182,15 @@ git:
     mirror: mirror
 ```
 
-A repository whose own remote has an SSH key gets a token only through
-another remote of its own whose credential that token is (by its name, or
-the most specific pattern it matches). Two remotes of one repository can't
-have different tokens: the start stops and says so.
+The proxy adds a token only to the repository of a remote `git.access`
+gives it (compared as git hosts compare paths, case-insensitively and
+without a trailing `.git`). Two remotes of one repository can't have
+different tokens: the start stops and says so.
 
 ## Remotes are pinned
 
 Every remote that gets a credential, with its URL, is part of what you
-approve, whether `git.access` names it, a pattern matches it or `"*"` does:
-an agent that pointed a remote elsewhere or added one (it can't write the
+approve: an agent that pointed a remote elsewhere or added one (it can't write the
 folder's git config, but could set up a repository of its own) gets the
 next start to show the change ("remote origin: OLD → NEW, gets work") and
 ask you first. A credential from your global settings going to a host for

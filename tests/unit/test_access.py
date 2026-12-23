@@ -41,7 +41,6 @@ def plan(
 ) -> access.Setup:
     defaults: dict[str, object] = {
         "host_keys": lambda ssh: [f"{ssh.hostname} {public_key(b'h')}"],
-        "resolve": resolver,
     }
     return access.plan(
         config,
@@ -112,24 +111,6 @@ def test_host_keys_only_for_hosts_the_sandbox_may_reach(tmp_path: Path) -> None:
     assert setup.known_hosts == []
 
 
-def test_every_remote_and_patterns(tmp_path: Path) -> None:
-    config = config_with(
-        tmp_path,
-        {**KEYS, "bb": {"token": "stored"}},
-        {"*": "deploy", "bitbucket.org/team/*": "bb"},
-    )
-    origin = remote("origin", "git@github.com:me/app.git")
-    bb = remote("bb", "git@bitbucket.org:team/app.git")
-    setup = plan(config, [origin, bb])
-    assert setup.every_host == [1]  # "*": an SSH key for every host
-    assert ("git@agbox-1:me/app.git", origin.url) in setup.rewrites
-    texts = [r.text for r in setup.tokens]
-    assert "bitbucket.org/team/*" in texts
-    under = "http://127.0.0.1:3130/bitbucket.org/team/"
-    assert (under, "git@bitbucket.org:team/") in setup.rewrites
-    assert (under, "https://bitbucket.org/team/") in setup.rewrites
-
-
 def test_an_https_remote_with_a_key_says_what_to_do(tmp_path: Path) -> None:
     config = config_with(tmp_path, KEYS, {"origin": "deploy"})
     setup = plan(config, [remote("origin", "https://github.com/me/app.git")])
@@ -137,14 +118,19 @@ def test_an_https_remote_with_a_key_says_what_to_do(tmp_path: Path) -> None:
     assert "git remote set-url origin git@github.com:me/app.git" in setup.warnings[0]
 
 
-def test_a_remotes_own_name_wins_over_patterns(tmp_path: Path) -> None:
-    access_ = {"*": "deploy", "github.com/me/*": "other", "origin": "deploy"}
-    origin = remote("origin", "git@github.com:me/app.git")
-    docs = remote("docs", "git@github.com:me/docs.git")
+def test_a_credential_goes_to_the_remotes_named_alone(tmp_path: Path) -> None:
+    config = config_with(
+        tmp_path, {**KEYS, "tok": {"token": "stored"}}, {"origin": "tok"}
+    )
+    origin = remote("origin", "https://github.com/me/app.git")
+    docs = remote("docs", "https://github.com/me/docs.git")
     lone = remote("lone", "git@github.com:you/x.git")
-    assert access.credential(origin, access_) == "deploy"
-    assert access.credential(docs, access_) == "other"
-    assert access.credential(lone, access_) == "deploy"
+    assert access.credential(origin, config.git_access) == "tok"
+    assert access.credential(docs, config.git_access) is None
+    assert access.credential(lone, config.git_access) is None
+    setup = plan(config, [origin, docs, lone])
+    assert [r.text for r in setup.tokens] == ["github.com/me/app"]
+    assert setup.keys == [] and setup.hosts == []
 
 
 # ---- what git does with the rewrites
@@ -221,39 +207,6 @@ def test_an_unused_project_has_no_setup(tmp_path: Path) -> None:
     assert plan(config, []) == access.Setup()
 
 
-def test_the_most_specific_token_wins_in_plan_and_proxy(tmp_path: Path) -> None:
-    from agentic_sandboxes import sandbox_proxy
-
-    config = config_with(
-        tmp_path,
-        {"wide": {"token": "stored"}, "narrow": {"token": "stored"}},
-        {"github.com/*": "wide", "github.com/team/*": "wide", "origin": "narrow"},
-    )
-    origin = remote("origin", "https://github.com/team/app.git")
-    assert access.credential(origin, config.git_access) == "narrow"
-    setup = plan(config, [origin])
-    # One repository first, then the longer path: the order the proxy reads.
-    assert [r.text for r in setup.tokens] == [
-        "github.com/team/app",
-        "github.com/team/*",
-        "github.com/*",
-    ]
-
-    class Handler(sandbox_proxy.GitHandler):
-        repos = tuple(reversed([(r.host, r.path, r.under) for r in setup.tokens]))
-        tokens = {(r.host, r.path, r.under): r.secret for r in setup.tokens}
-
-    handler = Handler.__new__(Handler)
-    assert handler.route("GET", "/github.com/team/app.git/info/refs") == (
-        "github.com",
-        "Authorization: x-token-auth:token-of-narrow",
-    )
-    assert handler.route("GET", "/github.com/team/x.git/info/refs") == (
-        "github.com",
-        "Authorization: x-token-auth:token-of-wide",
-    )
-
-
 def test_ssh_paths_keep_their_form(tmp_path: Path) -> None:
     config = config_with(tmp_path, KEYS, {"scp": "deploy", "abs": "other"})
     scp = remote("scp", "git@git.example.com:projects/app.git")
@@ -299,21 +252,6 @@ def test_a_remote_without_git_suffix_is_warned_about(tmp_path: Path) -> None:
     assert plan(config, [plain]).warnings == []
 
 
-def test_a_remote_with_an_ssh_key_gets_no_token_from_a_pattern(tmp_path: Path) -> None:
-    # origin's own credential is a key: the proxy must not add the pattern's
-    # token to its repository, as git.access says (access.credential).
-    config = config_with(
-        tmp_path,
-        {**KEYS, "tok": {"token": "stored"}},
-        {"github.com/me/*": "tok", "origin": "deploy"},
-    )
-    origin = remote("origin", "git@github.com:me/app.git")
-    setup = plan(config, [origin])
-    assert access.credential(origin, config.git_access) == "deploy"
-    assert [route.text for route in setup.tokens] == ["github.com/me/*"]
-    assert setup.excluded == [Repo("github.com", "me/app")]
-
-
 def test_a_remote_whose_url_holds_a_secret_gets_nothing(tmp_path: Path) -> None:
     token = "t" * 40
     config = config_with(tmp_path, {"tok": {"token": "stored"}}, {"origin": "tok"})
@@ -332,10 +270,6 @@ def _proxy_route(setup: access.Setup, path: str) -> tuple[str, str] | None:
     class Handler(sandbox_proxy.GitHandler):
         repos = tuple((r.host, r.path, r.under) for r in setup.tokens)
         tokens = {(r.host, r.path, r.under): r.secret for r in setup.tokens}
-        excluded = frozenset(
-            (r.host.lower(), sandbox_proxy.repo_key(r.path)) for r in setup.excluded
-        )
-        own = frozenset((r.host, r.path, r.under) for r in setup.tokens if r.own)
 
         def log_blocked(self, what: str) -> None:
             pass
@@ -346,33 +280,15 @@ def _proxy_route(setup: access.Setup, path: str) -> tuple[str, str] | None:
     return Handler.__new__(Handler).route("GET", path)
 
 
-def test_a_url_entry_gives_a_repository_with_an_ssh_remote_no_token(
-    tmp_path: Path,
-) -> None:
-    # origin's own credential is a key; a URL entry for the same repository
-    # is no remote's own route, so the git port refuses it (the pins show
-    # origin getting the key, nothing about the token).
-    config = config_with(
-        tmp_path,
-        {**KEYS, "tok": {"token": "stored"}},
-        {"origin": "deploy", "github.com/team/app": "tok"},
-    )
-    origin = remote("origin", "git@github.com:team/app.git")
-    setup = plan(config, [origin])
-    assert access.credential(origin, config.git_access) == "deploy"
-    assert _proxy_route(setup, "/github.com/team/app.git/info/refs") is None
-    assert _proxy_route(setup, "/github.com/Team/App.git.git/info/refs") is None
-
-
 def test_a_second_remote_of_the_repository_keeps_its_own_token(
     tmp_path: Path,
 ) -> None:
-    # upstream, the same repository over HTTPS, gets the pattern's token as
-    # its own credential: allowed, and visible in the pins as upstream's.
+    # upstream, the same repository over HTTPS, gets a token as its own
+    # credential: allowed, and visible in the pins as upstream's.
     config = config_with(
         tmp_path,
         {**KEYS, "tok": {"token": "stored"}},
-        {"origin": "deploy", "github.com/team/*": "tok"},
+        {"origin": "deploy", "upstream": "tok"},
     )
     origin = remote("origin", "git@github.com:team/app.git")
     upstream = remote("upstream", "https://github.com/team/app.git")
@@ -382,6 +298,7 @@ def test_a_second_remote_of_the_repository_keeps_its_own_token(
         "github.com",
         "Authorization: x-token-auth:token-of-tok",
     )
+    assert _proxy_route(setup, "/github.com/team/other.git/info/refs") is None
 
 
 @pytest.mark.parametrize(
@@ -390,14 +307,14 @@ def test_a_second_remote_of_the_repository_keeps_its_own_token(
 def test_a_remote_gets_its_own_token_in_any_spelling(tmp_path: Path, url: str) -> None:
     config = config_with(
         tmp_path,
-        {"a": {"token": "stored"}, "b": {"token": "stored"}},
-        {"origin": "a", "github.com/team/app": "b"},
+        {"a": {"token": "stored"}},
+        {"origin": "a"},
     )
     origin = remote("origin", url)
     setup = plan(config, [origin])
     assert access.credential(origin, config.git_access) == "a"
-    # One route for the repository, however it is spelled: the remote's own.
-    assert len([r for r in setup.tokens if not r.under]) == 1
+    # One route for the repository, however it is spelled.
+    assert len(setup.tokens) == 1
     for path in ("team/app.git", "team/App.git", "team/app.git.git"):
         assert _proxy_route(setup, f"/github.com/{path}/info/refs") == (
             "github.com",

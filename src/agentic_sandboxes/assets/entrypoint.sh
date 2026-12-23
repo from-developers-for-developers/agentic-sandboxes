@@ -359,18 +359,12 @@ ssh_key_file() {
   fi
 }
 if [ -n "${AGBOX_SSH_HOSTS:-}" ]; then
-  # A host per remote (or pattern) with a key: that key alone, so two
+  # A host per remote with a key: that key alone, so two
   # repositories on one host can use two deploy keys. Before `Host *`.
   printf '%s\n' "$AGBOX_SSH_HOSTS" | while read -r alias hostname user port n; do
     [ -n "$n" ] || continue
     printf 'Host %s\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile %s\n  IdentitiesOnly yes\n' \
       "$alias" "$hostname" "$user" "$port" "$(ssh_key_file "$n")" >> "$HOME/.ssh/config"
-  done
-fi
-if [ -n "${AGBOX_SSH_EVERY_HOST:-}" ]; then
-  for n in $AGBOX_SSH_EVERY_HOST; do
-    # Not for a remote's own host, which has its key alone.
-    printf 'Host * !agbox-*\n  IdentityFile %s\n' "$(ssh_key_file "$n")" >> "$HOME/.ssh/config"
   done
 fi
 if [ -n "${AGBOX_SSH_KEYS:-}" ]; then

@@ -28,12 +28,12 @@ def test_auth_and_access_are_read(tmp_path: Path) -> None:
     config = settings(
         root,
         "  deploy:\n    ssh: ~/.ssh/app.pub\n  bb:\n    token: stored\n",
-        "    origin: deploy\n    bitbucket.org/team/*: bb\n",
+        "    origin: deploy\n    upstream: bb\n",
     )
     assert config.auth["deploy"].ssh == "~/.ssh/app.pub"
     assert config.auth["bb"].token
     assert config.auth["bb"].token_name == f"auth:{config.folder_id}:bb"
-    assert config.git_access == {"origin": "deploy", "bitbucket.org/team/*": "bb"}
+    assert config.git_access == {"origin": "deploy", "upstream": "bb"}
 
 
 def test_the_template_round_trips(tmp_path: Path) -> None:
@@ -44,12 +44,12 @@ def test_the_template_round_trips(tmp_path: Path) -> None:
         "claude",
         git_identity={"name": "A", "email": "a@example.com"},
         auth={"deploy": {"ssh": public_key(b"k")}, "bb": {"token": "stored"}},
-        access={"origin": "deploy", "bitbucket.org/team/*": "bb"},
+        access={"origin": "deploy", "upstream": "bb"},
     )
     config = cfg.load(root)
     assert config.git_identity == {"name": "A", "email": "a@example.com"}
     assert config.auth["deploy"].ssh == public_key(b"k")
-    assert config.git_access == {"origin": "deploy", "bitbucket.org/team/*": "bb"}
+    assert config.git_access == {"origin": "deploy", "upstream": "bb"}
 
 
 @pytest.mark.parametrize(
@@ -68,13 +68,18 @@ def test_the_template_round_trips(tmp_path: Path) -> None:
         ("  a b:\n    token: stored\n", "", "a name is"),
         ("  a:\n    ssh: {key: x, port: 2}\n", "", "`key`"),
         ("", "    origin: nobody\n", "which `auth` doesn't have"),
+        # A credential goes to the remotes you name: no every remote, no
+        # repository pattern, no URL.
+        ("  a:\n    token: stored\n", '    "*": a\n', "name the remote"),
+        ("  a:\n    ssh: k.pub\n", '    "*": a\n', "name the remote"),
+        ("  a:\n    token: stored\n", "    example.com/team/*: a\n", "name the"),
+        ("  a:\n    token: stored\n", "    example.com/team/app: a\n", "name the"),
         (
             "  a:\n    token: stored\n",
-            "    example.com/a/../b: a\n",
-            "not a repository",
+            "    'https://example.com/team/app.git': a\n",
+            "patterns and URLs are gone",
         ),
-        # A token goes to the remotes you name, never to every remote.
-        ("  a:\n    token: stored\n", '    "*": a\n', "name the remote"),
+        ("  a:\n    token: stored\n", "    'git@example.com:t/a': a\n", "name the"),
     ],
 )
 def test_bad_auth_or_access_is_refused(

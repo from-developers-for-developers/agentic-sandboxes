@@ -195,22 +195,12 @@ def _path(path: str) -> str | None:
 
 @dataclass(frozen=True, order=True)
 class Pattern:
-    """A `git.access` repository pattern: host/path (that repository) or
+    """A route of the proxy's git port: host/path (that repository) or
     host/path/* (the repositories under it; host/* for every one there)."""
 
     host: str
     path: str  # "" for host/*
     under: bool  # path/* rather than path itself
-
-    def matches(self, repo: Repo) -> bool:
-        """Compared as hosts compare paths: case-insensitively, without
-        trailing `.git` (as the proxy's git port does)."""
-        if repo.host.lower() != self.host:
-            return False
-        path, mine = repo_key(repo.path), repo_key(self.path)
-        if not self.under:
-            return path == mine
-        return not mine or path.startswith(mine + "/")
 
     @property
     def text(self) -> str:
@@ -229,25 +219,6 @@ def repo_key(path: str) -> str:
     while path.endswith(".git"):
         path = path[: -len(".git")]
     return path
-
-
-def pattern(text: str) -> Pattern | None:
-    """The pattern `text` names, or None when it isn't one."""
-    host, _, rest = text.strip().partition("/")
-    host = host.lower()
-    if not _HOST.fullmatch(host) or not rest:
-        return None
-    under = rest == "*" or rest.endswith("/*")
-    path = "" if rest == "*" else rest[: -len("/*")] if under else rest
-    if path.endswith(".git"):
-        path = path[: -len(".git")]
-    if path:
-        segments = path.split("/")
-        if not all(_SEGMENT.fullmatch(s) and s not in (".", "..") for s in segments):
-            return None
-        if not under and len(segments) < 2:  # noqa: PLR2004
-            return None
-    return Pattern(host, path, under)
 
 
 def https_host(ssh_hostname: str) -> str:
