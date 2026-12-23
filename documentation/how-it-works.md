@@ -19,16 +19,19 @@ what happens at a start, and where state is kept.
   started agbox that matches `security.hidden` appears empty and read-only
   in the clone, every matching folder appears empty (an in-memory folder).
   Matches are found with git at each start, not by searching your folder,
-  and letter case counts (the volume's disk tells `.ENV` from `.env`).
+  and letter case is ignored: `.env` hides a committed `.ENV` too.
   Installed code is not searched: `node_modules`, `vendor`, `.tox`, `.nox`
   and Python or conda environments (a folder with `pyvenv.cfg` or
   `conda-meta`); list one in `security.hidden` (`.venv/`) to hide it whole.
   Files git doesn't hold never reach the clone, except `sandbox.copy`
-  entries, which leave out what `hidden` matches.
+  entries and new files you staged (your uncommitted work), both leaving
+  out what `hidden` matches.
 - **A placeholder for its login**, which its proxy swaps for the token or
   API key stored on your machine (`agbox token set`); its settings and
   history are kept in a Docker volume. Nothing from your own agent setup
   (`~/.claude`) goes in.
+- **Your variables** (`agent.env`), in its managed settings: the agent and
+  what it runs get them, the sandbox's set-up and proxy don't.
 - **Your git name and email**, so its commits are yours; optionally a
   credential for each git remote that never enters the sandbox (see
   [git-and-credentials.md](git-and-credentials.md)).
@@ -132,8 +135,9 @@ firewall lets nothing else out, so a tool that ignores the proxy fails rather
 than slips past it. HTTPS is not decrypted: the proxy sees which domain a
 connection is for, not what is sent, and checks that the TLS handshake asks
 for that same domain, so a connection to an allowed server can't be turned to
-another site it hosts. git over SSH goes through the proxy too, to listed
-hosts only. The sandbox resolves the names of its services and containers
+another site it hosts. git over SSH doesn't leave the sandbox: every SSH
+remote is reached over HTTPS (see
+[git-and-credentials.md](git-and-credentials.md)). The sandbox resolves the names of its services and containers
 (`mysql`), and with `security.host_ports` `host.docker.internal`; every
 other name is "not found", so a lookup can't carry data out. With
 `security.outbound: open`, lookups are not filtered.

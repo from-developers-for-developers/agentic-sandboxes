@@ -146,7 +146,10 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **Git reaches remotes over HTTPS only.** Every SSH remote is
   rewritten to HTTPS, so a host that serves a repository over SSH alone
   (a server of your own without HTTPS) can't be fetched from or pushed to in
-  the sandbox; neither your SSH keys nor your SSH agent reach it.
+  the sandbox; neither your SSH keys nor your SSH agent reach it. An SSH
+  remote whose URL names a port (`ssh://git@host:7999/…`, Bitbucket
+  Server's) is not rewritten, since its HTTPS address can't be told from
+  it, and gets no token: point it at its HTTPS address.
 - **A remote without `.git` catches its siblings.** git sends URLs by prefix,
   so a remote written `…/team/app` also takes `…/team/app-docs` where it
   goes: to the git port, which refuses it. agbox warns at start with the
@@ -218,7 +221,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   branch since the last start (no commit, no change in the working tree);
   otherwise it stays out until the agent's changes are committed and the
   branch is yours again, and agbox says so at each start. Untracked files
-  over 16 MiB and links stay out, and so does all of it above 256 MiB.
+  stay out until you stage them, and so does all of it above 256 MiB.
 
 ## Platforms
 

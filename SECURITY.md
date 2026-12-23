@@ -16,28 +16,33 @@ checkout should update to the latest commit before reporting a vulnerability.
 agbox is a sandbox, so a vulnerability is a way for the agent inside it to do
 what the sandbox says it cannot. For example:
 
-- reading a file that `security.hidden` matches, or anything outside the folder;
+- reading a file that `security.hidden` matches in its clone, or anything of
+  your machine but the clone and the folders `sandbox.mounts` lists;
 - reaching the host (but a port `security.host_ports` lists), the local
   network, or a service not listed;
 - with `security.outbound: strict`, connecting to a domain not on the list, or
   widening the list from inside;
-- changing the settings, `.git/hooks`, `.git/config` or the agent's managed
-  settings, or getting the host to run or build something it wrote without
-  the user approving it;
+- changing anything in your folder on your machine (its files, settings,
+  `.git/hooks`, `.git/config`): only commits come out, as `agbox/<branch>`
+  refs, when you fetch them; changing the agent's managed settings, or
+  getting the host to run or build something it wrote without the user
+  approving it;
 - having agbox apply a proposal the user did not agree to, or one that
   changes anything but `sandbox.install`, `sandbox.image`,
   `sandbox.services` and the outbound list, or getting agbox to read or
   write through the proposal folder anything outside it;
 - gaining root or capabilities inside the container;
-- with an `ssh:` key in `auth`, using a key `git.access` doesn't use, or
-  doing anything with your SSH agent but listing and signing with those keys;
+- reaching an SSH key or SSH agent of yours (none goes into the sandbox;
+  git reaches every remote over HTTPS);
 - with a `token:` in `auth`, reading the token, or having the proxy send it
-  with a request to a repository `git.access` doesn't give it.
+  with a request to a repository `git.access` doesn't give it;
+- reading the agent's token or API key, or having the proxy send it
+  anywhere but the agent's API paths.
 
 What [documentation/limitations.md](documentation/limitations.md) lists as not
 protected (data leaving through an allowed domain, DNS with `security.outbound: open`, a reachable container
-that holds a hidden file, a hidden file in git history, hook managers in the
-working tree, the shared kernel) is a known limitation, not a
+that holds a hidden file, a hidden file in git history, hook managers that run
+what the clone's commits hold, the shared kernel) is a known limitation, not a
 vulnerability; ideas for closing one are welcome as a feature request.
 
 ## What agbox does on your machine
@@ -49,20 +54,33 @@ commands run on your machine through the shell, and `sandbox.install`
 commands run while building the image. agbox runs settings only after you
 approved them: the first start in a folder, and every change since, shows
 them and asks. Review a cloned repository's `agbox.yaml` the way you would
-its CI configuration. What the image is built from (a Dockerfile named in `sandbox.image`, or the build of the
-compose service it names) is approved the same way, and so is what git in the
-folder would run on your machine: hooks and settings that run a command.
+its CI configuration. What the image is built from (a Dockerfile named in
+`sandbox.image`, or the build of the compose service it names) is approved
+the same way. agbox writes the sandbox's Docker Compose file itself: no
+setting passes Compose through (`compose:` is refused), and `agent.env` goes
+into the agent's managed settings, never the container's environment, which
+the set-up as root and the proxy read.
 The agent can propose additions to `sandbox.install`, `sandbox.image` and
 `sandbox.services`, and domains to allow, in one file agbox mounts for it;
 agbox shows them, each with the agent's reason, when the session ends, and
 writes them into `agbox.yaml` only if you agree. Read an install command
 before agreeing to it as you would one you were about to run.
 
-**Your SSH agent, when you ask for it.** With an `ssh:` key in `auth`, agbox
-finds the agent that holds it and mounts that agent's socket where only a
-filter in the sandbox can reach it; the filter runs as root with no
-capability but reading that socket, and passes on only listing and signing
-with the keys `git.access` uses. The private keys stay in your agent.
+**The agent works in a clone.** The folder is never mounted: the agent
+works in a clone of its repository in a Docker volume, filled at each start
+by a helper container with no network, which runs no hook, filter or driver
+the clone's git config names. Your commits go in as a git bundle; your
+uncommitted changes to the files git's index holds go in as a patch git
+makes on your machine, less what `security.hidden` matches or
+`security.replace` covers; untracked files stay out. The agent's commits
+come out only when fetched, as `agbox/<branch>` refs, every object checked
+by git; nothing it writes reaches your folder, its git config or hooks, so
+git on your machine runs nothing the agent wrote.
+
+**No SSH keys.** Git in the sandbox reaches every remote over HTTPS, an SSH
+one rewritten by rules in the system git config agbox writes; `auth` takes
+tokens alone (`ssh:` is refused), and no SSH key or SSH agent of yours goes
+into the sandbox.
 
 **Git tokens, when you ask for them.** A `token: stored` entry in `auth`
 keeps its token as the agent's token below is kept; the proxy's git port
@@ -81,18 +99,20 @@ subscription token, `x-api-key` for an API key), into the agent's `GET` and
 `POST` calls to its API paths on `api.anthropic.com`, over HTTPS with the
 certificate checked, and nowhere else; any credential header the agent sent
 is dropped. `agbox token setup` runs `claude setup-token` in a throwaway
-container of the sandbox image, with nothing of your machine mounted, and
-stores the token it prints without showing it.
+container of agbox's own image (the default base with Claude Code alone,
+never the folder's image or `sandbox.install`), with nothing of your machine
+mounted, and stores the token it prints without showing it.
 
 **agbox runs Docker for you.** It builds images, creates networks, connects
 the services you list to the sandbox's network, and runs containers, all
 named after the folder and a hash of its path. The container drops every
-capability but the few its setup as root takes (switching user, and
-`NET_ADMIN` for the firewall rules, with the proxy or the SSH agent filter
-changing folder owners); the agent and a `docker exec` session as `agent`
-get none. Compose settings in `agbox.local.yaml` that take a protection away
-(`privileged`, `cap_add`, the Docker socket, host namespaces, …) are named
-when you approve them.
+capability but the few its setup as root takes (switching user,
+`NET_ADMIN` and `NET_RAW` for the firewall rules, and changing the owners
+of the proxy's folders and the session socket's relay); the agent and a
+`docker exec` session as `agent` get none. Nothing in `agbox.local.yaml`
+can add a capability, a privileged mode, the Docker socket or a host
+namespace: agbox writes the compose file itself, and `sandbox.mounts`
+refuses keys, credentials, sockets and system folders.
 
 **agbox reads Docker Desktop's settings, never changes them.** With Docker
 Desktop, `agbox init` and each start read which folders it shares with its VM
@@ -101,20 +121,23 @@ warns, without refusing, when those folders hold your home folder, which a
 container breaking out into the VM could then read and change, or when the
 build is more than 6 months old, its VM's kernel missing security fixes. To
 harden it, share only your projects' folders, `~/.cache/agbox`,
-`~/.config/agbox/outbound` and the folder of the SSH agent socket agbox mounts
+`~/.config/agbox/outbound` and the folders `sandbox.mounts` lists
 (see [documentation/limitations.md](documentation/limitations.md)).
 
 **agbox makes no network requests of its own.** The sandbox reaches what you
 allow it to; building the image fetches the agent's CLI and the packages your
 `install` commands name.
 
-**State on your machine**: approved settings, build inputs, git settings,
-the device and inode of each hidden path, outbound lists, and the agent's token
-outside the macOS Keychain in `~/.config/agbox/`, generated files (and, while
-a sandbox runs, a copy of the agent's token) in
-`~/.cache/agbox/`. agbox writes
-nothing into the folder except `agbox.yaml` (and `.gitignore`, when `agbox
-init` asks you). None of them holds the contents of a hidden file.
+**State on your machine**: approved settings, build inputs, the remotes
+pinned with their URLs, outbound lists, and the agent's and git's tokens
+outside the macOS Keychain in `~/.config/agbox/`; generated files, the
+transfers to and from the clone, and, while a sandbox runs, copies of the
+tokens it uses, in `~/.cache/agbox/`; the clone itself in a Docker volume.
+agbox writes nothing into the folder but what `agbox init` writes there
+(`agbox.yaml`, `agbox.local.yaml`, `.gitignore`, `AGBOX-RULES.md`, the
+agents' instruction files) and the `agbox/<branch>` refs `agbox fetch`
+brings. None of the state holds the contents of a hidden file, except what
+your committed history holds in the clone.
 
 **Dependencies.** One runtime dependency, `PyYAML`, with no transitive
 dependencies of its own. YAML is parsed with PyYAML's safe loader everywhere. The
