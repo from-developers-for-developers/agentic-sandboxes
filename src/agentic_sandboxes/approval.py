@@ -368,10 +368,7 @@ def approve_written(config: Config, written: str, name: str = CONFIG_NAME) -> bo
     approved or chosen by you: a kept part (agbox.local.yaml's `compose:`,
     say) that wasn't approved is shown and asked about at the next start,
     with its risks. Never the remotes (the next start shows those that get a
-    credential). What git would run is not approved either: an approved
-    baseline stays, and the next start asks about anything new; with none yet
-    (a folder's first start), that start takes what git runs then as yours,
-    as it always has. Returns whether it approved."""
+    credential). Returns whether it approved."""
     path = config.config_dir / config.file_name(name)
     try:
         on_disk = path.read_text(encoding="utf-8") if not path.is_symlink() else None

@@ -28,9 +28,6 @@ what it proposes from what it found, to take with one key or go through:
 - **services** it may reach: data services (mysql, postgres, redis, …)
   checked; or the whole network;
 - **internet**: strict (only listed domains, recommended) or open;
-- **workspace**, at a git repository's top folder: shared (the folder
-  itself, proposed) or isolated (a clone of its own, where only commits come
-  out; see [isolated-workspace.md](isolated-workspace.md));
 - **git remotes**: each remote with the credential it proposes (see
   [git-and-credentials.md](git-and-credentials.md));
 - **hidden files**: `.env` and the defaults, plus secret-looking files it
@@ -70,7 +67,9 @@ next start shows the change and asks, as for any change.
 services, .gitignore) and keeps the answers, yours included, in
 `~/.config/agbox/agbox.yaml`.
 From then on, `agbox` in any folder without its own `agbox.yaml` starts the
-agent there, with that folder as its sandbox:
+agent there, in a clone of that folder's repository (so it must be the top
+of a git repository with a commit; agbox says to `git init` and commit
+otherwise):
 
 - one image and one login for all such folders: built once, signed in once;
 - nothing is written into the folder (generated files go to `~/.cache/agbox/`);
@@ -103,9 +102,8 @@ the top level is refused with what to write instead.
 | `host_values` | `{}` | Values read on your machine at every start, usable in `install` as `$NAME`. |
 | `services` | `[]` | Compose services of the folder the agent may reach by name. |
 | `network` | empty | Or a whole Docker network to join (all its containers). |
-| `workspace` | `shared` | `shared`: the folder itself is mounted. `isolated`: the agent works in a clone of its own in a Docker volume, and only commits leave it (`agbox fetch`); see [isolated-workspace.md](isolated-workspace.md). |
-| `copy` | `[]` | With an isolated workspace: files and folders git doesn't hold, copied into the clone at each start and with `agbox sync files`; never a hidden one. |
-| `projects` | `[]` | Other projects this sandbox holds too, each at its own path with the same protections, and the compose services of each it may reach; see [projects.md](projects.md). `agbox add-project PATH` adds one. |
+| `copy` | `[]` | Files and folders git doesn't hold, copied into the agent's clone at each start and with `agbox sync files`; what `hidden` matches in them is left out, and a hidden entry refused. |
+| `projects` | `[]` | Other projects this sandbox holds too, each a clone of its own at its own path with the same protections, and the compose services of each it may reach; see [projects.md](projects.md). `agbox add-project PATH` adds one. |
 
 ### security
 
@@ -329,10 +327,11 @@ agent can read them.
 
 `security.hidden` patterns work like `.gitignore`'s: without `/` a pattern
 matches at any depth, with `/` from the folder, and a trailing `/` matches
-folders only. Installed code (`node_modules`, `vendor`, Python and conda
-environments) is not searched; list one (`.venv/`) to hide it whole.
-[how-it-works.md](how-it-works.md) says how hiding works, and what it means on
-a case-insensitive disk.
+folders only. They are matched against the files of the commit the agent's
+clone checks out (and `sandbox.copy` entries, which leave matches out), with
+letter case counting. Installed code (`node_modules`, `vendor`, Python and
+conda environments) is not searched; list one (`.venv/`) to hide it whole.
+[how-it-works.md](how-it-works.md) says how hiding works.
 
 `security.replace` wins over `hidden` for the same path, so keep `.env` in
 `hidden` as the fallback. Prefer it to passing values with `env_file:` under
@@ -381,8 +380,8 @@ agent never runs it on its own.
 To see whether the sandbox really holds, type `/agbox-security-check` (or
 `/agbox-security-check network`, `… secrets` for one area). The agent tries,
 from the inside, the ways out an agent would look for: capabilities and
-sudo, the Docker socket, mounts beyond the folder, the read-only settings and
-git hooks, the proxy's tokens, the firewall, connections past the proxy and
+sudo, the Docker socket, mounts beyond the clone, the read-only rules file,
+the proxy's tokens, the firewall, connections past the proxy and
 to your machine. It also lists the secrets still readable in the sandbox:
 unhidden `.env` and key files, API keys and private keys in files, git history
 and environment variables, its own login, MCP servers' settings and the keys

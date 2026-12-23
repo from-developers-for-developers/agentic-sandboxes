@@ -3,8 +3,8 @@
 Sometimes the work spans projects: a change in `shop` needs one in `billing`,
 which shop calls over its API, and billing's tests should run too. One
 sandbox can hold both. The main project's `agbox.yaml` lists the others;
-each is mounted at its own path, and gets every protection the main project
-gets.
+each is a clone of its own repository at its own path, and gets every
+protection the main project gets.
 
 ```yaml
 # shop/agbox.yaml
@@ -30,21 +30,19 @@ them all. Add a project when the work needs it, not by default.
 
 The same as the main project, worked out from its own folder:
 
-- its git directories' hooks and config read-only, and what git there would
-  run approved with the rest (a new hook asks before the next start);
-- the main project's `hidden` patterns, resolved in its folder, so its
-  `.env` and keys look empty;
-- its settings files and `AGBOX-RULES.md` read-only;
+- a clone of its own, so nothing the agent writes there reaches your folder
+  but the commits you fetch (see below);
+- the main project's `hidden` patterns, matched in its clone, so its
+  committed `.env` and keys look empty;
+- its `AGBOX-RULES.md` read-only;
 - its remotes that `git.access` gives a credential, pinned with their URLs
   when you approve;
 - the services of its compose stack you name, its stack's project name
   approved like the main one's;
-- hidden files there that the agent moves are noticed at the next start, as
-  in the main folder;
 - its folder counts as the agent's everywhere agbox refuses a link it could
   have changed or a key it could swap: a `replace` source, a Dockerfile or
-  an SSH key or agent socket in any mounted folder is checked as one in the
-  main folder is, and a Dockerfile's build context leaves out every folder's
+  an SSH key or agent socket in any of the sandbox's folders is checked as
+  one in the main folder is, and a Dockerfile's build context leaves out every folder's
   hidden files.
 
 The main project's settings decide everything else, for the whole sandbox:
@@ -58,7 +56,7 @@ folder is merged in:
 
 - `security.hidden` (after the main project's: only ever more is hidden) and
   `security.replace`;
-- `sandbox.copy` (for when added projects work in an isolated workspace);
+- `sandbox.copy`, copied into its clone;
 - `auth` and `git.access`, for its remotes: its entries are named
   `billing.ENTRY` here, its remotes `billing:REMOTE`, and its `"*"` reaches
   its own remotes alone. A token stays stored under its own name, so one you
@@ -107,14 +105,14 @@ The sandbox then shows `.env.agbox`, read-only, where `.env` is; your own
 `.env` is unchanged, and its secrets never enter. A host name written into
 the code itself has to change there.
 
-## In an isolated workspace
+## Its clone
 
-With `sandbox.workspace: isolated`, each added project is cloned like the
-main folder (see [isolated-workspace.md](isolated-workspace.md)): its
-repository goes into a Docker volume of its own, mounted at its path, and
-nothing the agent writes there reaches your folder but the commits you
-fetch. So each added folder must be the top of a git repository with a
-commit; `agbox add-project` checks.
+Each added project is cloned like the main folder (see
+[isolated-workspace.md](isolated-workspace.md)): its repository goes into a
+Docker volume of its own, mounted at its path, and nothing the agent writes
+there reaches your folder but the commits you fetch. So each added folder
+must be the top of a git repository with a commit; `agbox add-project`
+checks, and so does every start.
 
 - A start or `agbox sync` takes each project's branches in, following the
   branch checked out in its folder; its `sandbox.copy` comes from its own
@@ -135,10 +133,4 @@ commit; `agbox add-project` checks.
   `agbox fetch` before `agbox remove-project`, or add it back (same folder)
   to reach it again. `agbox reset --all` removes every clone of the sandbox,
   one of a project taken out included.
-- ww's side of an isolated workspace is the main project's alone.
-
-## Not yet
-
-- A folder mounted writable in two running sandboxes (shop's, with billing
-  added, and billing's own) has two agents writing it at once; agbox doesn't
-  warn about it.
+- ww's side of the sandbox is the main project's alone.

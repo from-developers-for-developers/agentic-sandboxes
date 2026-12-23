@@ -3,8 +3,10 @@
 The Claude desktop app's Code tab can run Claude Code on an SSH host. With
 `agbox enable ssh`, a folder's sandbox is such a host: the app works in the
 folder, and the sandbox keeps everything it keeps in a terminal session
-(hidden and replaced files, the outbound list, read-only git hooks and
-config, SSH keys through agbox's filter, agbox's skills).
+(its own clone of the folder's repository, filled before it starts, hidden
+and replaced files, the outbound list, SSH keys through agbox's filter,
+agbox's skills). `agbox stop` fetches the agent's branches, as the end of a
+terminal session does.
 
 ```console
 agbox enable ssh --gateway      # or --app-login; without either it asks

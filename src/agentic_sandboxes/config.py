@@ -212,11 +212,10 @@ sandbox:
   # Other projects this sandbox holds too, each a clone of its own
   # repository at its own path, with every protection this one gets; their
   # branches come out as described in documentation/projects.md. Their own
-  # agbox.yaml,
-  # if any, adds its hidden, replace and copy, and the auth and git.access
-  # of its remotes; nothing else of it is used. Their compose services the
-  # sandbox reaches as NAME-SERVICE, or by the names you give. `agbox
-  # add-project PATH` adds one. E.g.:
+  # agbox.yaml, if any, adds its hidden, replace and copy, and the auth and
+  # git.access of its remotes; nothing else of it is used. Their compose
+  # services the sandbox reaches as NAME-SERVICE, or by the names you give.
+  # `agbox add-project PATH` adds one. E.g.:
   #   projects:
   #     - path: ../billing
   #       services: [api, db]        # billing-api, billing-db
@@ -240,8 +239,8 @@ security:
   # Hidden from the agent: matching files and folders of the clone look
   # empty, and `copy` leaves them out. Without "/" a pattern matches at any
   # depth; with "/" from this folder; a trailing "/" matches folders only.
-  # Letter case counts, as on the clone's disk. Only the working tree is
-  # covered: a file ever committed is in the clone's history.
+  # Letter case counts, as on the clone's disk. Only paths are covered: a
+  # file ever committed is in the clone's history.
   hidden:
 {hidden}
 

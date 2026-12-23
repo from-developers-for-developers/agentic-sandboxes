@@ -21,19 +21,30 @@ authoritative.
 These hold after every change; a change that weakens one says so, in the
 changelog and in [limitations.md](limitations.md):
 
-- The agent sees the folder and nothing else of the host: no home folder, no
-  host credentials, no Docker socket.
-- What `hidden` matches is never readable inside, by the agent or through a
-  mount agbox adds.
+- The agent works in a clone of the folder's repository, in a Docker volume,
+  and sees nothing else of the host: no folder of it mounted (only
+  agbox's read-only files and the rules file), no home folder, no host
+  credentials, no Docker socket. Only commits cross: yours go in as a git
+  bundle, the agent's come out as `agbox/<branch>` refs, every object
+  checked by git; nothing the agent writes reaches the folder, its git
+  config or hooks. Every folder the sandbox clones is the top of a git
+  repository with a commit, or the sandbox does not start.
+- What `hidden` matches is never readable at its path in the clone, by the
+  agent or through a mount agbox adds: the files of the commit checked out
+  where agbox started (found with git, letter case told apart, as on the
+  volume) are covered, and `sandbox.copy` leaves out what `hidden` matches
+  in its entries. A build from your own Dockerfile gets no hidden or
+  replaced path of the folder on this machine either. A file ever committed
+  is in the clone's history: `hidden` covers paths, not history.
 - A project added to the sandbox (`sandbox.projects`) gets every protection
   the main folder gets, worked out from its own folder, and its own
   settings can only add to them; they are approved with the main settings.
-  Every check against "the folder the agent writes" covers each mounted
-  folder. In an isolated workspace each is a clone of its own, whose
-  branches come out only under the main sandbox's prefix.
-- Nothing the agent can write decides what the sandbox may do. Settings files,
-  `.git/hooks` and `.git/config` are read-only inside; the outbound list and
-  the approved settings live on the host; the agent's managed settings are
+  Each is a clone of its own, whose branches come out only under the main
+  sandbox's prefix.
+- Nothing the agent can write decides what the sandbox may do. What it
+  commits (the clone's `agbox.yaml`, `.git/config`, hooks) is read by
+  nothing on the host; the outbound list and the approved settings live on
+  the host; the agent's managed settings are
   generated there too and mounted read-only. The one folder of agbox's
   state the agent writes, its proposal, decides nothing: agbox reads it
   without following links, refuses all but `sandbox.install`,
@@ -55,9 +66,7 @@ changelog and in [limitations.md](limitations.md):
   text it wrote, and only while the file still holds it: agbox.yaml, and
   agbox.local.yaml only when the `compose:` it kept means what the approved
   copy's does (re-run to change some settings, only when every file was
-  approved); never what git would run: with no approved baseline yet,
-  a folder's first start takes what git runs then as yours, as it always
-  has. Repository paths compare as git hosts compare them,
+  approved). Repository paths compare as git hosts compare them,
   case-insensitively and without trailing `.git`, in agbox and the proxy
   alike. A repository whose own remote has an SSH key gets a token at the
   git port only from a route made for another of its own remotes, whose own

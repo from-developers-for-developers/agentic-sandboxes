@@ -1,7 +1,8 @@
 # Working with agbox
 
 This project may run inside [agbox](https://github.com/from-developers-for-developers/agentic-sandboxes):
-a Docker sandbox for coding agents that sees this folder and nothing else.
+a Docker sandbox for coding agents that works in its own clone of this
+repository and sees nothing else.
 The same commands must work in the sandbox and on the host.
 
 ## Telling where you are
@@ -11,8 +12,9 @@ the two really differ; one code path for both is better.
 
 ## What is different inside
 
-- **Only this folder**, at the same absolute path as on the host. Sibling
-  folders, your home folder and tools installed on the host are not there.
+- **Only a clone of this repository**, at the same absolute path as on the
+  host. Sibling folders, your home folder and tools installed on the host
+  are not there.
 - **Some files are hidden**: they read as empty, or a stand-in is shown in
   their place. Secrets are the usual ones.
 - **Linux**, as an unprivileged user with the host user's ids: no root, no
@@ -24,11 +26,10 @@ the two really differ; one code path for both is better.
   resolves the sites it connects to.
 - **A home of its own**: no host configuration, credentials or caches.
 
-## An isolated workspace
+## Working in a clone
 
-`AGBOX_WORKSPACE` says how the sandbox holds the project: `shared` (this
-folder itself, mounted) or `isolated` (a clone of the repository of its own,
-in a Docker volume, at the same path). In an isolated workspace:
+The sandbox holds the project as a clone of the repository of its own, in a
+Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
 
 - **Only commits leave.** Nothing written in the clone reaches the host's
   folder: not files, not git config or hooks. The user fetches the sandbox's

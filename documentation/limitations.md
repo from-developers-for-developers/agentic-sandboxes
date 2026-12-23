@@ -42,7 +42,8 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **Containers it can reach are part of the sandbox.** A container that
   mounts or holds what is hidden from the agent, and that runs code from the
   folder (your app) or reads files on request, can hand it over. agbox warns
-  at start when a reachable container mounts a hidden path. List only what the
+  at start when a reachable container mounts a hidden path or the folder
+  itself, which holds files the clone never gets. List only what the
   agent needs in `sandbox.services`.
 - **Code it writes runs elsewhere later.** Your app container, your browser,
   and tests you run on your machine run the agent's changes with your real
@@ -55,80 +56,39 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   runs as root while the image is built, with the whole internet (and
   with any `sandbox.host_values` it names as `$NAME`): read it before
   agreeing, as you would a command you were about to run. A Dockerfile
-  outside the folder can't be proposed; one in the folder is the agent's
-  and is shown and asked about again before it is built.
-- **The folder is writable.** The agent can change or delete any file in it,
-  including uncommitted work and git history it can rewrite. Commit and push
-  often; git is the recovery path. With `sandbox.workspace: isolated` the
-  folder is not mounted: the agent writes its own clone, and only the commits
-  you fetch reach your repository, as `agbox/<branch>`.
-- **A shared folder is something your machine runs.** Whatever the agent
-  writes in a shared folder may run on your machine later: git's hooks and
-  config (guarded, see below), but also a `Makefile`, `package.json` scripts,
-  `.envrc`, an editor's tasks, or a tool's state such as ww's `.ww`. Review
-  before running anything there, or use an isolated workspace, where these
-  arrive only in commits you choose to check out.
+  outside the folder can't be proposed; one in the folder is shown and
+  asked about again before it is built.
+- **The clone is the agent's.** The agent can change or delete any file in
+  its clone, uncommitted work and history included. Your folder is not
+  mounted: only the commits you fetch reach your repository, as
+  `agbox/<branch>`, and only when you switch to or merge them do its files
+  reach your working tree. Hook managers whose hook code lives in the
+  working tree (husky, pre-commit, lefthook) run what such a commit holds.
 - **A hidden file is hidden from the moment it matches.** A secret file with a
   name no pattern matches is visible: keep secrets in one hidden folder
-  (`secrets/`) and point your app at it. Matches are looked up when the
-  sandbox starts, so a secret file created during a session, or one under
-  installed code (`node_modules`, `vendor`, `.tox`, `.nox`, Python and conda
-  environments, which are not searched), stays visible until the next start;
-  a hidden folder covers files created in it later. A hidden file or folder
-  moved during a session where no pattern covers it, or left unsearched by a
-  `pyvenv.cfg` written beside it, stops the next start
-  (agbox remembers each one's device and inode, out of the sandbox's reach),
-  but only from the second start with this check on, and not when you change
-  `security.hidden` or `security.replace` at the same time (the new settings start a new
-  baseline).
+  (`secrets/`) and point your app at it. Matches are found with git among
+  the files of the commit checked out where you started agbox, when the
+  sandbox starts: a file the agent creates or checks out later at a path no
+  match covered is visible, and one under installed code (`node_modules`,
+  `vendor`, `.tox`, `.nox`, Python and conda environments, which are not
+  searched) stays visible; a hidden folder covers files created in it later.
+  Letter case counts, as on the clone's disk: `.env` doesn't hide a committed
+  `.ENV`. A file git doesn't hold never reaches the clone, except through
+  `sandbox.copy`, which leaves out what `hidden` matches in its entries.
 - **Git history is not hidden.** A hidden file that was ever committed can be
   read from the repository's history (`git show`, `git log -p`) inside the
-  sandbox. Remove it from the history, or keep the repository's `.git`
-  out of reach, before letting the agent in.
-- **On a case-insensitive disk, long secret file names stop the start.** A
-  file can be opened under any spelling of its name there, so agbox covers
-  each one: up to 2048 per file and 8192 in all, each a mount made at every
-  start. A hidden file whose name has more (`auth.json` has 384, `server.key`
-  1152, both covered; `.env.production` 8192: the count doubles with
-  each letter, triples for `s` and `k`, which have a Unicode look-alike) is
-  refused. Keep such files in a hidden folder, or the project on a
-  case-sensitive APFS volume (Disk Utility, "APFS (Case-sensitive)"), where
-  one mount covers a file. Case folds that change a name's length (`ß` for
-  `ss`) and Unicode normalization are not covered. `agbox.yaml` and
-  `agbox.local.yaml` are read-only under their own spelling only: the agent
-  can change them as `AGBOX.YAML`, and agbox then asks you to approve the
-  change before the next start, as for any other change to them. When agbox
-  cannot tell whether the disk ignores case (the check fails for another
-  reason than a missing name, e.g. a permission error), it refuses to start.
-- **Git can run what the agent wrote until you look.** agbox makes every git
-  directory's hooks and config read-only and reports, after each session,
-  new settings or hooks that would run a command; but between the end of a
-  session and your next look, a git-aware shell prompt in a repository the
-  agent created runs its `core.fsmonitor`. Read agbox's warning before you
-  `cd` into the folder's subfolders. Repositories under `node_modules` or
-  `vendor` are not searched. Two things are only reported, not made
-  read-only: `config.worktree` (on a case-insensitive disk it has too many
-  spellings) and a `commondir` file the agent adds to a git directory, the
-  folder's own included (git then reads config and hooks from where it
-  points, so `git status` in the folder itself runs them). The first start
-  with this check takes what git runs then as yours. Hook managers whose
-  hook code lives in the working tree (husky, pre-commit, lefthook) run
-  whatever the agent changed there. None of this applies to an isolated
-  workspace, whose git directory is the clone's own and never this
-  machine's.
-- **Paths of yours in the folder are mounted as they are at start.** agbox
-  refuses a `replace` source or `.git` part in the folder that is a link, but Docker follows links when it mounts, so an agent still running in
-  another sandbox of the same folder could swap one for a link in the moment
-  between that check and the start. A bind mount you add under `compose:` in
-  `agbox.local.yaml` with a source in the folder is not checked at all:
-  mount from outside the folder.
+  sandbox's clone, which holds your branches' whole history. Remove it from
+  the history before letting the agent in.
+- **Mounts you add under `compose:` are yours.** A bind mount in
+  `agbox.local.yaml` is not checked against `hidden`: what it mounts, the
+  agent sees (and with a source in the folder, as it is on your machine).
+  Mount from outside the folder, and nothing secret.
 - **A compose service's build reads its files when it builds.** agbox
   compares a `service:` build's Dockerfile with the approved one just before
   building, but builds from the file on disk, and its context is the
-  folder the service names, hidden files included: an agent running in
-  another sandbox of the same folder could change it in between. A
-  Dockerfile named in `sandbox.image` has neither gap: its approved text is built,
-  without the hidden paths. `docker compose config`, which agbox runs to see
+  folder the service names, hidden files included. A Dockerfile named in
+  `sandbox.image` has neither gap: its approved text is built, without the
+  hidden paths of your folder. `docker compose config`, which agbox runs to see
   what changed, still reads the folder's compose files and `.env`, though
   never a remote `include:` (git or OCI): agbox's own compose calls turn
   those off, so a compose file that includes one fails to load.
@@ -163,17 +123,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   a credential is recorded with its URL when you approve the settings, and
   a new or changed one is asked about, the first start included, showing
   where each URL goes (host/path) before the URL. `agbox init` never pins:
-  the next start asks. Nor does init approve what git would run: in a
-  folder with no approved baseline yet (its first start), that start takes
-  what git runs then as yours, as it always has, so a hook an agent left
-  under the global settings counts as yours from there.
+  the next start asks.
 - **SSH remotes are resolved on your machine at each start.** Every SSH
   remote of the folder, with a credential or not, is resolved with your
   `ssh -G` (an alias's host name, user and port), and the host's lines of
   your `known_hosts` are copied into the sandbox (with strict outbound, for
-  hosts it may reach). An agent that moves `.git` aside and writes remotes
-  can so learn what an alias it guesses resolves to, and which hosts you
-  have connected to.
+  hosts it may reach).
 - **The agent's login can be used while it runs.** By default the login is
   stored in the sandbox, where the agent can read it. With
   `agent.login: host` the token stays out of its reach, but the agent
@@ -188,14 +143,13 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   it can do whatever the token allows: push to any branch, for one. Branch
   protection on the host's side is the check for that. Git LFS and
   submodules on other URLs don't go through the git port. Remotes are read
-  from the folder's git config at each start; the agent can't change that
-  file in the sandbox, but could move the whole `.git` folder aside and
-  write its own: a remote that would get a credential that way is shown and
-  asked about before the next start. A URL that carries a password or a
+  from your repository's git config at each start, which nothing in the
+  sandbox writes; a new or changed remote that gets a credential is shown
+  and asked about before the start. A URL that carries a password or a
   token in its user part (`https://user:secret@…`, or a user name that
   looks like a token: very long, or 16 characters or more mixing letters
-  and digits) is left alone and never shown: no rewrite, no credential, no pin;
-  the secret is in the folder's git config already, readable by the agent.
+  and digits) is left alone and never shown: no rewrite, no credential, no
+  pin, and the clone doesn't get that remote.
 - **A remote without `.git` catches its siblings.** git sends URLs by prefix,
   so a remote written `…/team/app` also takes `…/team/app-docs` where it
   goes: to the git port (which refuses it) or to its SSH key. agbox warns at
@@ -254,10 +208,8 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - A notification on your machine when the sandbox is refused a domain.
 - `agbox check`: warn about secret-looking files that no pattern hides.
 - Added projects (`sandbox.projects`) share one agent and one outbound list:
-  what it reads in one project can steer it in another. Nothing warns when,
-  in shared workspaces, a folder is mounted writable in two running
-  sandboxes at once.
-- An isolated workspace's first start bundles your whole history, and so
+  what it reads in one project can steer it in another.
+- The clone's first start bundles your whole history, and so
   does the start after the clone lost commits it had (`reset --all`, say);
   later starts send only what is new. `agbox fetch` bundles every branch the
   agent made or committed on, however little changed, and the agent's commits
@@ -266,7 +218,8 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   each time. Submodules and Git LFS
   files are not set up in the clone (the agent can fetch them where the
   outbound list allows), your `.git/hooks` are not copied into it, and a
-  hidden path git doesn't hold appears there as an empty file or folder.
+  replaced path git doesn't hold appears there as an empty file. Uncommitted
+  work on your machine doesn't reach the clone: commit it first.
 
 ## Platforms
 

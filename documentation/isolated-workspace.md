@@ -1,23 +1,26 @@
-# An isolated workspace
+# The workspace: a clone of your repository
 
-By default the sandbox mounts the folder itself (`sandbox.workspace: shared`):
-the agent's edits show on your machine as they happen. That also means
-anything it writes there is something your machine may later run: git's
-hooks and config, a `Makefile`, a hook manager's files, a tool's state. agbox
-guards the git part (read-only hooks and config, checks before and after a
-session), but it cannot make a shared folder fully safe.
+Your folder is not mounted into the sandbox at all. The agent works in a
+clone of the repository of its own, and **only commits leave it**, when you
+fetch them. Nothing it writes can become something your machine later runs:
+not git's hooks or config, not a `Makefile`, a hook manager's files or a
+tool's state. If you already work through commits, branches and pull
+requests, this costs you nothing.
 
-With `sandbox.workspace: isolated` the folder is not mounted at all. The
-agent works in a clone of the repository of its own, and **only commits
-leave it**, when you fetch them. If you already work through commits,
-branches and pull requests, this costs you nothing and removes the whole
-class of "the agent left something my machine runs".
+So the folder must be the top of a git repository with at least one commit
+(`git init` and commit first if it isn't), and so must every added project's
+and a folder started with your global settings. What the agent should see,
+commit: uncommitted work isn't in the clone yet.
 
 ```yaml
 sandbox:
-  workspace: isolated
   copy: [config/local.yml]   # files git doesn't hold that the agent needs
 ```
+
+Until 2026-12-23 the folder itself could be mounted instead
+(`sandbox.workspace: shared`); that is gone, and agbox refuses the setting
+with how to move. `sandbox.workspace: isolated` is refused as no longer
+needed: remove the line.
 
 ## How it works
 
@@ -50,10 +53,15 @@ sandbox:
   needs (a local configuration, test data). They are copied in at every
   start, replacing what the agent changed there. Links are not copied, and
   an entry `security.hidden` matches is refused: show a stand-in with
-  `security.replace` instead, which works as in a shared folder.
+  `security.replace` instead. Inside an entry, what `hidden` matches is
+  left out; only the entries are searched, never the whole folder.
+- **Hidden files** are found with git, not by searching your folder: the
+  files of the commit checked out where you started agbox that
+  `security.hidden` matches read as empty in the clone, matched folders
+  look empty, and `security.replace` shows its stand-in. Letter case counts,
+  as on the volume's disk: `.env` doesn't hide `.ENV`.
 - **`AGBOX-RULES.md`** is your machine's, mounted read-only over the
-  clone's, as in a shared folder: the agent can't rewrite the rules its next
-  session reads. A change to them reaches the sandbox once it is in your
+  clone's: the agent can't rewrite the rules its next session reads. A change to them reaches the sandbox once it is in your
   folder (committed or not), never from the agent's own edits.
 - **The git work in the volume** runs in a short-lived helper container of
   the sandbox's image, with no network, every capability dropped but what
@@ -151,9 +159,9 @@ a ww side of its own (`WW_SIDE=agbox:<folder>`):
   reviewed; ww's `branch_sources: ["agbox", "origin"]` (ww/git, in
   `ww.json`) lets ww find the branch as `agbox/<branch>`.
 
-The first isolated start prints the `ww peer add` command to run once. If the
-folder was shared with a sandbox before, run `ww peer isolate` once: it marks
-the runs that were open then as untrusted.
+The first start prints the `ww peer add` command to run once. If the folder
+was mounted into a sandbox before (agbox before 2026-12-23), run
+`ww peer isolate` once: it marks the runs that were open then as untrusted.
 
 ## Added projects
 
@@ -164,10 +172,8 @@ way, and its branches come out in its repository as
 ## What it doesn't change
 
 - **History is the same.** The clone holds your branches' whole history; a
-  secret committed once is readable there, as in a shared folder.
-- **Hidden paths** still read as empty in the clone, for files git holds.
+  secret committed once is readable there, whatever `hidden` says.
 - **Commits you merge are code you run.** Review the agent's branches as you
   would anyone's before running them.
 
-See [limitations.md](limitations.md) for what an isolated workspace does not
-do yet.
+See [limitations.md](limitations.md) for what the workspace does not do yet.

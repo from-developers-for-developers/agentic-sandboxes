@@ -3,10 +3,11 @@
 ## Purpose
 
 agbox turns one settings file, `agbox.yaml`, into a Docker Compose service
-that runs a coding agent in a container which sees one folder and nothing
-else of the machine. Everything it generates is derived from the settings,
+that runs a coding agent in a container which works in its own clone of one
+folder's git repository and sees nothing else of the machine. Everything it generates is derived from the settings,
 regenerated on every start, and never edited by hand; what the agent must not
-change is kept outside its reach, or read-only inside it.
+change is kept outside its reach, or read-only inside it, and only commits
+cross between the clone and your repository.
 
 ## System shape
 
@@ -39,13 +40,10 @@ All under `src/agentic_sandboxes/`:
 | --- | --- |
 | `config.py` | `agbox.yaml`: its template, parsing and validation (`Config`); `agbox.local.yaml`'s own settings (`agent.login`, `agent.mcp`, `auth`, `git`, merged over `agbox.yaml`'s) and its `compose:` section; finding the settings for a folder (its own, a parent's, or the global ones), and the folders agbox keeps state in. |
 | `errors.py` | `AgboxError`, the base of every error reported to the user, and `ConfigError`. |
-| `hidden.py` | Resolving `hidden` patterns (`.gitignore`-like) to the files and folders they match; installed code (node_modules, vendor, Python and conda environments) is not searched. |
+| `hidden.py` | Matching `hidden` patterns (`.gitignore`-like) against a list of paths (`match`: the files of a commit, letter case told apart), or a folder of this machine (`resolve`: a Dockerfile's build context, ignoring case on a disk that does); installed code (node_modules, vendor, Python and conda environments) is not searched. |
 | `selfanalysis.py` | When the agent starts with the agbox-self-analysis skill (`assets/skills/`): on a folder's first start (to propose what is missing), after a proposal was applied (to verify it), and after its settings changed, naming the changes; what was analysed is kept in the folder's state. The agbox-setup skill, which only you start, proposes a fix for what fails; both share `assets/skills/proposal.md`. |
 | `proposal.py` | What the agent proposes for its sandbox: the writable proposal folder in the folder's state, reading it without following links, the allowlist (`install`, `image`, `services`, `domains`, each with a reason), editing `agbox.yaml`'s text with its comments kept (checked: the result means the old settings plus the proposal, nothing else), approving the new text when the old one was approved, and undoing it when the sandbox won't start. `cli/proposals.py` asks you; `cli/sandbox.py` starts the agent again to verify. |
-| `hiddenguard.py` | Hidden files stay hidden when moved: the device and inode of everything covered, kept in the approval store per folder; one moved where nothing covers it stops the next start. |
-| `gitguard.py` | Git that runs only what you approved: every git directory in the folder, the hooks and config to mount read-only, the settings and hooks that run commands, compared with the approved list before a start and after a session. |
-| `workspace.py` | An isolated workspace (`sandbox.workspace: isolated`): the clone's volume, what goes into it (a bundle of your branches and tags, your remotes, the branch checked out where agbox started, `sandbox.copy`), what comes out (`agbox fetch`: a bundle fetched as `refs/remotes/agbox/*`, read without following links, size-capped, objects checked), and ww's side for the sandbox (its state and task-card folders, `WW_SIDE`). The git work in the volume is `assets/workspace.sh`, run by `cli/workspace.py` in a helper container with no network. |
-| `spellings.py` | On a case-insensitive disk: whether a folder is one, and every spelling of a covered file's name (case and Unicode folds), capped. |
+| `workspace.py` | The sandbox's workspace, a clone of each folder's repository: the check that a folder is one (`check_repository`), the clone's volume, what it hides (`covered`: the files of the commit checked out, from `git ls-tree`, that `hidden` matches, and `replace`), what goes into it (a bundle of your branches and tags, your remotes, the branch checked out where agbox started, `sandbox.copy`), what comes out (`agbox fetch`: a bundle fetched as `refs/remotes/agbox/*`, read without following links, size-capped, objects checked), and ww's side for the sandbox (its state and task-card folders, `WW_SIDE`). The git work in the volume is `assets/workspace.sh`, run by `cli/workspace.py` in a helper container with no network. |
 | `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings and MCP servers (mounted, not in the image), the git identity. |
 | `docker.py` | Talking to Docker: the base image (including `sandbox.image: service:…`), networks, the services network, running containers, exposure warnings, and Docker Desktop's (file sharing that holds your home folder, an old build). |
 | `approval.py` | Approved copies of the settings, and the prompt when they changed; `approved_override` hands compose the approved `agbox.local.yaml`'s `compose:` alone (`compose.yaml` in the store); `risks` names what that `compose:` takes away (`privileged`, `cap_add`, a Docker socket, host namespaces, compose's `!reset` of `cap_drop`, …) before asking; `shown` prints text the agent may have written with its control characters as visible codes. |
@@ -71,12 +69,10 @@ All under `src/agentic_sandboxes/`:
 
 1. Finds the settings for the folder and loads them; refuses settings it does
    not know.
-2. Checks they are approved: the same as the copy kept in
-   `~/.config/agbox/approved/`, or confirmed by the user now. Then checks
-   what git in the folder would run on the host (settings that run commands,
-   hooks, `commondir` files, in every git directory) against the list
-   approved with them, and asks about anything new (`gitguard.check`).
-   Then checks what the base image is built from against the approved copy
+2. Checks every folder it clones is the top of a git repository with a
+   commit (`workspace.check_repositories`). Checks the settings are
+   approved: the same as the copy kept in `~/.config/agbox/approved/`, or
+   confirmed by the user now. Then checks what the base image is built from against the approved copy
    (`buildguard.check`); a Dockerfile is built from that copy, with the
    hidden paths left out of its context, and a compose service from its
    approved `image` and `build` alone.
@@ -85,19 +81,20 @@ All under `src/agentic_sandboxes/`:
    the hash, or `IMAGE_FORMAT`, differs from the image's labels, and says why.
 4. Publishes the effective outbound list.
 5. Connects the listed services to the sandbox's private network.
-6. Writes the compose file again, so newly matching hidden paths are covered,
-   and the agent's managed settings and MCP servers, which the sandbox mounts read-only (a
-   change needs no rebuild), and warns about reachable containers that mount a hidden path,
+6. Writes the compose file again, so the hidden paths of the commit checked
+   out now are covered (`workspace.sandbox_covered`), and the agent's
+   managed settings and MCP servers, which the sandbox mounts read-only (a
+   change needs no rebuild), and warns about reachable containers that mount a hidden path
+   or the folder itself,
    and about a Docker Desktop that shares your home folder with its VM or is
    more than 6 months old.
    With `agent.login: host`, it loads the stored token (none: the
    start is refused) and writes it to the state folder for the mount.
-7. With `sandbox.workspace: isolated`, makes or brings up to date the
-   agent's clone in its volume (`cli.workspace.fill`): a helper container
-   with no network takes your branches in and follows your branch; the
-   compose file then mounts the volume at the folder's path instead of the
-   folder, and none of the folder's git directories or settings files
-   (but `AGBOX-RULES.md`, read-only over the clone's).
+7. Makes or brings up to date the agent's clone of each folder in its
+   volume (`cli.workspace.fill`): a helper container with no network takes
+   your branches in and follows your branch. The compose file mounts each
+   volume at its folder's path; nothing of the folders is mounted but
+   `AGBOX-RULES.md`, read-only over the clone's.
 8. Runs the container. Its entrypoint starts as root, sets the firewall rules
    (host, the gateway of every network joined, as agbox read them on the host
    (`AGBOX_GATEWAYS`), and the local network blocked; with `security.outbound: strict`,
@@ -113,9 +110,8 @@ All under `src/agentic_sandboxes/`:
    (signal 29, which Compose can forward from macOS's SIGINFO), passes on
    `docker stop` (TERM) and a closed terminal (HUP), and exits with the
    agent's status.
-9. When the session ends (also after `agbox bash`), reports what git in the
-   folder would now run that you have not approved (`gitguard.report`), with
-   an isolated workspace fetches its branches as `agbox/<branch>`
+9. When the session ends (also after `agbox bash`, and `agbox stop` of the
+   SSH apps' sandbox), fetches its branches as `agbox/<branch>`
    (`cli.workspace.after_session`; a failure only warns), and
    removes the token's copy from the state folder once no sandbox of the
    folder runs.
@@ -147,31 +143,34 @@ on every start:
 | Where | What | Who may change it |
 | --- | --- | --- |
 | `~/.config/agbox/agbox.yaml` | Global settings | You (`agbox init --global`) |
-| `~/.config/agbox/approved/<hash>/` | The settings you approved, per settings folder, what git in the folder may run (`git.json`), what the base image is built from (`build.json`), and the approved `compose:` as compose reads it (`compose.yaml`) | `agbox approve`, or a confirmed prompt |
+| `~/.config/agbox/approved/<hash>/` | The settings you approved, per settings folder, what the base image is built from (`build.json`), and the approved `compose:` as compose reads it (`compose.yaml`) | `agbox approve`, or a confirmed prompt |
 | `~/.config/agbox/domains/` | Outbound changes, global and per folder | `agbox allow` / `agbox deny` |
 | `~/.config/agbox/outbound/<hash>/domains` | The effective list, mounted read-only into the sandbox | agbox, at every change and start |
 | Docker volume `agbox-<folder>-<hash>_<agent>-home` (global: `agbox-global-<agent>-home`) | The agent's login and settings | The agent |
+| Docker volume `agbox-<folder>-<hash>_workspace` (an added project's: `…_workspace-<its folder>-<hash>`) | The agent's clone | The agent; your commits come in through the helper |
 
 `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move these, as usual.
 
 ## Design decisions
 
-- **Same path inside as outside.** The folder is mounted at its host path, so
-  absolute paths, sibling folders and git worktree links resolve the same.
+- **A clone, not the folder.** The agent works in a clone of the folder's
+  repository in a Docker volume; only commits cross, as git bundles, so
+  nothing it writes becomes something your machine runs.
+- **Same path inside as outside.** The clone is mounted at the folder's host
+  path, so absolute paths and sibling folders resolve the same.
 - **Hiding by mounting over.** A hidden file is an empty read-only file
-  mounted over the real one; a hidden folder an in-memory one. The real files
-  are never touched, and the patterns are matched again at each start.
-- **Nothing the agent can widen lives in its folder unprotected.** The
-  settings files and the hooks and config of every git directory in the
-  folder are mounted read-only, and what git would run is checked after each
-  session and before the next start; the
+  mounted over the clone's; a hidden folder an in-memory one. Which ones is
+  found with git from the commit checked out, at each start: no walk of
+  your folder.
+- **Nothing the agent can widen lives within its reach.** Your folder, its
+  settings files and git directories are not mounted; the
   outbound list, the approved settings and the generated files live on the
   host, outside the folder; the agent's managed settings are generated there
   and mounted read-only; the firewall is set before privileges are dropped.
   The one folder of state the agent writes, its proposal, decides nothing
   until you agree to it on the host.
-- **Nothing in the folder steers the host.** Paths agbox mounts from the
-  folder are refused when they are symbolic links; compose runs with the
+- **Nothing in the folder steers the host.** A `replace` source in the
+  folder is refused when it is a symbolic link; compose runs with the
   approved settings copies and without the folder's `.env`; `host_values`
   commands run outside the folder; the base image is built only from approved
   inputs, and `services:` reaches the approved compose project.

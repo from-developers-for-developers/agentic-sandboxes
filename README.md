@@ -1,14 +1,17 @@
 # agentic-sandboxes
 
 `agentic-sandboxes` (command: `agbox`) runs a coding agent in a Docker
-sandbox that sees one folder and nothing else of your machine. It works for
-any folder, and fits next to an existing Docker Compose setup. Today it
+sandbox that works in its own clone of one git repository and sees nothing
+else of your machine. Only its commits come out, when you fetch them. It
+fits next to an existing Docker Compose setup. Today it
 supports **Claude Code**; it is built so other agents can follow.
 
 What it protects:
 
-- **Your machine**: the agent sees the folder only, not your home folder,
-  your SSH keys or your other projects, and can't become root.
+- **Your machine**: the agent works in a clone of the folder's repository,
+  not the folder itself, and sees nothing else: not your home folder, your
+  SSH keys or your other projects. Nothing it writes reaches your folder
+  but the commits you fetch, and it can't become root.
 - **The secrets in the folder**: `.env`, keys and other files you hide look
   empty inside; your git credentials and the agent's login can stay on your
   machine, used for the agent but never handed to it.
@@ -34,7 +37,7 @@ or Linux.
 
 ```console
 pipx install agentic-sandboxes
-cd ~/Projects/shop
+cd ~/Projects/shop            # the top of a git repository, with a commit
 agbox
 ```
 
@@ -92,8 +95,8 @@ holds, and list the secrets still readable in it (by place, never value).
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the login and approvals. |
-| `agbox fetch` | With `sandbox.workspace: isolated`: the sandbox's branches, as `agbox/<branch>` here. |
-| `agbox sync` | With `sandbox.workspace: isolated`: your commits and `sandbox.copy` into the sandbox's clone now. |
+| `agbox fetch` | The sandbox's branches, as `agbox/<branch>` here. |
+| `agbox sync` | Your commits and `sandbox.copy` into the sandbox's clone now. |
 | `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
 | `agbox -v` | Say what a slow start is doing: each step with its time, and the docker commands (also `AGBOX_VERBOSE=1`). |
 
@@ -145,7 +148,7 @@ remotes, SSH keys and tokens in
 
 - **What the agent can do with what you give it**: it can push to a
   repository its credential opens, send what it reads to an allowed domain,
-  and change any file in the folder. Review its work before you run it.
+  and commit anything in its clone. Review its work before you run it.
 - **The services and networks you let it reach**: whatever they hold, the
   agent can read and change.
 - **Docker itself**: the sandbox is a container, not a virtual machine; a
