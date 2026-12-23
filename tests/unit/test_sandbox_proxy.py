@@ -299,7 +299,7 @@ def _query(name: str, flags: int = 0x0100, questions: int = 1) -> bytes:
 
 
 @pytest.mark.parametrize(
-    ("name", "host_access", "allowed"),
+    ("name", "host_names", "allowed"),
     [
         ("mysql", False, True),
         ("app-db_1", False, True),
@@ -315,16 +315,16 @@ def _query(name: str, flags: int = 0x0100, questions: int = 1) -> bytes:
     ],
 )
 def test_only_service_names_are_looked_up(
-    name: str, host_access: bool, allowed: bool
+    name: str, host_names: bool, allowed: bool
 ) -> None:
-    assert sandbox_proxy.dns_allowed(name.lower(), host_access) is allowed
+    assert sandbox_proxy.dns_allowed(name.lower(), host_names) is allowed
 
 
 def test_a_refused_lookup_gets_no_such_name() -> None:
     query = _query("secret.attacker.example")
     question = sandbox_proxy.dns_question(query)
     assert question == ("secret.attacker.example", len(query))
-    answer = sandbox_proxy.Dns("192.0.2.1", host_access=False).answer(query, tcp=False)
+    answer = sandbox_proxy.Dns("192.0.2.1", host_names=False).answer(query, tcp=False)
     assert answer is not None
     assert answer[:2] == b"\x12\x34"  # the query's id
     flags = int.from_bytes(answer[2:4], "big")
@@ -348,7 +348,7 @@ def test_a_refused_lookup_gets_no_such_name() -> None:
 def test_anything_but_a_plain_query_is_dropped(message: bytes) -> None:
     assert sandbox_proxy.dns_question(message) is None
     assert (
-        sandbox_proxy.Dns("192.0.2.1", host_access=False).answer(message, tcp=False)
+        sandbox_proxy.Dns("192.0.2.1", host_names=False).answer(message, tcp=False)
         is None
     )
 

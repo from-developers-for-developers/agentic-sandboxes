@@ -53,12 +53,24 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "memory",
         "mounts",
     ),
-    "security": ("outbound", "host_access", "hidden", "replace"),
+    "security": (
+        "outbound",
+        "host_access",  # gone: refused with how to move on (GONE)
+        "host_ports",
+        "hidden",
+        "replace",
+    ),
 }
 KEYS = (*GROUPS, "auth", "git")
 # Settings agbox no longer has, still known so that the message says how to
-# move on (_workspace_gone, _login_gone, _network_gone), not "unknown".
-GONE = ("sandbox.workspace", "agent.login", "sandbox.network")
+# move on (_workspace_gone, _login_gone, _network_gone, _host_access_gone),
+# not "unknown".
+GONE = (
+    "sandbox.workspace",
+    "agent.login",
+    "sandbox.network",
+    "security.host_access",
+)
 # What agbox.local.yaml holds: your own settings, which win over
 # agbox.yaml's, and this machine's (MACHINE), which only it holds.
 MACHINE = ("sandbox.memory", "sandbox.mounts")
@@ -80,7 +92,7 @@ MOVED = {
     "network": "sandbox.services (joining a whole network is gone)",
     "host_values": "sandbox.host_values",
     "outbound": "security.outbound",
-    "host_access": "security.host_access",
+    "host_access": "security.host_ports",
     "hidden": "security.hidden",
     "replace": "security.replace",
 }
@@ -254,9 +266,11 @@ security:
   #   open: the whole internet.
   outbound: {outbound}
 
-  # Let the sandbox reach this machine (host.docker.internal, published
-  # ports) and the local network.
-  host_access: {host_access}
+  # TCP ports of this machine the sandbox may reach, at host.docker.internal
+  # (e.g. a database you run here, not in a compose service): those alone.
+  # The rest of this machine and the local network stay closed. E.g.:
+  #   host_ports: [5432, 6379]
+  host_ports: {host_ports}
 
   # Hidden from the agent: matching files and folders of the clone look
   # empty, and `copy` leaves them out. Without "/" a pattern matches at any
@@ -427,7 +441,9 @@ class Config:
     default_agent: str
     image: str | None = None
     services: list[str] = field(default_factory=list)
-    host_access: bool = False
+    # security.host_ports: the TCP ports of this machine the sandbox reaches
+    # (at host.docker.internal), sorted; nothing else of it.
+    host_ports: list[int] = field(default_factory=list)
     outbound: str = "strict"
     # Credentials by name: the folder's own and your global settings'.
     auth: dict[str, Auth] = field(default_factory=dict)
@@ -1119,6 +1135,7 @@ def load(
     services = _str_list(data, "sandbox.services", path)
     _workspace_gone(data, path)
     _network_gone(data, path)
+    _host_access_gone(data, path)
     # An added project's own `projects:` is never followed: only the main
     # project's list counts, so two projects that add each other just work.
     projects = [] if added else _projects(data, path, root, is_global, hidden, services)
@@ -1131,7 +1148,7 @@ def load(
         default_agent=default,
         image=_opt_str(data, "sandbox.image", path),
         services=services,
-        host_access=_bool(data, "security.host_access", path),
+        host_ports=_host_ports(data, path),
         outbound=_choice(data, "security.outbound", ("strict", "open"), path),
         auth=auth,
         git_identity=identity,
@@ -1428,7 +1445,7 @@ def render(
     agent_settings: dict[str, Any] | None = None,
     agent_mcp: dict[str, Any] | None = None,
     env: dict[str, str] | None = None,
-    host_access: bool = False,
+    host_ports: list[int] | None = None,
     self_analysis: bool = True,
     copy: list[str] | None = None,
     projects: list[Any] | None = None,
@@ -1456,7 +1473,7 @@ def render(
             if hidden
             else "    []",
             outbound=outbound,
-            host_access="true" if host_access else "false",
+            host_ports="[" + ", ".join(str(p) for p in host_ports or []) + "]",
             replace=_block(replace or {}, 4, "{}"),
             personal="" if shared else _personal(git_identity, auth, access),
         )
@@ -2339,6 +2356,47 @@ def _network_gone(data: dict[str, Any], path: Path) -> None:
             "`sandbox.services`: the compose services of this folder the agent "
             "may reach by name (`sandbox.projects` for another project's)"
         )
+
+
+def _host_access_gone(data: dict[str, Any], path: Path) -> None:
+    """`security.host_access`, refused: `security.host_ports` lists the
+    ports of this machine the sandbox reaches, nothing else of it."""
+    if "security.host_access" not in data:
+        return
+    if data["security.host_access"] is True:
+        raise ConfigError(
+            f"{path}: `security.host_access: true` is gone: it opened this "
+            "machine and the local network. Write the ports of this machine "
+            "the sandbox may reach instead (at host.docker.internal), e.g. a "
+            "database you run here:\n  security:\n    host_ports: [5432]"
+        )
+    raise ConfigError(
+        f"{path}: `security.host_access` is no longer needed: the sandbox "
+        "never reaches this machine or the local network but the ports "
+        "`security.host_ports` lists; remove the line"
+    )
+
+
+MAX_PORT = 65535
+
+
+def _host_ports(data: dict[str, Any], path: Path) -> list[int]:
+    """security.host_ports: TCP port numbers, each once, sorted."""
+    value = data.get("security.host_ports")
+    if value is None:
+        return []
+    ports = value if isinstance(value, list) else [value]
+    for port in ports:
+        if (
+            isinstance(port, bool)
+            or not isinstance(port, int)
+            or not 0 < port <= MAX_PORT
+        ):
+            raise ConfigError(
+                f"{path}: `security.host_ports`: {port!r} is not a port: a list "
+                "of numbers from 1 to 65535, e.g. [5432, 6379]"
+            )
+    return sorted(set(ports))
 
 
 def _choice(

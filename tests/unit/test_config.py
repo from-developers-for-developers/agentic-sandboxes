@@ -59,11 +59,33 @@ def test_replace_is_read_from_config(root: Path) -> None:
     assert cfg.load(root).replace == {".env": ".env.agbox"}
 
 
-def test_services_and_host_access_are_read_from_config(root: Path) -> None:
+def test_services_and_host_ports_are_read_from_config(root: Path) -> None:
     edit_config(root, "services: []", "services: [mysql, redis]")
-    edit_config(root, "host_access: false", "host_access: true")
+    edit_config(root, "host_ports: []", "host_ports: [6379, 5432, 5432]")
     config = cfg.load(root)
-    assert (config.services, config.host_access) == (["mysql", "redis"], True)
+    assert (config.services, config.host_ports) == (["mysql", "redis"], [5432, 6379])
+
+
+@pytest.mark.parametrize("value", ["[0]", "[65536]", "['5432']", "[true]", "[1.5]"])
+def test_host_ports_are_port_numbers(root: Path, value: str) -> None:
+    edit_config(root, "host_ports: []", f"host_ports: {value}")
+    with pytest.raises(cfg.ConfigError, match="security.host_ports"):
+        cfg.load(root)
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("true", "(?s)`security.host_access: true` is gone.*host_ports: \\[5432\\]"),
+        ("false", "`security.host_access` is no longer needed"),
+    ],
+)
+def test_host_access_is_refused_saying_how_to_list_ports(
+    root: Path, value: str, message: str
+) -> None:
+    edit_config(root, "host_ports: []", f"host_access: {value}")
+    with pytest.raises(cfg.ConfigError, match=message):
+        cfg.load(root)
 
 
 def test_outbound_must_be_strict_or_open(root: Path) -> None:

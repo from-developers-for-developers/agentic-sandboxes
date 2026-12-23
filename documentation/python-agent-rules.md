@@ -97,6 +97,10 @@ changelog and in [limitations.md](limitations.md):
   instruction files) are never written through a link: one there, dangling
   or not, is refused, and files are opened with O_NOFOLLOW (new ones with
   O_EXCL).
+- The sandbox never reaches this machine or the local network but the TCP
+  ports `security.host_ports` lists, on this machine's addresses alone (the
+  firewall opens each before refusing the address; the proxy refuses this
+  machine always); no setting opens more.
 - Firewall rules and the proxy are in place before the agent runs, and the
   agent cannot change them: it runs unprivileged, with no capabilities and
   `no-new-privileges`; root, while setting up, has only the capabilities that

@@ -50,7 +50,7 @@ HOME = "/home/agent"
 # Private key files of `auth` entries, one per key number.
 SSH_KEYS_TARGET = "/run/agbox/ssh_keys"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "8"
+IMAGE_FORMAT = "9"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
 SSH_AGENT_PY = (Path(__file__).with_name("sandbox_ssh_agent.py")).read_text(
     encoding="utf-8"
@@ -89,6 +89,8 @@ API_TOKENS_TARGET = "/run/agbox-credential/api"
 # The proxy's DNS responder (sandbox_proxy.DNS_LISTEN).
 DNS_PORT = 3053
 PIDS_LIMIT = 4096
+# This machine as the sandbox names it (security.host_ports).
+HOST_NAME = "host.docker.internal"
 # The share of Docker's memory the sandbox may use, so a runaway build can't
 # starve Docker's VM (or a Linux host) and the services beside it.
 MEMORY_SHARE = 0.75
@@ -666,7 +668,9 @@ def compose_yaml(
             if agent.skills_dir
             else {}
         ),
-        "AGBOX_HOST_ACCESS": "1" if config.host_access else "0",
+        # security.host_ports: the firewall lets the agent reach these TCP
+        # ports of this machine, and nothing else of it (entrypoint.sh).
+        "AGBOX_HOST_PORTS": " ".join(map(str, config.host_ports)),
         # Always isolated: only commits reach the host (documentation/AGBOX.md).
         "AGBOX_WORKSPACE": "isolated",
         # sandbox.projects: NAME=PATH per added project, one a line.
@@ -681,7 +685,7 @@ def compose_yaml(
         ),
         "AGBOX_OUTBOUND": config.outbound,
         # The gateways of the networks joined (the host's way in), blocked
-        # unless host_access: the sandbox sees only its default route's.
+        # but for host_ports: the sandbox sees only its default route's.
         "AGBOX_GATEWAYS": " ".join(gateways or []),
     }
     credential = agent.credential
@@ -806,7 +810,17 @@ def compose_yaml(
     if config.outbound == "strict":
         # Set on the container, so `agbox bash` sessions get them too.
         proxy = f"http://127.0.0.1:{PROXY_PORT}"
-        no_proxy = ",".join(["localhost", "127.0.0.1", "::1", *config.service_names])
+        no_proxy = ",".join(
+            [
+                "localhost",
+                "127.0.0.1",
+                "::1",
+                *config.service_names,
+                # Reached directly, at the ports the firewall opens: the proxy
+                # refuses this machine.
+                *([HOST_NAME] if config.host_ports else []),
+            ]
+        )
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
             environment[name] = proxy
         environment["NO_PROXY"] = environment["no_proxy"] = no_proxy
@@ -818,6 +832,9 @@ def compose_yaml(
                 "read_only": True,
             }
         )
+    if config.host_ports:
+        # This machine's name on Linux too (Docker Desktop has it already).
+        service["extra_hosts"] = [f"{HOST_NAME}:host-gateway"]
     if config.memory:
         service["mem_limit"] = config.memory  # sandbox.memory, as you set it
     elif memory:
@@ -840,12 +857,9 @@ def compose_yaml(
 
 
 def capabilities(config: Config) -> list[str]:
-    """What root needs while the entrypoint sets this sandbox up."""
-    needed = list(START_CAPABILITIES)
-    if not config.host_access or config.outbound == "strict":
-        needed += FIREWALL_CAPABILITIES
-    needed += FILE_CAPABILITIES  # the session socket's relay, at least
-    return needed
+    """What root needs while the entrypoint sets this sandbox up: the
+    firewall is always set up."""
+    return [*START_CAPABILITIES, *FIREWALL_CAPABILITIES, *FILE_CAPABILITIES]
 
 
 def terminal_environment() -> dict[str, str]:

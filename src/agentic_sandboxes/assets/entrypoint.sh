@@ -39,11 +39,32 @@ blocked_ips() {
   ip -"$1" route | awk '/ via /{print $3}'
 }
 
+# security.host_ports, each a TCP port number (1-65535); false for anything
+# else, and the sandbox doesn't start.
+host_ports_valid() {
+  for port in ${AGBOX_HOST_PORTS:-}; do
+    case $port in
+      '' | *[!0-9]*) return 1 ;;
+    esac
+    [ "${#port}" -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || return 1
+  done
+}
+
+# The TCP ports of security.host_ports on one address of this machine:
+# allowed ($1 the command, $2 the chain, $3 the address).
+open_host_ports() {
+  for port in ${AGBOX_HOST_PORTS:-}; do
+    $1 -A "$2" -d "$3" -p tcp --dport "$port" -j RETURN
+  done
+}
+
 block_local() {
   iptables -N AGBOX 2>/dev/null || iptables -F AGBOX
   iptables -C OUTPUT -j AGBOX 2>/dev/null || iptables -I OUTPUT -j AGBOX
-  # The host machine and every gateway: always blocked.
+  # The host machine and every gateway: blocked, but for the ports of
+  # security.host_ports over TCP.
   for ip in $(blocked_ips 4 | sort -u); do
+    open_host_ports iptables AGBOX "$ip"
     iptables -A AGBOX -d "$ip" -j REJECT
   done
   # The sandbox's own networks (the services it may reach): allowed.
@@ -64,6 +85,7 @@ block_local() {
     ip6tables -C OUTPUT -j AGBOX 2>/dev/null || ip6tables -I OUTPUT -j AGBOX
     if has_global_ipv6; then
       for ip in $(blocked_ips 6 | sort -u); do
+        open_host_ports ip6tables AGBOX "$ip"
         ip6tables -A AGBOX -d "$ip" -j REJECT
       done
       for net in $(ip -o -6 addr show scope global | awk '{print $4}'); do
@@ -80,18 +102,17 @@ block_local() {
 }
 
 # Strict outbound: the proxy runs as its own user, and only that user may
-# connect beyond the sandbox's own networks (and, with host access, the host
-# and local network). It also answers everyone else's DNS lookups, for
-# service names only (see agbox-proxy).
+# connect beyond the sandbox's own networks (and the ports of
+# security.host_ports on this machine). It also answers everyone else's DNS
+# lookups, for service names only (see agbox-proxy).
 start_proxy() {
   mkdir -p /run/agbox-proxy
   # chmod while root owns it: root has CHOWN but not FOWNER.
   chmod 700 /run/agbox-proxy
   chown -R agbox-proxy:agbox-proxy /run/agbox-proxy
-  blocked=""
-  if [ "${AGBOX_HOST_ACCESS:-0}" != 1 ]; then
-    blocked="$( (blocked_ips 4; has_ipv6 && blocked_ips 6) | sort -u | tr '\n' ' ')"
-  fi
+  # This machine, never reached through the proxy (host_ports are reached
+  # directly).
+  blocked="$( (blocked_ips 4; has_ipv6 && blocked_ips 6) | sort -u | tr '\n' ' ')"
   AGBOX_LOCAL_NETS="$(ip -o addr show scope global | awk '{print $4}' | tr '\n' ' ')" \
     AGBOX_BLOCKED_IPS="$blocked" \
     setpriv --reuid=agbox-proxy --regid=agbox-proxy --clear-groups \
@@ -195,16 +216,10 @@ only_through_proxy() {
     for net in $(ip -o -$family addr show scope global | awk '{print $4}'); do
       $cmd -A AGBOX_OUT -d "$net" -j RETURN
     done
-    if [ "${AGBOX_HOST_ACCESS:-0}" = 1 ]; then
-      if [ $family = 4 ]; then
-        nets=$LOCAL_V4
-      else
-        nets=$LOCAL_V6
-      fi
-      for net in $nets; do
-        $cmd -A AGBOX_OUT -d "$net" -j RETURN
-      done
-    fi
+    # security.host_ports: reached directly, the proxy refusing this machine.
+    for ip in $(blocked_ips $family | sort -u); do
+      open_host_ports $cmd AGBOX_OUT "$ip"
+    done
     $cmd -A AGBOX_OUT -j REJECT
   done
   # Every DNS query but the proxy's goes to the proxy, before Docker's own
@@ -273,9 +288,14 @@ if [ "$(id -u)" = 0 ]; then
   if [ -n "${AGBOX_SSH_KNOWN_HOSTS:-}" ]; then
     add_known_hosts
   fi
+  if ! host_ports_valid; then
+    echo "agbox: security.host_ports must be TCP port numbers; not starting" >&2
+    exit 1
+  fi
   trap 'echo "agbox: could not set up the sandbox network; not starting (if the image is old or its base lacks iptables, rebuild it: agbox install)" >&2' EXIT
-  if [ "${AGBOX_HOST_ACCESS:-0}" != 1 ]; then
-    block_local
+  block_local
+  if [ -n "${AGBOX_HOST_PORTS:-}" ] && [ -z "$(blocked_ips 4)" ]; then
+    echo "agbox: warning: security.host_ports: this machine's address was not found; none of its ports is reachable" >&2
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
     || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ]; then

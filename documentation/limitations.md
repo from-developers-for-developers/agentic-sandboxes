@@ -25,14 +25,14 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   speaks first or the traffic needn't be TLS, so the connection is let through
   to the allowed domain without looking at it.
 - **A Linux host's own addresses are reachable** where they are not in a
-  local range: the gateways, `host.docker.internal` and the local ranges are
-  blocked, but a Linux host's public address is the internet as far as the
+  local range: the gateways, `host.docker.internal` (but the ports of
+  `security.host_ports`) and the local ranges are blocked, but a Linux host's public address is the internet as far as the
   sandbox can tell. With `security.outbound: strict` the proxy still decides where it
   may connect; with `security.outbound: open` a service listening on that address can
   be reached.
 - **DNS lookups are filtered only with `security.outbound: strict`.** There, the
   sandbox resolves only one-label names (its services and containers) and,
-  with `security.host_access`, `host.docker.internal`; the proxy resolves the domains
+  with `security.host_ports`, `host.docker.internal`; the proxy resolves the domains
   it connects to. A program that looks a name up itself instead of using the
   proxy finds nothing. Those one-label lookups still go to Docker's DNS, and
   one it doesn't know may be passed on to your network's DNS server, though

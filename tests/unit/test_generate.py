@@ -107,7 +107,8 @@ def test_blocks_host_by_default_and_never_gains_privileges(root: Path) -> None:
     assert service["pids_limit"] == generate.PIDS_LIMIT == 4096
     assert service["cap_drop"] == ["ALL"]
     assert "NET_ADMIN" in service["cap_add"]
-    assert service["environment"]["AGBOX_HOST_ACCESS"] == "0"
+    assert service["environment"]["AGBOX_HOST_PORTS"] == ""
+    assert "extra_hosts" not in service
     # Scripts tell the sandbox from the host by it (documentation/AGBOX.md).
     assert service["environment"]["AGBOX"] == "1"
 
@@ -181,16 +182,18 @@ def test_the_proposal_folder_is_the_one_writable_mount_of_agboxs_state(
     assert proposal.FOLDER_NAME in ignored
 
 
-def test_host_access_skips_the_block(root: Path) -> None:
-    _, doc = compose(root, host_access=True, outbound="open")
+@pytest.mark.parametrize("outbound", ["strict", "open"])
+def test_host_ports_open_those_ports_alone_through_the_firewall(
+    root: Path, outbound: str
+) -> None:
+    _, doc = compose(root, host_ports=[5432, 6379], outbound=outbound)
     service = doc["services"]["claude"]
-    # Only switching to the agent user: no firewall, no proxy.
-    assert service["cap_drop"] == ["ALL"]
-    # And the session socket's relay.
-    assert service["cap_add"] == ["SETUID", "SETGID", "SETPCAP", "CHOWN"] + [
-        "DAC_OVERRIDE"
-    ]
-    assert service["environment"]["AGBOX_HOST_ACCESS"] == "1"
+    environment = service["environment"]
+    assert environment["AGBOX_HOST_PORTS"] == "5432 6379"
+    assert "NET_ADMIN" in service["cap_add"]  # the firewall is always set up
+    assert service["extra_hosts"] == ["host.docker.internal:host-gateway"]
+    if outbound == "strict":  # reached directly: the proxy refuses this machine
+        assert "host.docker.internal" in environment["NO_PROXY"].split(",")
 
 
 @pytest.mark.parametrize(
@@ -207,8 +210,9 @@ def test_host_access_skips_the_block(root: Path) -> None:
             | {"DAC_OVERRIDE"},
         ),
         (
-            {"outbound": "open", "host_access": True},
-            {"SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE"},
+            {"outbound": "open", "host_ports": [5432]},
+            {"SETUID", "SETGID", "SETPCAP", "NET_ADMIN", "NET_RAW", "CHOWN"}
+            | {"DAC_OVERRIDE"},
         ),
     ],
 )

@@ -74,8 +74,8 @@ is proposed and applied.
    what to fix, not DNS.
 5. **Services.** Databases, caches and other services the project's settings
    point to: are they reachable by name (`getent hosts <name>`, then the
-   port)? The host and the local network are blocked unless
-   `AGBOX_HOST_ACCESS` is `1`.
+   port)? The host is blocked but for the TCP ports `AGBOX_HOST_PORTS` lists
+   (at `host.docker.internal`); the local network always is.
 6. **Files it needs to run.** Settings files that read as empty are hidden by
    agbox: name the ones the project needs, never try to get around it. A
    stand-in with local values (`security.replace`) is the usual answer.
@@ -115,8 +115,10 @@ setting does:
   `install` as `$NAME` (e.g. `NODE_VERSION: node --version`, to match the
   host). Only the user can add these.
 - `sandbox.services`: the project's compose services to reach by name.
-- `security.host_access: true`: reach the host and the local network
-  (weakens the sandbox; say so).
+- `security.host_ports: [5432]`: TCP ports of the host the sandbox may reach
+  at `host.docker.internal` (a service the user runs on the host, not in
+  compose); nothing else of the host or the local network (opens a way to
+  that service; say so).
 - `security.replace`: show a file in place of a hidden one, e.g.
   `.env: .env.agbox`.
 - Domains: on the outbound list, on the user's machine (`agbox allow

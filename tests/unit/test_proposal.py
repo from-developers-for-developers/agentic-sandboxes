@@ -53,7 +53,7 @@ domains: [{{name: "https://Repo.Packagist.org/x", why: composer}}]
     "text",
     [
         "host_values: {X: id}",
-        "security: {host_access: true}",
+        "security: {host_ports: [22]}",
         "install: [{command: x, why: y}]\nhidden: []",
         "install: [{command: x}]",
         "install: [{command: x, why: y, as: root}]",
@@ -215,10 +215,10 @@ def test_applying_approves_the_new_text_when_the_old_one_was(root: Path) -> None
 def test_unapproved_changes_are_not_approved_along(root: Path) -> None:
     config = cfg.load(root)
     approval.approve(config, pins=False)
-    edit_config(root, "host_access: false", "host_access: true")
+    edit_config(root, "host_ports: []", "host_ports: [22]")
     config = cfg.load(root)
     proposal.apply(config, Proposal(install=[Entry("make", "build")]))
-    assert "host_access: true" not in (approval.approved_settings(config) or "")
+    assert "host_ports: [22]" not in (approval.approved_settings(config) or "")
 
 
 def test_settings_that_would_not_load_change_nothing(tmp_path: Path) -> None:

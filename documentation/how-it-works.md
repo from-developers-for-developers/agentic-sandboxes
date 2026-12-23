@@ -42,7 +42,8 @@ what happens at a start, and where state is kept.
   Docker Desktop, a way to ports published on your machine), the local
   network and link-local and private IPv6 are blocked by a firewall rule set
   before the agent starts, and the proxy refuses them too
-  (`security.host_access: true` lifts it). A Linux host's public address is
+  (`security.host_ports` opens the TCP ports it lists on this machine's
+  addresses, and nothing else of it). A Linux host's public address is
   not blocked (see [limitations.md](limitations.md)). The proxy checks each
   plain `http://` request on its own: one request per connection, and its
   `Host` header, given once, must name the site that was checked. On the
@@ -135,7 +136,7 @@ connection is for, not what is sent, and checks that the TLS handshake asks
 for that same domain, so a connection to an allowed server can't be turned to
 another site it hosts. git over SSH goes through the proxy too, to listed
 hosts only. The sandbox resolves the names of its services and containers
-(`mysql`), and with `security.host_access` `host.docker.internal`; every
+(`mysql`), and with `security.host_ports` `host.docker.internal`; every
 other name is "not found", so a lookup can't carry data out. With
 `security.outbound: open`, lookups are not filtered.
 

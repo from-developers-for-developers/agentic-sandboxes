@@ -17,7 +17,8 @@ agbox is a sandbox, so a vulnerability is a way for the agent inside it to do
 what the sandbox says it cannot. For example:
 
 - reading a file that `security.hidden` matches, or anything outside the folder;
-- reaching the host, the local network, or a service not listed;
+- reaching the host (but a port `security.host_ports` lists), the local
+  network, or a service not listed;
 - with `security.outbound: strict`, connecting to a domain not on the list, or
   widening the list from inside;
 - changing the settings, `.git/hooks`, `.git/config` or the agent's managed

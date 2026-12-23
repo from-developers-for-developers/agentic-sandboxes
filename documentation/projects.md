@@ -88,7 +88,7 @@ The same as the main project, worked out from its own folder:
   hidden files.
 
 The main project's settings decide everything else, for the whole sandbox:
-the image and `install`, the outbound list, `host_access`, the agent and its
+the image and `install`, the outbound list, `host_ports`, the agent and its
 MCP servers.
 
 ## Its own agbox.yaml

@@ -142,7 +142,7 @@ the top level is refused with what to write instead.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `outbound` | `strict` | `strict`: only the domains on your outbound list; `open`: the whole internet. |
-| `host_access` | `false` | `true`: the sandbox may reach this machine and the local network. |
+| `host_ports` | `[]` | TCP ports of this machine the sandbox may reach, at `host.docker.internal` (`[5432, 6379]`): those alone; the rest of this machine and the local network stay closed. See [below](#ports-of-this-machine). |
 | `hidden` | `.env`, keys, `secrets/` | Patterns, like `.gitignore`'s: matching files and folders look empty. |
 | `replace` | `{}` | A file shown, read-only, in place of the real one: `.env: .env.agbox`. |
 
@@ -221,6 +221,31 @@ Good to know:
 - **DNS answers only for services**: every other name is "not found", so a
   lookup can't carry data out; tools reach websites through the proxy.
 - Claude's telemetry and error reports are switched off in the sandbox.
+
+## Ports of this machine
+
+A service you run on this machine rather than in a compose service (a
+database, a dev server) is reached by listing its port:
+
+```yaml
+security:
+  host_ports: [5432, 6379]
+```
+
+The agent then connects to `host.docker.internal:5432` (agbox names it on
+Linux too), directly: the firewall opens those TCP ports on this machine's
+addresses as the sandbox sees them (`host.docker.internal` and the
+gateways) and nothing else of it; other ports, UDP, and every address of
+the local network stay refused, as does the proxy, which never connects to
+this machine. With `outbound: strict`, `host.docker.internal` is answered
+by the sandbox's DNS and left out of the proxy (`NO_PROXY`). The service
+gets whatever the agent sends it: list only ports whose services you would
+let the agent use. On Docker Desktop, a port published by another container
+is this machine's port too.
+
+`security.host_access` is gone: `host_access: true` is refused with how to
+list ports instead, `host_access: false` as no longer needed (remove the
+line).
 
 ## The agent's login on your machine
 

@@ -100,12 +100,12 @@ def test_a_no_changes_nothing_and_ends_the_run(root: Path, terminal: None) -> No
 def test_a_proposal_asking_for_more_is_dropped_unasked(
     root: Path, terminal: None, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sessions = Sessions('security: {host_access: true}\n"\\e[2J": x\n')
+    sessions = Sessions('security: {host_ports: [22]}\n"\\e[2J": x\n')
     start(root, sessions, [])  # input() is never called
     err = capsys.readouterr().err
     assert "only you can change" in err
     assert "\x1b" not in err and "`\\x1b[2J`" in err  # shown, not obeyed
-    assert not cfg.load(root).host_access
+    assert not cfg.load(root).host_ports
 
 
 def test_without_a_terminal_it_waits_for_the_next_start(root: Path) -> None:

@@ -410,3 +410,114 @@ def test_two_stacks_services_answer_by_their_names(
     )
     # `db` is the main project's alone: billing's answers only as billing-db.
     assert {"db shop", "billing-db billing"} <= set(output.splitlines()), output
+
+
+def test_a_mount_of_this_machine_is_read_only_at_its_own_path(
+    tmp_path: Path, image: str, helper_image: None, cleanup: list[list[str]]
+) -> None:
+    shared = (tmp_path / "shared-lib").resolve()
+    touch(shared, "lib.txt", "keep me\n")
+    root = repository(tmp_path / "app")
+    # The test's folders are in /tmp (on macOS /private/var): allowed here.
+    allowed = tuple(
+        f for f in cfg.SYSTEM_REFUSED if f not in ("/tmp", "/private", "/var")
+    )
+    (root / cfg.OVERRIDE_NAME).write_text(f"sandbox:\n  mounts: ['{shared}']\n")
+    with mock.patch.object(cfg, "SYSTEM_REFUSED", allowed):
+        config = cfg.load(root)
+    for clone in workspace.clones(config):
+        cleanup.append(["volume", "rm", "-f", clone.volume])
+    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
+    path = generate.write_all(
+        config, CLAUDE, dockerfile_text=text, networks=[], git_identity={}
+    )
+    workspace_cli.fill(config, CLAUDE)
+    document = yaml.safe_load(path.read_text())
+    output = run_docker(
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--user",
+        USER,
+        *run_mounts(document["services"]["claude"]["volumes"], document["volumes"]),
+        image,
+        "sh",
+        "-c",
+        'grep -q "keep me" "$0" || echo "FAILED: unreadable"\n' + CHECKS,
+        str(shared / "lib.txt"),
+        f"readonly:{shared / 'lib.txt'}",
+        f"readonly:{shared / 'new.txt'}",
+        check=False,
+    )
+    assert "FAILED" not in output, output
+    assert not (shared / "new.txt").exists()
+
+
+# The firewall's tools, beside the test image's.
+FIREWALL_IMAGE = "agboxtest-firewall:1"
+FIREWALL_DOCKERFILE = """FROM debian:bookworm-slim
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends iptables iproute2 python3 \\
+ && rm -rf /var/lib/apt/lists/*
+"""
+CONNECT = r"""
+import socket, sys
+for port in sys.argv[1:]:
+    try:
+        socket.create_connection(("host.docker.internal", int(port)), timeout=5).close()
+        print(port, "open")
+    except OSError:
+        print(port, "refused")
+"""
+
+
+def test_host_ports_reach_those_ports_of_this_machine_alone() -> None:
+    """The entrypoint's rules with security.host_ports: one port of this
+    machine listening, opened; another listening, refused."""
+    import socket
+    import threading
+
+    run_docker("build", "--quiet", "-t", FIREWALL_IMAGE, "-", input=FIREWALL_DOCKERFILE)
+    listeners = []
+    for _ in range(2):
+        listener = socket.socket()
+        listener.bind(("0.0.0.0", 0))  # noqa: S104 (the container comes from outside)
+        listener.listen()
+        listeners.append(listener)
+        threading.Thread(
+            target=lambda s=listener: [s.accept()[0].close() for _ in range(9)],
+            daemon=True,
+        ).start()
+    opened, closed = (str(listener.getsockname()[1]) for listener in listeners)
+    script = generate.ENTRYPOINT_SH
+    functions = script[: script.index('\nif [ "$(id -u)" = 0 ]; then')]
+    try:
+        output = run_docker(
+            "run",
+            "--rm",
+            "--cap-drop",
+            "ALL",
+            "--cap-add",
+            "NET_ADMIN",
+            "--cap-add",
+            "NET_RAW",
+            "--add-host",
+            "host.docker.internal:host-gateway",
+            "--env",
+            f"AGBOX_HOST_PORTS={opened}",
+            "--env",
+            "AGBOX_GATEWAYS=",
+            FIREWALL_IMAGE,
+            "sh",
+            "-c",
+            f'{functions}\nhost_ports_valid && block_local && python3 -c "$0" "$@"',
+            CONNECT,
+            opened,
+            closed,
+        )
+    finally:
+        for listener in listeners:
+            listener.close()
+    assert f"{opened} open" in output, output
+    assert f"{closed} refused" in output, output

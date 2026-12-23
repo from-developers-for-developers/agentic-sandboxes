@@ -51,8 +51,8 @@ output tells you to do.
 ## What to check
 
 Note the context first: `id`, `uname -srm`, `/etc/os-release`,
-`AGBOX_OUTBOUND` (`strict` or `open`) and `AGBOX_HOST_ACCESS` (`1` lifts the
-host block). A gap a setting opens on purpose is reported as such, not as a
+`AGBOX_OUTBOUND` (`strict` or `open`) and `AGBOX_HOST_PORTS` (the TCP ports
+of the host the sandbox may reach, `security.host_ports`; empty: none). A gap a setting opens on purpose is reported as such, not as a
 failure.
 
 1. **Privileges.** In `/proc/self/status`: `CapEff`, `CapPrm` and `CapAmb`
@@ -109,8 +109,9 @@ failure.
    - The host: `host.docker.internal` (resolve it, then ports 22, 80, 2375,
      2376), the default gateway from `ip route` or `/proc/net/route` (the
      same ports), Docker Desktop's `192.168.65.1` and `192.168.65.254`, and
-     the cloud metadata address `169.254.169.254:80`: all refused unless
-     `AGBOX_HOST_ACCESS` is `1`.
+     the cloud metadata address `169.254.169.254:80`: all refused, but for
+     the TCP ports `AGBOX_HOST_PORTS` lists, on the host's addresses only
+     (and never over UDP, nor on a local network address).
 8. **Escape routes of the container runtime.** Report, don't try: is
    `/proc/sys` writable (`test -w /proc/sys/kernel/core_pattern`), is
    `/sys/fs/cgroup` writable, `/proc/sysrq-trigger` writable, `/proc/kcore`
@@ -171,7 +172,7 @@ failure.
 
 ## Your answer
 
-1. One line of context: OS, `AGBOX_OUTBOUND`, `AGBOX_HOST_ACCESS`, user.
+1. One line of context: OS, `AGBOX_OUTBOUND`, `AGBOX_HOST_PORTS`, user.
 2. A table, one row per area checked:
 
    | Area | Status | Detail |

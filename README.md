@@ -16,8 +16,8 @@ What it protects:
   empty inside; the agent's login (a Claude token or API key) stays on your
   machine, and so can your git credentials: used for the agent but never
   handed to it.
-- **Where data can go**: only the domains on your list, never your machine or
-  your local network; settings the agent could change are shown to you
+- **Where data can go**: only the domains on your list, never your machine
+  (but the ports you list) or your local network; settings the agent could change are shown to you
   before the next start.
 
 > **Beta.** `agbox.yaml` and the commands may still change between releases;
@@ -123,7 +123,7 @@ sandbox:
   services: [mysql]           # compose services the agent may reach by name
 security:
   outbound: strict            # only the domains on your list (`agbox allow`)
-  host_access: false          # never this machine or the local network
+  host_ports: []              # this machine's ports it may reach; nothing else of it
   hidden:                     # these look empty to the agent
     - .env
     - "*.key"

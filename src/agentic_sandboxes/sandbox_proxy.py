@@ -17,7 +17,9 @@ Python the image has.
 
 It also answers the sandbox's DNS lookups (the firewall sends every other
 user's DNS traffic to it): only names of one label, the sandbox's services
-and containers (`mysql`), and with host access `host.docker.internal`. A
+and containers (`mysql`), and with `security.host_ports`
+`host.docker.internal` (whose ports the firewall opens to the agent itself,
+not through the proxy, which refuses this machine always). A
 lookup of any other name could carry data to whoever runs that name's DNS
 server, without a connection ever being made; the proxy resolves the domains
 it connects to itself.
@@ -615,10 +617,12 @@ def dns_question(message: bytes) -> tuple[str, int] | None:
     return ".".join(labels).lower(), pos + 4
 
 
-def dns_allowed(name: str, host_access: bool) -> bool:
+def dns_allowed(name: str, host_names: bool) -> bool:
+    """Whether a lookup is answered: a service's name, and with
+    `host_names` (security.host_ports) this machine's."""
     if SERVICE_NAME.match(name):
         return True
-    return host_access and name in HOST_NAMES
+    return host_names and name in HOST_NAMES
 
 
 def dns_refusal(message: bytes, end: int) -> bytes:
@@ -649,16 +653,16 @@ class Dns:
     """Answers allowed lookups by asking the sandbox's DNS server, and
     refuses the rest."""
 
-    def __init__(self, upstream: str, host_access: bool, port: int = 53) -> None:
+    def __init__(self, upstream: str, host_names: bool, port: int = 53) -> None:
         self.upstream = (upstream, port)
-        self.host_access = host_access
+        self.host_names = host_names
 
     def answer(self, message: bytes, tcp: bool) -> bytes | None:
         question = dns_question(message)
         if question is None:
             return None
         name, end = question
-        if not dns_allowed(name, self.host_access):
+        if not dns_allowed(name, self.host_names):
             return dns_refusal(message, end)
         try:
             if tcp:
@@ -1091,7 +1095,7 @@ def serve() -> None:
         os.environ.get("AGBOX_LOCAL_NETS", "").split(),
         os.environ.get("AGBOX_BLOCKED_IPS", "").split(),
     )
-    dns = Dns(upstream_dns(), os.environ.get("AGBOX_HOST_ACCESS") == "1")
+    dns = Dns(upstream_dns(), bool(os.environ.get("AGBOX_HOST_PORTS", "").split()))
     DnsUdpHandler.dns = DnsTcpHandler.dns = dns
     servers: list[socketserver.BaseServer] = [
         DnsUdpServer(DNS_LISTEN, DnsUdpHandler),
