@@ -29,8 +29,12 @@ changelog and in [limitations.md](limitations.md):
   folder, a socket, agbox's own or Docker's, or in or holding a folder the
   sandbox clones), no home folder, no host credentials, no Docker socket.
   agbox writes the sandbox's compose file itself: no setting passes Docker
-  Compose through, and `agent.env` refuses every name agbox sets or that
-  steers the proxy, git, ssh, the agent's login or the set-up's programs. Only commits cross, and your uncommitted
+  Compose through. `agent.env` never enters the container's environment: it
+  goes into the agent's managed settings, so only the agent's process and
+  what it runs see it, never root's set-up or the proxy (an agent without
+  managed settings' environment can't be given it); and it refuses every
+  name agbox sets or that steers the proxy, git, ssh, the agent's login or
+  how programs load their code. Only commits cross, and your uncommitted
   work going in: yours go in as a git bundle and a patch git makes on the
   host and `git apply` applies in the clone, the agent's come out as `agbox/<branch>` refs, every object
   checked by git; nothing the agent writes reaches the folder, its git

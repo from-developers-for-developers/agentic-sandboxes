@@ -128,7 +128,7 @@ on every start:
 
 | File | What it is |
 | --- | --- |
-| `compose.<agent>.yaml` | The service: mounts, environment (with this terminal's `TERM`, `TERM_PROGRAM`, … when set), networks, user, capabilities, process and memory limits, `agent.env` and the read-only `sandbox.mounts`. Nothing is merged over it. |
+| `compose.<agent>.yaml` | The service: mounts, environment (with this terminal's `TERM`, `TERM_PROGRAM`, … when set), networks, user, capabilities, process and memory limits and the read-only `sandbox.mounts` (`agent.env` goes into the agent's managed settings instead, never the container's environment). Nothing is merged over it. |
 | `<agent>.Dockerfile` | The image recipe, ending in its `agbox.recipe` label. |
 | `setup.sh`, `entrypoint.sh`, `proxy.py`, `fetch.py` | Copied into the image. |
 | `empty` | The empty file mounted over hidden files. |

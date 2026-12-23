@@ -6,8 +6,9 @@ them into links to files on this machine).
 
 The compose file is rewritten on every start so the hidden paths always match
 the config and the commit the clone checks out; nothing else is merged into
-it: the settings that change it (agent.env, sandbox.memory, sandbox.mounts)
-are agbox's own.
+it: the settings that change it (sandbox.memory, sandbox.mounts) are agbox's
+own. agent.env goes into the agent's managed settings, never the container's
+environment.
 """
 
 from __future__ import annotations
@@ -473,10 +474,18 @@ def managed_files(
 def agent_settings(
     config: Config, agent: Agent, kind: CredentialKind | None = None
 ) -> dict:
-    """agbox's defaults for the agent, with agbox.yaml's agent.settings on top.
+    """agbox's defaults for the agent, with agbox.yaml's agent.settings on top
+    and agent.env in its settings' environment.
     With `agbox enable ssh`, the proxy's address and the placeholder of the
     stored token's `kind` too: an SSH app starts the agent with its own."""
     settings = _merge(agent.default_settings, config.agent_settings.get(agent.name, {}))
+    if config.environment:
+        # agent.env reaches the agent's process and what it runs alone, never
+        # the container's environment: root's set-up (the firewall) and the
+        # proxy never see it. config.load refuses agent.env for an agent
+        # without settings_env.
+        assert agent.settings_env, f"{agent.name}: agent.env needs settings_env"
+        settings = _merge(settings, {agent.settings_env: config.environment})
     credential = agent.credential
     if config.ssh and credential and agent.settings_env:
         env = {credential.base_url_variable: f"http://127.0.0.1:{CREDENTIAL_PORT}"}
@@ -621,9 +630,8 @@ def compose_yaml(
         volumes.append({"type": "volume", "source": volume, "target": f"{HOME}/{d}"})
 
     environment: dict[str, str] = {
-        # agent.env first: agbox's own below win (none of its names may be
-        # agbox's, config.env_refused).
-        **config.environment,
+        # Never agent.env: the agent's managed settings hold it
+        # (agent_settings), so root's set-up and the proxy don't see it.
         **terminal_environment(),
         **git_identity,
         # For the project's own scripts: "you are in an agbox sandbox"

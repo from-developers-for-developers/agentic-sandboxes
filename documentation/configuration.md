@@ -547,15 +547,22 @@ left out, and the next start asks you to approve the result.
 ### Environment variables
 
 `agent.env` gives the agent variables, `NAME: text` (quote a number,
-`true` or a date). Both files may hold it; yours win by name. The agent can
-read every one: put no token or password in one. Refused, in any letter
-case: what agbox sets in the sandbox and what would steer its proxy, git,
-ssh, the agent's login or the programs that set the sandbox up: names
-starting with `AGBOX`, `ANTHROPIC_`, `CLAUDE_`, `GIT_`, `SSH_`, `LD_`,
-`PYTHON`, `XDG_`, `SSL_` or `WW_`; `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
-`ALL_PROXY`, `FTP_PROXY`; `PATH`, `HOME`, `USER`, `SHELL`, `ENV`,
-`BASH_ENV`, `IFS`; the terminal's (`TERM`, `TERM_PROGRAM`, `COLORTERM`,
-...); and the agent's own (for Claude: `DISABLE_AUTOUPDATER`). The commit
+`true` or a date). Both files may hold it; yours win by name. They go into
+the agent's managed settings (for Claude, the `env` of
+`/etc/claude-code/managed-settings.json`), not the container's environment:
+the agent and the commands it runs get them; the sandbox's set-up, which runs
+as root, and its proxy never do. An agent with no such settings can't be
+given `agent.env`. The agent can read every one: put no token or password in
+one. Refused, in any letter case: what agbox sets in the sandbox and what
+would steer its proxy, git, ssh, the agent's login or how programs load
+their code: names starting with `AGBOX`, `ANTHROPIC_`, `CLAUDE_`, `GIT_`,
+`SSH_`, `LD_`, `PYTHON`, `XDG_`, `SSL_`, `WW_`, `XTABLES_`, `IPTABLES_`,
+`OPENSSL_`, `PERL5`, `RUBY`, `GEM_` or `BASH_FUNC_`; `HTTP_PROXY`,
+`HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, `FTP_PROXY`; `PATH`, `HOME`,
+`USER`, `SHELL`, `ENV`, `BASH_ENV`, `BASHOPTS`, `SHELLOPTS`, `PS4`, `IFS`,
+`GCONV_PATH`, `LOCPATH`, `NODE_OPTIONS`, `NODE_PATH`; the terminal's
+(`TERM`, `TERM_PROGRAM`, `COLORTERM`, ...); and the agent's own (for
+Claude: `DISABLE_AUTOUPDATER`). The commit
 identity is `git.identity`.
 
 ### Folders of this machine: sandbox.mounts

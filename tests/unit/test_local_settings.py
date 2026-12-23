@@ -4,6 +4,8 @@ turns into compose itself, in place of agbox.local.yaml's `compose:`."""
 
 from __future__ import annotations
 
+import dataclasses
+import json
 import os
 import re
 import socket
@@ -58,8 +60,24 @@ def test_agent_env_from_both_files_yours_winning_by_name(root: Path) -> None:
     config = cfg.load(root)
     assert config.environment == {"APP_ENV": "local", "A": "1", "B": "two"}
     environment = service(config)["environment"]
-    assert (environment["APP_ENV"], environment["B"]) == ("local", "two")
     assert environment["AGBOX"] == "1"
+    # Never the container's environment (root's set-up and the proxy read
+    # it): the agent's managed settings alone.
+    assert not set(environment) & {"APP_ENV", "A", "B"}
+    managed = generate.managed_files(config, CLAUDE)
+    assert managed is not None
+    settings = json.loads(managed[2]["managed-settings.json"])
+    assert settings["env"] == {"APP_ENV": "local", "A": "1", "B": "two"}
+
+
+def test_agent_env_refused_for_an_agent_without_settings_env(root: Path) -> None:
+    edit_config(root, "  env: {}\n", "  env:\n    APP_ENV: testing\n")
+    bare = dataclasses.replace(CLAUDE, settings_env=None)
+    with (
+        mock.patch.dict(cfg.AGENTS, {CLAUDE.name: bare}),
+        pytest.raises(cfg.ConfigError, match="agent.env can't reach claude"),
+    ):
+        cfg.load(root)
 
 
 @pytest.mark.parametrize(
@@ -89,6 +107,23 @@ def test_agent_env_from_both_files_yours_winning_by_name(root: Path) -> None:
         "PATH",
         "HOME",
         "BASH_ENV",
+        "BASHOPTS",
+        "SHELLOPTS",
+        "PS4",
+        "BASH_FUNC_foo",
+        "XTABLES_LIBDIR",
+        "IPTABLES_LIB_DIR",
+        "OPENSSL_CONF",
+        "openssl_modules",
+        "GCONV_PATH",
+        "LOCPATH",
+        "NODE_OPTIONS",
+        "NODE_PATH",
+        "PERL5LIB",
+        "PERL5OPT",
+        "RUBYOPT",
+        "RUBYLIB",
+        "GEM_HOME",
         "TERM",
         "WW_SIDE",
         "1ST",

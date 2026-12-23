@@ -201,10 +201,12 @@ agent:
   #       browser: {{command: npx, args: ["@playwright/mcp@latest"]}}
   mcp:{agent_mcp}
 
-  # Environment variables for the agent (texts: quote a number). The agent
-  # reads them: put no secret in one. Names agbox sets or that steer the
-  # proxy, git or credentials (AGBOX_*, *_PROXY, ANTHROPIC_*, CLAUDE_*,
-  # GIT_*, SSH_*, LD_*, PYTHON*, PATH, HOME, ...) are refused.
+  # Environment variables for the agent (texts: quote a number), set in its
+  # managed settings: the agent and what it runs get them, the sandbox's
+  # set-up and proxy don't. The agent reads them: put no secret in one. Names
+  # agbox sets or that steer the proxy, git, credentials or how programs load
+  # code (AGBOX_*, *_PROXY, ANTHROPIC_*, CLAUDE_*, GIT_*, SSH_*, LD_*,
+  # PYTHON*, OPENSSL_*, NODE_OPTIONS, PATH, HOME, ...) are refused.
   # agbox.local.yaml can add yours, or change one by its name. E.g.:
   #   env:
   #     APP_ENV: testing
@@ -1161,6 +1163,8 @@ def load(
         local_name=local_name,
         projects=projects,
     )
+    if config.environment:
+        _env_agents(config, path)
     if not config.cloned:
         _folder_of_repositories(config, path)
     mounted = [folder.root for folder in config.folders]
@@ -1691,8 +1695,10 @@ def _host_values(data: dict[str, Any], path: Path) -> dict[str, str]:
 
 # agent.env names refused (compared in upper case): agbox's own and what it
 # sets in the sandbox; what steers the proxy, git, ssh or the agent's
-# credentials; and what changes how the programs root runs while it sets the
-# sandbox up (the firewall, the proxy) load their code or settings.
+# credentials; and what changes how programs load their code or settings
+# (shells, the dynamic loader, OpenSSL, iptables, Node, Perl, Ruby). agent.env
+# only reaches the agent's process through its managed settings, never root's
+# set-up or the proxy; this list is a second layer.
 ENV_REFUSED_PREFIXES = (
     "AGBOX",
     "ANTHROPIC_",
@@ -1704,6 +1710,13 @@ ENV_REFUSED_PREFIXES = (
     "XDG_",
     "SSL_",
     "WW_",
+    "XTABLES_",
+    "IPTABLES_",
+    "OPENSSL_",
+    "PERL5",
+    "RUBY",
+    "GEM_",
+    "BASH_FUNC_",
 )
 ENV_REFUSED = (
     "HTTP_PROXY",
@@ -1717,7 +1730,14 @@ ENV_REFUSED = (
     "SHELL",
     "ENV",
     "BASH_ENV",
+    "BASHOPTS",
+    "SHELLOPTS",
+    "PS4",
     "IFS",
+    "GCONV_PATH",
+    "LOCPATH",
+    "NODE_OPTIONS",
+    "NODE_PATH",
     "TERM",
     "TERM_PROGRAM",
     "TERM_PROGRAM_VERSION",
@@ -1778,6 +1798,22 @@ def _env(data: dict[str, Any], path: Path) -> dict[str, str]:
             )
         env[name] = given
     return env
+
+
+def _env_agents(config: Config, path: Path) -> None:
+    """agent.env reaches only the agent's process, through its managed
+    settings' environment: refused for an agent that has none."""
+    lacking = [
+        name
+        for name in config.agents
+        if not (AGENTS[name].settings_env and AGENTS[name].managed_settings)
+    ]
+    if lacking:
+        raise ConfigError(
+            f"{path}: agent.env can't reach {', '.join(lacking)}: agbox gives "
+            "variables only through an agent's managed settings, which it has "
+            "none of; remove agent.env or that agent from agent.use"
+        )
 
 
 def _memory(data: dict[str, Any], path: Path) -> str | None:
