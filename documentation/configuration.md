@@ -154,6 +154,24 @@ says which remote uses which, and `git.identity` sets the
 name and email on the agent's commits (empty: yours). See
 [git-and-credentials.md](git-and-credentials.md).
 
+### Removed settings
+
+Settings agbox no longer has are known still, in `agbox.yaml` and
+`agbox.local.yaml` alike. One that holds what is now always so, as every
+`agbox.yaml` that `agbox init` wrote does, is accepted with one line at each
+start, ``agbox: FILE: `KEY` is no longer needed; remove the line``:
+
+| Setting | Accepted, with that line | Refused, with what to do instead |
+| --- | --- | --- |
+| `sandbox.workspace` | `isolated` | `shared`, and any other value |
+| `agent.login` | `host` | `sandbox`, and any other value |
+| `security.host_access` | `false` | `true` (list ports in `host_ports`) |
+| `sandbox.network` | empty | a network's name (list `services`) |
+
+Removed settings that would change what the sandbox does are refused, as
+are `compose:` in `agbox.local.yaml`, an `auth` entry with `ssh:`, and
+`git.access` patterns, each with what to write instead.
+
 ## The base image and install
 
 `image: service:app` uses whatever the `app` service of the folder's compose
@@ -244,8 +262,8 @@ let the agent use. On Docker Desktop, a port published by another container
 is this machine's port too.
 
 `security.host_access` is gone: `host_access: true` is refused with how to
-list ports instead, `host_access: false` as no longer needed (remove the
-line).
+list ports instead; `host_access: false` only says the line is no longer
+needed (see [removed settings](#removed-settings)).
 
 ## The agent's login on your machine
 
@@ -289,7 +307,8 @@ Docker's default network reaches. Sign in with the link it shows; agbox
 takes the token from what it prints, shows it hidden, and stores it.
 
 `agent.login` is gone: `login: sandbox` is refused with how to store a token
-instead, `login: host` as no longer needed (remove the line). A login the
+instead; `login: host` only says the line is no longer needed (see
+[removed settings](#removed-settings)). A login the
 agent kept in the sandbox from before (`~/.claude/.credentials.json`) is
 named at each start until you remove it.
 

@@ -16,6 +16,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -64,7 +65,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
 KEYS = (*GROUPS, "auth", "git")
 # Settings agbox no longer has, still known so that the message says how to
 # move on (_workspace_gone, _login_gone, _network_gone, _host_access_gone),
-# not "unknown".
+# not "unknown". Each holding the value that is now always so (what
+# `agbox init` wrote into every agbox.yaml) is accepted with a warning
+# (_unneeded); any other value is refused.
 GONE = (
     "sandbox.workspace",
     "agent.login",
@@ -1121,13 +1124,13 @@ def load(
         **_git_identity(git, path),
         **_git_identity(local_git, local_path),
     }
-    _login_gone(data, path)
-    _login_gone(local, local_path)
+    for gone_data, gone_path in ((data, path), (local, local_path)):
+        _login_gone(gone_data, gone_path)
+        _workspace_gone(gone_data, gone_path)
+        _network_gone(gone_data, gone_path)
+        _host_access_gone(gone_data, gone_path)
     hidden = _str_list(data, "security.hidden", path)
     services = _str_list(data, "sandbox.services", path)
-    _workspace_gone(data, path)
-    _network_gone(data, path)
-    _host_access_gone(data, path)
     # An added project's own `projects:` is never followed: only the main
     # project's list counts, so two projects that add each other just work.
     projects = [] if added else _projects(data, path, root, is_global, hidden, services)
@@ -2279,9 +2282,29 @@ def _moved_hint(moved: list[str], data: dict[str, Any]) -> str:
     )
 
 
+# What _unneeded has said already, once per file and key in a run: agbox
+# loads the settings more than once.
+_UNNEEDED_SAID: set[tuple[Path, str]] = set()
+
+
+def _unneeded(path: Path, key: str) -> None:
+    """A removed setting holding what is now always so: said, not refused."""
+    if (path, key) in _UNNEEDED_SAID:
+        return
+    _UNNEEDED_SAID.add((path, key))
+    print(
+        f"agbox: {path}: `{key}` is no longer needed; remove the line",
+        file=sys.stderr,
+    )
+
+
 def _workspace_gone(data: dict[str, Any], path: Path) -> None:
-    """`sandbox.workspace`, refused: the sandbox always works in a clone."""
+    """`sandbox.workspace`: the sandbox always works in a clone (what
+    `isolated` was); `shared` is refused."""
     if "sandbox.workspace" not in data:
+        return
+    if data["sandbox.workspace"] == "isolated":
+        _unneeded(path, "sandbox.workspace")
         return
     if data["sandbox.workspace"] == "shared":
         raise ConfigError(
@@ -2292,28 +2315,34 @@ def _workspace_gone(data: dict[str, Any], path: Path) -> None:
             "`sandbox.copy` brings in files git ignores"
         )
     raise ConfigError(
-        f"{path}: `sandbox.workspace` is no longer needed: the agent always works "
-        "in a clone of the folder's repository (what `isolated` was); remove "
-        "the line"
+        f"{path}: `sandbox.workspace` is gone: the agent always works in a clone "
+        "of the folder's repository (what `isolated` was); remove the line"
     )
 
 
 def _network_gone(data: dict[str, Any], path: Path) -> None:
-    """`sandbox.network`, refused: the sandbox reaches the services listed,
-    never a whole network."""
-    if "sandbox.network" in data:
-        raise ConfigError(
-            f"{path}: `sandbox.network` is gone: joining a whole Docker network "
-            "gave the agent every container on it. Remove the line and use "
-            "`sandbox.services`: the compose services of this folder the agent "
-            "may reach by name (`sandbox.projects` for another project's)"
-        )
+    """`sandbox.network`: the sandbox reaches the services listed, never a
+    whole network; one named is refused."""
+    if "sandbox.network" not in data:
+        return
+    if data["sandbox.network"] in (None, ""):
+        _unneeded(path, "sandbox.network")
+        return
+    raise ConfigError(
+        f"{path}: `sandbox.network` is gone: joining a whole Docker network "
+        "gave the agent every container on it. Remove the line and use "
+        "`sandbox.services`: the compose services of this folder the agent "
+        "may reach by name (`sandbox.projects` for another project's)"
+    )
 
 
 def _host_access_gone(data: dict[str, Any], path: Path) -> None:
-    """`security.host_access`, refused: `security.host_ports` lists the
-    ports of this machine the sandbox reaches, nothing else of it."""
+    """`security.host_access`: `security.host_ports` lists the ports of this
+    machine the sandbox reaches, nothing else of it; `true` is refused."""
     if "security.host_access" not in data:
+        return
+    if data["security.host_access"] is False:
+        _unneeded(path, "security.host_access")
         return
     if data["security.host_access"] is True:
         raise ConfigError(
@@ -2323,9 +2352,9 @@ def _host_access_gone(data: dict[str, Any], path: Path) -> None:
             "database you run here:\n  security:\n    host_ports: [5432]"
         )
     raise ConfigError(
-        f"{path}: `security.host_access` is no longer needed: the sandbox "
-        "never reaches this machine or the local network but the ports "
-        "`security.host_ports` lists; remove the line"
+        f"{path}: `security.host_access` must be false, which it now always "
+        "is: the sandbox never reaches this machine or the local network but "
+        "the ports `security.host_ports` lists; remove the line"
     )
 
 
@@ -2496,9 +2525,12 @@ def _access(git: dict[str, Any], path: Path, auth: dict[str, Auth]) -> dict[str,
 
 
 def _login_gone(data: dict[str, Any], path: Path) -> None:
-    """`agent.login`, refused: the agent's login is always kept on this
-    machine, and agbox's proxy adds it."""
+    """`agent.login`: the agent's login is always kept on this machine (what
+    `host` was), and agbox's proxy adds it; `sandbox` is refused."""
     if "agent.login" not in data:
+        return
+    if data["agent.login"] == "host":
+        _unneeded(path, "agent.login")
         return
     if data["agent.login"] == "sandbox":
         raise ConfigError(
@@ -2510,8 +2542,8 @@ def _login_gone(data: dict[str, Any], path: Path) -> None:
             "`agbox token set` with an Anthropic API key"
         )
     raise ConfigError(
-        f"{path}: `agent.login` is no longer needed: the agent's login is "
-        "always kept on this machine (what `host` was); remove the line"
+        f"{path}: `agent.login` is gone: the agent's login is always kept on "
+        "this machine (what `host` was); remove the line"
     )
 
 

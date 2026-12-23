@@ -20,8 +20,8 @@ sandbox:
 
 Until 2026-12-23 the folder itself could be mounted instead
 (`sandbox.workspace: shared`); that is gone, and agbox refuses the setting
-with how to move. `sandbox.workspace: isolated` is refused as no longer
-needed: remove the line.
+with how to move. `sandbox.workspace: isolated` only says the line is no
+longer needed: remove it.
 
 ## How it works
 

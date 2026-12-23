@@ -65,10 +65,10 @@ def test_a_shared_workspace_is_refused_with_how_to_move(root: Path) -> None:
     assert "uncommitted" not in message
 
 
-@pytest.mark.parametrize("value", ["isolated", "sometimes", "[isolated]", "''"])
-def test_any_other_workspace_is_refused_as_not_needed(root: Path, value: str) -> None:
+@pytest.mark.parametrize("value", ["sometimes", "[isolated]", "''"])
+def test_any_other_workspace_is_refused(root: Path, value: str) -> None:
     edit_config(root, "  copy: []\n", f"  copy: []\n  workspace: {value}\n")
-    with pytest.raises(cfg.ConfigError, match="`sandbox.workspace` is no longer") as e:
+    with pytest.raises(cfg.ConfigError, match="`sandbox.workspace` is gone") as e:
         cfg.load(root)
     assert str(root / cfg.CONFIG_NAME) in str(e.value)
     assert "remove the line" in str(e.value)

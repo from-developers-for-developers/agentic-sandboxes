@@ -77,7 +77,7 @@ def test_host_ports_are_port_numbers(root: Path, value: str) -> None:
     ("value", "message"),
     [
         ("true", "(?s)`security.host_access: true` is gone.*host_ports: \\[5432\\]"),
-        ("false", "`security.host_access` is no longer needed"),
+        ("1", "`security.host_access` must be false"),
     ],
 )
 def test_host_access_is_refused_saying_how_to_list_ports(
@@ -289,8 +289,8 @@ def test_a_group_holds_only_its_own_settings(tmp_path: Path) -> None:
     ("value", "says"),
     [
         ("sandbox", "`agent.login: sandbox` is gone.*`agbox token setup`.*API key"),
-        ("host", "`agent.login` is no longer needed.*remove the line"),
-        ("", "`agent.login` is no longer needed"),
+        ("", "`agent.login` is gone.*remove the line"),
+        ("proxy", "`agent.login` is gone"),
     ],
 )
 @pytest.mark.parametrize("name", [cfg.CONFIG_NAME, cfg.OVERRIDE_NAME])
@@ -556,8 +556,73 @@ def test_start_over_keeps_the_auth_entries_kept_servers_use(tmp_path: Path) -> N
         cfg.local_mcp_auth(bad, path, cfg.local_mcp(bad, path))
 
 
-@pytest.mark.parametrize("value", ["sail", "''"])
+@pytest.mark.parametrize("value", ["sail", "[sail]"])
 def test_a_whole_network_is_refused_naming_services(root: Path, value: str) -> None:
+    # A network named (`sail`); an empty one is only no longer needed.
     edit_config(root, "  services: []\n", f"  services: []\n  network: {value}\n")
     with pytest.raises(cfg.ConfigError, match="`sandbox.network` is gone.*services"):
+        cfg.load(root)
+
+
+@pytest.mark.parametrize(
+    ("group", "line", "key"),
+    [
+        ("agent:\n", "  login: host\n", "agent.login"),
+        ("sandbox:\n", "  workspace: isolated\n", "sandbox.workspace"),
+        ("sandbox:\n", "  network:\n", "sandbox.network"),
+        ("sandbox:\n", "  network: ''\n", "sandbox.network"),
+        ("security:\n", "  host_access: false\n", "security.host_access"),
+    ],
+)
+@pytest.mark.parametrize("name", [cfg.CONFIG_NAME, cfg.OVERRIDE_NAME])
+def test_a_removed_setting_at_what_is_now_always_so_only_warns(
+    root: Path,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    group: str,
+    line: str,
+    key: str,
+) -> None:
+    # What `agbox init` wrote into every agbox.yaml: no refusal, one line.
+    if name == cfg.CONFIG_NAME:
+        edit_config(root, group, group + line)
+    else:
+        (root / name).write_text(group + line)
+    config = cfg.load(root)
+    cfg.load(root)  # loaded again in a run: said once
+    assert config.root == root
+    assert capsys.readouterr().err == (
+        f"agbox: {root / name}: `{key}` is no longer needed; remove the line\n"
+    )
+
+
+def test_every_unneeded_line_of_an_old_agbox_yaml_is_named(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    edit_config(root, "agent:\n", "agent:\n  login: host\n")
+    edit_config(root, "sandbox:\n", "sandbox:\n  workspace: isolated\n  network:\n")
+    edit_config(root, "security:\n", "security:\n  host_access: false\n")
+    cfg.load(root)
+    said = capsys.readouterr().err.splitlines()
+    assert sorted(line.split("`")[1] for line in said) == [
+        "agent.login",
+        "sandbox.network",
+        "sandbox.workspace",
+        "security.host_access",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("line", "says"),
+    [
+        ("sandbox:\n  network: sail\n", "`sandbox.network` is gone"),
+        ("sandbox:\n  workspace: shared\n", "`sandbox.workspace: shared` is gone"),
+        ("security:\n  host_access: true\n", "`security.host_access: true` is gone"),
+    ],
+)
+def test_a_removed_setting_that_would_change_something_is_refused_locally_too(
+    root: Path, line: str, says: str
+) -> None:
+    (root / cfg.OVERRIDE_NAME).write_text(line)
+    with pytest.raises(cfg.ConfigError, match=f"{cfg.OVERRIDE_NAME}: {says}"):
         cfg.load(root)
