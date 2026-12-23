@@ -44,10 +44,11 @@ def test_a_list_of_files_matches_as_the_folder_holding_them_does() -> None:
     )
 
 
-def test_a_list_tells_letter_case_apart() -> None:
+def test_a_list_hides_every_spelling() -> None:
+    """The clone's disk tells `.ENV` from `.env`: both are hidden."""
     assert hidden.match([".ENV", "Secrets/k", ".env"], [".env", "secrets/"]) == (
-        [".env"],
-        [],
+        [".ENV", ".env"],
+        ["Secrets"],
     )
 
 

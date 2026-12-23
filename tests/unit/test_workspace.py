@@ -255,14 +255,14 @@ def targets(doc: dict[str, Any]) -> list[str]:
 
 def test_only_what_the_commit_holds_is_hidden(root: Path) -> None:
     touch(root, "gone/.env")  # committed, then deleted: the clone has it
-    touch(root, "Secrets/a")  # another spelling: the clone's disk tells them apart
+    touch(root, "Secrets/a")  # another spelling, on the clone's disk: hidden too
     commit(root, "more")
     (root / "gone" / ".env").unlink()
     touch(root, "later/.env")  # not committed: never in the clone
     config = cfg.load(root)
     found = workspace.covered(workspace.Clone.of(config), root)
     assert found.files == [root / ".env", root / "gone" / ".env"]
-    assert found.dirs == [root / "secrets"]
+    assert found.dirs == [root / "Secrets", root / "secrets"]
 
 
 def test_the_hidden_files_are_those_of_the_commit_checked_out(

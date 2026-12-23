@@ -72,8 +72,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   match covered is visible, and one under installed code (`node_modules`,
   `vendor`, `.tox`, `.nox`, Python and conda environments, which are not
   searched) stays visible; a hidden folder covers files created in it later.
-  Letter case counts, as on the clone's disk: `.env` doesn't hide a committed
-  `.ENV`. A file git doesn't hold never reaches the clone, except through
+  Letter case is ignored: `.env` hides a committed `.ENV` too. A file git doesn't hold never reaches the clone, except through
   `sandbox.copy`, which leaves out what `hidden` matches in its entries.
 - **Git history is not hidden.** A hidden file that was ever committed can be
   read from the repository's history (`git show`, `git log -p`) inside the

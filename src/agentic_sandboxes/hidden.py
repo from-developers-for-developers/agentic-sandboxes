@@ -103,9 +103,10 @@ def match(
     """(files, folders) that `patterns` hide in a tree that holds `files`
     (relative paths, "/" between parts; as `git ls-tree` lists them) and
     `folders` besides those on their way (empty ones): what `resolve` finds
-    in a folder holding just those, letter case told apart. Relative paths,
-    sorted."""
-    rules = _rules(patterns)
+    in a folder holding just those. Letter case never counts (`.env` hides
+    `.ENV` too): the clone's disk tells them apart, and hiding both spellings
+    is the side to err on. Relative paths, sorted."""
+    rules = _rules(patterns, fold=True)
     if not rules:
         return [], []
     subdirs: dict[str, set[str]] = {}
