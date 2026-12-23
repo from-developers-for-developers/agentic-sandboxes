@@ -110,7 +110,8 @@ folder is merged in:
 
 Nothing else of it is used: its image, domains, MCP servers, its own
 `projects:` (only the main project's list counts, so two projects that add
-each other just work) and its `agbox.local.yaml`'s `compose:`. Its files are
+each other just work) and its `agent.env`, `sandbox.memory` and
+`sandbox.mounts`. Its files are
 approved with the main project's settings: a change to them asks again.
 
 ## Service names

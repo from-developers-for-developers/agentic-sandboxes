@@ -141,10 +141,13 @@ auth:                         # credentials, by a name of your choice
 git:
   access:                     # which credential each remote uses
     origin: deploy
-compose:                      # plain Docker Compose, merged over the sandbox's
-  services:
-    claude:
-      mem_limit: 8g
+agent:
+  env:                        # variables for the agent (no secrets: it reads them)
+    APP_ENV: testing
+sandbox:
+  memory: 8g                  # this machine's: the sandbox's memory limit
+  mounts:                     # folders of this machine it may read, read-only
+    - ~/Projects/shared-lib
 ```
 
 Every setting is in [configuration.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/configuration.md); git

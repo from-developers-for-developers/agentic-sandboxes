@@ -23,7 +23,6 @@ from .config import (
     MOVED,
     OVERRIDE_NAME,
     Config,
-    compose_part,
     flatten,
     own_settings,
 )
@@ -46,7 +45,6 @@ def _settings(config: Config) -> dict[str, Any]:
     local = config.texts.get(OVERRIDE_NAME)
     for key, value in own_settings(local, Path(config.local_name)).items():
         data[f"{OVERRIDE_NAME}: {key}"] = value
-    data[OVERRIDE_NAME] = compose_part(local)
     # As JSON keeps it, so a saved copy compares equal (YAML has dates).
     normal: dict[str, Any] = json.loads(json.dumps(data, default=str))
     return normal
@@ -73,8 +71,8 @@ def reason(config: Config) -> str | None:
     for key in sorted(set(last) | set(now)):
         if last.get(key) == now.get(key):
             continue
-        if key == OVERRIDE_NAME:
-            changed.append(f"{OVERRIDE_NAME}'s compose: (plain Docker Compose) changed")
+        if key == OVERRIDE_NAME:  # its `compose:`, recorded before it was gone
+            changed.append(f"{OVERRIDE_NAME}'s compose: is gone")
         else:
             changed.append(f"{key}: {_show(last.get(key))} -> {_show(now.get(key))}")
     if not changed:

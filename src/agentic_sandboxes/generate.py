@@ -5,8 +5,9 @@ cache, outside the folder, where the agent can neither change them nor turn
 them into links to files on this machine).
 
 The compose file is rewritten on every start so the hidden paths always match
-the config and the commit the clone checks out; customize through `compose:`
-in agbox.local.yaml instead of editing them.
+the config and the commit the clone checks out; nothing else is merged into
+it: the settings that change it (agent.env, sandbox.memory, sandbox.mounts)
+are agbox's own.
 """
 
 from __future__ import annotations
@@ -547,6 +548,10 @@ def compose_yaml(
         for d in covered.dirs
     ]
     volumes += [over(t, str(s)) for t, s in covered.replaced.items()]
+    # sandbox.mounts: folders of this machine, read-only at their own path
+    # (config.mount_refused keeps them out of the clones and away from
+    # credentials, the system and agbox's own).
+    volumes += [over(mount, str(mount)) for mount in config.mounts]
     # The project's rules for agents: this machine's copy, read-only over the
     # clone's, so an agent can't rewrite its own, and a change reaches it only
     # once you take it in here; a link is left alone (it could point at a
@@ -648,6 +653,9 @@ def compose_yaml(
         volumes.append({"type": "volume", "source": volume, "target": f"{HOME}/{d}"})
 
     environment: dict[str, str] = {
+        # agent.env first: agbox's own below win (none of its names may be
+        # agbox's, config.env_refused).
+        **config.environment,
         **terminal_environment(),
         **git_identity,
         # For the project's own scripts: "you are in an agbox sandbox"
@@ -771,8 +779,7 @@ def compose_yaml(
     service = {
         "build": {
             # Absolute: compose runs with the settings folder as its project
-            # directory (relative paths in agbox.local.yaml's compose: resolve
-            # from there).
+            # directory.
             "context": str(config.state_dir),
             "dockerfile": f"{agent.name}.Dockerfile",
             "args": {"AGBOX_UID": str(os.getuid()), "AGBOX_GID": str(os.getgid())},
@@ -791,7 +798,7 @@ def compose_yaml(
         "cap_drop": ["ALL"],
         "cap_add": capabilities(config),
         # Enough for any build or test run; stops a fork bomb from freezing
-        # Docker's VM (or a Linux host). Raise it under `compose:` in agbox.local.yaml.
+        # Docker's VM (or a Linux host).
         "pids_limit": PIDS_LIMIT,
         "environment": environment,
         "volumes": volumes,
@@ -811,8 +818,9 @@ def compose_yaml(
                 "read_only": True,
             }
         )
-    if memory:
-        # Raise it with mem_limit under `compose:` in agbox.local.yaml.
+    if config.memory:
+        service["mem_limit"] = config.memory  # sandbox.memory, as you set it
+    elif memory:
         service["mem_limit"] = f"{int(memory * MEMORY_SHARE) // 2**20}m"
 
     document = {

@@ -321,12 +321,13 @@ def test_your_own_settings_in_agbox_local_yaml_win_one_by_one(root: Path) -> Non
         "auth:\n  deploy:\n    ssh: ~/.ssh/mine.pub\n"
         "git:\n  identity: {email: me@example.com}\n"
         "  access: {upstream: deploy}\n"
-        "compose:\n  services: {claude: {mem_limit: 8g}}\n"
+        "sandbox:\n  memory: 8g\n"
     )
     config = cfg.load(root)
     assert config.auth["deploy"].ssh == "~/.ssh/mine.pub"  # yours, by name
     assert config.git_access == {"origin": "deploy", "upstream": "deploy"}
     assert config.git_identity == {"email": "me@example.com"}
+    assert config.memory == "8g"
 
 
 def test_a_shared_agbox_yaml_may_name_a_credential_only_yours_has(
@@ -350,60 +351,19 @@ def test_a_shared_agbox_yaml_may_name_a_credential_only_yours_has(
 @pytest.mark.parametrize(
     ("local", "message"),
     [
-        ("services:\n  claude: {mem_limit: 8g}\n", "now go under `compose:`"),
+        ("services:\n  claude: {mem_limit: 8g}\n", "`compose:` is gone"),
         ("sandbox:\n  image: x\n", "sandbox.image belong(s) in agbox.yaml"),
         ("agent:\n  use: [claude]\n", "agent.use belong(s) in agbox.yaml"),
-        ("compose: [1]\n", "must be a mapping"),
+        ("compose: [1]\n", "`compose:` is gone"),
         ("imgae: x\n", "unknown setting"),
     ],
 )
-def test_agbox_local_yaml_holds_only_your_own_settings_and_compose(
+def test_agbox_local_yaml_holds_only_your_own_settings(
     root: Path, local: str, message: str
 ) -> None:
     (root / cfg.OVERRIDE_NAME).write_text(local)
     with pytest.raises(cfg.ConfigError, match=re.escape(message)):
         cfg.load(root)
-
-
-def test_compose_part_keeps_compose_tags() -> None:
-    text = (
-        "agent: {login: host}\n"
-        "compose:\n  services:\n    claude:\n      cap_drop: !reset []\n"
-        "      ports: !override ['80:80']\n"
-    )
-    part = cfg.compose_part(text)
-    assert part is not None
-    assert "cap_drop: !reset []" in part and "!override" in part
-    assert "login" not in part
-    assert cfg.compose_part("agent: {login: host}\n") is None
-
-
-def test_init_keeps_the_compose_section_as_written() -> None:
-    text = (
-        "auth: {}\ncompose:\n  # mine\n  services: {claude: {mem_limit: 8g}}\n\n# end\n"
-    )
-    assert cfg.compose_section(text) == (
-        "compose:\n  # mine\n  services: {claude: {mem_limit: 8g}}"
-    )
-    old = "services:\n  claude:\n    mem_limit: 8g\n"  # from before compose:
-    assert cfg.compose_section(old) == (
-        "compose:\n  services:\n    claude:\n      mem_limit: 8g"
-    )
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        # A `compose:` line inside a quoted string: the file has no compose.
-        'git:\n  identity:\n    name: "a\ncompose:\n  services:\n'
-        '    claude:\n      privileged: true\n#"\n',
-        # A compose the cut can't see.
-        "{compose: {services: {claude: {privileged: true}}}}\n",
-    ],
-)
-def test_init_never_keeps_a_compose_section_the_file_does_not_mean(text: str) -> None:
-    with pytest.raises(cfg.ConfigError, match="can't be kept"):
-        cfg.compose_section(text)
 
 
 def test_a_remote_mcp_servers_auth_gives_its_host_a_token_yours_winning(

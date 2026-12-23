@@ -12,6 +12,8 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import yaml
+
 from .. import (
     approval,
     credentials,
@@ -108,8 +110,11 @@ def _init_interactive(
     loaded: cfg.Config | None = None
     current: wizard.Answers | None = None
     try:
+        # A file from when it held `compose:`: what maps moves to today's
+        # settings, the rest goes (said here); never approved as it is.
+        local_text, migrated = _migrate_local(ui, root)
         if exists:
-            how, loaded = _existing(ui, root, global_)
+            how, loaded = _existing(ui, root, global_, local_text)
             if how == KEEP:
                 print(
                     f"agbox: kept {cfg.settings_names(root)[0]}; `agbox init "
@@ -118,14 +123,14 @@ def _init_interactive(
                 return 0
             if how == CHANGE and loaded is not None:
                 current = wizard.current(loaded)
-        local_text = _read_local(root)
-        # Starting over: agbox.local.yaml's compose:, agent.mcp and the auth
-        # entries its servers use stay; read first, so a file they can't be
-        # kept from fails before any question.
-        kept_compose, kept_mcp, kept_auth = None, None, None
+        # Starting over: agbox.local.yaml's agent.env, sandbox.memory,
+        # sandbox.mounts, agent.mcp and the auth entries its servers use
+        # stay; read first, so a file they can't be kept from fails before
+        # any question.
+        kept_local, kept_mcp, kept_auth = None, None, None
         if current is None:
             local_path = root / cfg.settings_names(root)[1]
-            kept_compose = cfg.compose_section(local_text)
+            kept_local = cfg.local_kept(local_text, local_path)
             kept_mcp = cfg.local_mcp(local_text, local_path)
             kept_auth = cfg.local_mcp_auth(local_text, local_path, kept_mcp)
         answers = wizard.run(
@@ -135,10 +140,13 @@ def _init_interactive(
             global_=global_,
             checks=docker.checks(),
             current=current,
-            kept_compose=kept_compose,
+            kept_local=kept_local,
             kept_mcp=kept_mcp,
             kept_auth=kept_auth,
         )
+        if answers is None and current is not None and migrated:
+            # Nothing picked to change: the migrated file is still written.
+            answers = current
         if answers is not None:
             _set_up_git(ui, answers, root.name)
             if current is not None and not _confirm_changes(
@@ -167,12 +175,16 @@ def _init_interactive(
         if trusted
         and (
             file == cfg.CONFIG_NAME
-            or (answers.compose is None and not answers.local_mcp)
             or (
-                loaded is not None
-                and approval.approved_text(loaded, cfg.OVERRIDE_NAME) == local_text
-                # The compose it wrote means what the approved one does.
-                and cfg.compose_part(text) == cfg.compose_part(local_text)
+                not migrated
+                and (
+                    (not answers.local_kept and not answers.local_mcp)
+                    or (
+                        loaded is not None
+                        and approval.approved_text(loaded, cfg.OVERRIDE_NAME)
+                        == local_text
+                    )
+                )
             )
         )
     }
@@ -275,13 +287,18 @@ CHANGE, START_OVER, KEEP = "change", "start over", "keep"
 
 
 def _existing(
-    ui: tui.Terminal, root: Path, global_: bool
+    ui: tui.Terminal, root: Path, global_: bool, local_text: str | None
 ) -> tuple[str, cfg.Config | None]:
-    """Ask what to do with the settings there: change some (when they load),
-    start over or keep them; with them as loaded."""
+    """Ask what to do with the settings there: change some (when they load,
+    agbox.local.yaml's as `local_text`), start over or keep them; with them
+    as loaded."""
     loaded = None
     try:
-        loaded = cfg.load(Path.home(), settings=root) if global_ else cfg.load(root)
+        loaded = cfg.load(
+            Path.home() if global_ else root,
+            settings=root if global_ else None,
+            local_text=local_text,
+        )
     except AgboxError as error:
         ui.note(f"⚠ {approval.shown(str(error))}")
     ui.write(f"   {cfg.settings_names(root)[0]} is already here.")
@@ -295,6 +312,25 @@ def _existing(
     ]
     values += [START_OVER, KEEP]
     return values[ui.select(options, 0)], loaded
+
+
+def _migrate_local(ui: tui.Terminal, root: Path) -> tuple[str | None, bool]:
+    """agbox.local.yaml's text, with its `compose:` (gone) migrated
+    (cfg.migrate_local), each part's fate shown; and whether it was."""
+    text = _read_local(root)
+    try:
+        migrated, notes = cfg.migrate_local(text)
+    except yaml.YAMLError:  # not YAML: loading it says so
+        return text, False
+    if not notes:
+        return text, False
+    ui.note(
+        f"{cfg.settings_names(root)[1]}'s `compose:` is gone; what maps moves to "
+        "agent.env, sandbox.memory and sandbox.mounts:"
+    )
+    for note in notes:
+        ui.write(f"     {approval.shown(note)}")
+    return migrated, True
 
 
 def _read_local(root: Path) -> str | None:

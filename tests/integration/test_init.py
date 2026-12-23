@@ -535,7 +535,7 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
 
 
 # What an agent could leave in a folder before you run `agbox init` there.
-RISKY_LOCAL = "compose:\n  services:\n    claude:\n      privileged: true\n"
+RISKY_LOCAL = "agent:\n  env:\n    APP_ENV: from-the-agent\n"
 
 
 def _init(root: Path, how: str) -> None:
@@ -575,8 +575,9 @@ def test_init_never_approves_an_agbox_local_yaml_it_did_not_write(
     (root / cfg.OVERRIDE_NAME).write_text(RISKY_LOCAL)
     _init(root, how)
     config = cfg.load(root)
-    assert approval.approved_override(config) is None
-    # The next start shows it, risks included, and asks.
+    assert approval.approved_text(config, cfg.OVERRIDE_NAME) is None
+    assert config.environment == {"APP_ENV": "from-the-agent"}
+    # The next start shows it and asks.
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
 
@@ -602,7 +603,7 @@ def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) 
         assert main(["-C", str(root)]) == 0
     run.assert_called_once()
     config = cfg.load(root)
-    assert approval.approved_override(config) is None
+    assert approval.approved_text(config, cfg.OVERRIDE_NAME) is None
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
 
@@ -671,14 +672,13 @@ def _picked(title: str) -> object:
 
 @pytest.fixture
 def configured(home: Path, tmp_path: Path) -> Path:
-    """A folder with approved settings: an install command and compose:."""
+    """A folder with approved settings: an install command, and a memory
+    limit of this machine's."""
     root = (tmp_path / "app").resolve()
     root.mkdir()
     cfg.create(root, "claude")
     edit_config(root, "  install: []\n", "  install:\n    - apt-get install -y make\n")
-    (root / cfg.OVERRIDE_NAME).write_text(
-        "# mine\ncompose:\n  services:\n    claude:\n      mem_limit: 8g  # more\n"
-    )
+    (root / cfg.OVERRIDE_NAME).write_text("# mine\nsandbox:\n  memory: 8g  # more\n")
     approval.approve(cfg.load(root))
     return root
 
@@ -690,7 +690,7 @@ def test_init_again_changes_what_you_pick_and_keeps_the_rest(
     config = cfg.load(configured)
     assert config.outbound == "open"
     assert config.install == ["apt-get install -y make"]  # no step asks: kept
-    assert "      mem_limit: 8g  # more" in (configured / cfg.OVERRIDE_NAME).read_text()
+    assert config.memory == "8g"
     assert ui.steps == ["Internet"]
     assert approval.is_approved(config)  # it started from approved settings
 
@@ -711,7 +711,7 @@ def test_init_again_keeps_the_mcp_servers_of_both_files(configured: Path) -> Non
     assert config.agent_mcp == {"claude": {"a": {"type": "http", "url": "u"}}}
     assert config.local_mcp == {"claude": {"a": None, "b": {"command": "b"}}}
     assert config.mcp_servers("claude") == {"b": {"command": "b"}}
-    assert "mem_limit: 8g  # more" in (config.texts[cfg.OVERRIDE_NAME] or "")
+    assert config.memory == "8g"
 
 
 def test_your_mcp_servers_stay_in_agbox_local_yaml_wherever_the_rest_goes() -> None:
@@ -744,7 +744,7 @@ def test_init_again_offers_to_move_your_own_settings(configured: Path) -> None:
     shared = (configured / cfg.CONFIG_NAME).read_text()
     mine = (configured / cfg.OVERRIDE_NAME).read_text()
     assert "bot@example.com" not in shared and "bot@example.com" in mine
-    assert "mem_limit: 8g  # more" in mine
+    assert "  memory: 8g\n" in mine
     config = cfg.load(configured)
     assert config.git_identity == {"email": "bot@example.com"}
     assert approval.is_approved(config)
@@ -757,14 +757,14 @@ def test_init_again_can_keep_everything(configured: Path) -> None:
     assert after == before
 
 
-def test_starting_over_keeps_compose_but_approves_only_what_was(
+def test_starting_over_keeps_your_variables_but_approves_only_what_was(
     configured: Path,
 ) -> None:
     (configured / cfg.OVERRIDE_NAME).write_text(RISKY_LOCAL)  # not approved
     _again(configured, 1, None)  # start over; use the proposals
     config = cfg.load(configured)
     assert config.install == []
-    assert "privileged: true" in (configured / cfg.OVERRIDE_NAME).read_text()
+    assert config.environment == {"APP_ENV": "from-the-agent"}
     assert (
         approval.approved_text(config, cfg.CONFIG_NAME) == config.texts[cfg.CONFIG_NAME]
     )
@@ -803,7 +803,7 @@ def test_starting_over_reads_only_agent_mcp_and_before_any_question(
 ) -> None:
     (configured / cfg.OVERRIDE_NAME).write_text(
         "agent:\n  mcp: {claude: {notes: {command: notes-mcp}}}\n"
-        "compose:\n  services:\n    claude:\n      mem_limit: 8g\n      mem_limit: 4g\n"
+        "sandbox:\n  memory: 8g\n  memory: 4g\n"
     )
     path = configured / cfg.OVERRIDE_NAME
     assert cfg.local_mcp(path.read_text(), path) == {
@@ -829,17 +829,28 @@ def test_no_mcp_servers_write_no_mcp_key_to_agbox_local_yaml() -> None:
     assert "agent.mcp" not in cfg.own_settings(mine, Path(cfg.OVERRIDE_NAME))
 
 
-def test_init_moves_an_old_agbox_local_yaml_under_compose(configured: Path) -> None:
-    (configured / cfg.OVERRIDE_NAME).write_text(
-        "services:\n  claude:\n    mem_limit: 8g\n"
-    )
-    with pytest.raises(cfg.ConfigError, match="now go under"):
+@pytest.mark.parametrize(
+    "local",
+    [
+        "compose:\n  services:\n    claude:\n      mem_limit: 4g\n"
+        "      privileged: true\n",
+        "services:\n  claude:\n    mem_limit: 4g\n    privileged: true\n",
+    ],
+)
+def test_init_migrates_a_compose_section_and_approves_none_of_it(
+    configured: Path, local: str
+) -> None:
+    (configured / cfg.OVERRIDE_NAME).write_text(local)
+    approval.approve(cfg.load(configured, local_text="git: {}\n"))
+    with pytest.raises(cfg.ConfigError, match="`compose:` is gone"):
         cfg.load(configured)
-    _again(configured, 0, None)  # it can't load: start over is first
+    ui = _again(configured, None, [], True)  # change some: nothing; write
+    assert any("privileged: left out" in line for line in ui.lines)
+    text = (configured / cfg.OVERRIDE_NAME).read_text()
+    assert "compose" not in text and "privileged" not in text
     config = cfg.load(configured)
-    assert cfg.compose_part(config.texts[cfg.OVERRIDE_NAME]) == (
-        "services:\n  claude:\n    mem_limit: 8g\n"
-    )
+    assert config.memory == "4g"
+    assert approval.is_approved(config) is False
 
 
 def test_your_own_settings_go_to_agbox_local_yaml() -> None:

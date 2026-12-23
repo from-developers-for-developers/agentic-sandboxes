@@ -15,24 +15,15 @@ from agentic_sandboxes.cli.sandbox import compose_command
 from tests.helpers import commit, project
 
 
-def test_compose_uses_the_approved_override_never_the_folders(tmp_path: Path) -> None:
+def test_compose_uses_the_generated_file_alone(tmp_path: Path) -> None:
     root = project(tmp_path)
+    (root / cfg.OVERRIDE_NAME).write_text("sandbox: {memory: 8g}\n")
     config = cfg.load(root)
     approval.approve(config)
     compose = config.state_dir / "compose.claude.yaml"
     command = compose_command(config, compose)
-    assert str(root / cfg.OVERRIDE_NAME) not in command
-    assert command.count("-f") == 1  # created after approval: not used
-    (root / cfg.OVERRIDE_NAME).write_text("compose: {x-note: 1}\n")
-    config = cfg.load(root)
-    approval.approve(config)
-    (root / cfg.OVERRIDE_NAME).write_text(
-        "compose: {services: {claude: {privileged: true}}}\n"
-    )
-    command = compose_command(config, compose)
-    copy = approval.store(config) / approval.APPROVED_COMPOSE
-    assert command[command.index(str(compose)) + 1 :] == ["-f", str(copy)]
-    assert copy.read_text() == "x-note: 1\n"  # the approved compose: alone
+    assert command.count("-f") == 1
+    assert command[command.index("-f") + 1] == str(compose)
 
 
 def test_compose_ignores_the_folders_env_and_names_its_project(

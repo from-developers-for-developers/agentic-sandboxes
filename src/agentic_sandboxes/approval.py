@@ -3,15 +3,13 @@
 
 agbox.yaml and agbox.local.yaml live in the folder the agent can write to.
 Without this check an agent could weaken its next sandbox (stop hiding .env),
-mount anything through agbox.local.yaml, or have `host_values` run commands on
+mount a folder of this machine (sandbox.mounts), or have `host_values` run commands on
 this machine. The approved copies live outside the folder, in the user's
 config directory, where the sandbox cannot reach them.
 
 What is compared and stored is the text the settings were loaded from
 (Config.texts), never a second read of the files: an agent changing them in
-between cannot get unapproved settings used. Compose is given the `compose:`
-of the approved copy of agbox.local.yaml (approved_override), never the
-folder's file.
+between cannot get unapproved settings used.
 """
 
 from __future__ import annotations
@@ -22,18 +20,13 @@ import shutil
 import sys
 import unicodedata
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
-
-import yaml
+from typing import TYPE_CHECKING
 
 from .config import (
-    COMPOSE_KEY,
     CONFIG_NAME,
     OVERRIDE_NAME,
     Config,
     ConfigError,
-    compose_node,
-    compose_part,
     config_home,
 )
 
@@ -43,19 +36,6 @@ if TYPE_CHECKING:
 FILES = (CONFIG_NAME, OVERRIDE_NAME)
 # Where added projects' approved settings are kept, in the store.
 PROJECTS_DIR = "projects"
-# The approved `compose:` of agbox.local.yaml, as compose reads it.
-APPROVED_COMPOSE = "compose.yaml"
-# Container settings in agbox.local.yaml's `compose:` that take a protection
-# away.
-HOST_NAMESPACES = ("network_mode", "pid", "ipc", "userns_mode", "uts", "cgroup")
-# Lists of agbox's own protections: compose's `!reset` or `!override` tags
-# on them drop what agbox set (cap_drop ALL, no-new-privileges).
-PROTECTIONS = ("cap_drop", "security_opt")
-COMPOSE_TAGS = ("!reset", "!override")
-# Mount sources that hand over Docker (and with it the host) or the host's
-# system.
-HOST_PATHS = ("/", "/proc", "/sys", "/dev", "/run", "/var/run", "/etc")
-SOCKETS = ("docker.sock", "containerd.sock", "podman.sock", "crio.sock")
 
 
 def store(config: Config) -> Path:
@@ -66,25 +46,6 @@ def store(config: Config) -> Path:
 def approved_settings(config: Config) -> str | None:
     """The approved text of agbox.yaml; None before the first approval."""
     return approved_text(config, CONFIG_NAME)
-
-
-def approved_override(config: Config) -> Path | None:
-    """The `compose:` of the approved copy of agbox.local.yaml, as a file for
-    compose; None without one."""
-    folder = store(config)
-    path = folder / OVERRIDE_NAME
-    if not path.is_file():
-        return None
-    try:
-        text = compose_part(path.read_text(encoding="utf-8"))
-    except yaml.YAMLError as error:
-        raise ConfigError(f"{OVERRIDE_NAME} (approved): {error}") from None
-    target = folder / APPROVED_COMPOSE
-    if text is None:
-        target.unlink(missing_ok=True)
-        return None
-    target.write_text(text, encoding="utf-8")
-    return target
 
 
 def check(
@@ -154,7 +115,7 @@ def _check_settings(
                     + "".join(f"  {shown(line)}\n" for line in text.splitlines())
                 )
         _show_changes(changes)
-        _confirm_risks(current[OVERRIDE_NAME], interactive, config.local_name)
+        confirm(interactive)
         approve(config, pins=False)
         return
     approved = _read(folder, list(current))
@@ -174,140 +135,8 @@ def _check_settings(
             sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
             sys.stderr.write("\n")
     _show_changes(changes)
-    _confirm_risks(current[OVERRIDE_NAME], interactive, config.local_name)
+    confirm(interactive)
     approve(config, pins=False)
-
-
-def _confirm_risks(
-    override: str | None, interactive: bool | None, name: str = OVERRIDE_NAME
-) -> None:
-    """Ask to start, saying first what agbox.local.yaml (`name`) takes away."""
-    found = risks(override)
-    if found:
-        print(
-            f"agbox: warning: {name} takes these protections away:",
-            file=sys.stderr,
-        )
-        for risk in found:
-            print(f"  - {shown(risk)}", file=sys.stderr)
-    confirm(
-        interactive,
-        "start with these settings, without those protections?" if found else None,
-    )
-
-
-def risks(text: str | None) -> list[str]:
-    """What agbox.local.yaml (its text) does in its `compose:` that takes a
-    protection of the sandbox away, in words, one entry each."""
-    try:
-        node = compose_node(text)
-        data = yaml.load(text or "", Loader=_ComposeLoader)
-    except yaml.YAMLError as error:
-        # Fail closed: what can't be read here can't be said to be safe.
-        return [f"{OVERRIDE_NAME} could not be checked ({error.__class__.__name__})"]
-    data = data.get(COMPOSE_KEY) if isinstance(data, dict) else None
-    services = data.get("services") if isinstance(data, dict) else None
-    if not isinstance(services, dict):
-        return []
-    found = []
-    for name, spec in services.items():
-        if isinstance(spec, dict):
-            found += [f"{name}: {risk}" for risk in _service_risks(spec)]
-    found += [
-        f"{service}: {key} {tag}: drops the protections agbox sets there"
-        for service, key, tag in _replaced(node)
-    ]
-    return found
-
-
-class _ComposeLoader(yaml.SafeLoader):
-    """YAML as compose reads it: `!reset` and `!override` (and any other tag)
-    load as the plain value they carry."""
-
-
-def _plain(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
-    if isinstance(node, yaml.MappingNode):
-        return loader.construct_mapping(node, deep=True)
-    if isinstance(node, yaml.SequenceNode):
-        return loader.construct_sequence(node, deep=True)
-    return loader.construct_scalar(node)  # type: ignore[arg-type]
-
-
-_ComposeLoader.add_multi_constructor("!", _plain)
-
-
-def _replaced(node: yaml.Node | None) -> list[tuple[str, str, str]]:
-    """(service, key, tag) for each protection list a compose tag replaces."""
-    found: list[tuple[str, str, str]] = []
-    if not isinstance(node, yaml.MappingNode):
-        return found
-    for key, services in node.value:
-        if key.value != "services" or not isinstance(services, yaml.MappingNode):
-            continue
-        for name, spec in services.value:
-            if not isinstance(spec, yaml.MappingNode):
-                continue
-            for field, value in spec.value:
-                if field.value in PROTECTIONS and value.tag in COMPOSE_TAGS:
-                    found.append((str(name.value), field.value, value.tag))
-    return found
-
-
-def _service_risks(spec: dict[str, Any]) -> list[str]:
-    found = []
-    if spec.get("privileged"):
-        found.append("privileged: every capability and device of the host")
-    for added in _strings(spec.get("cap_add")):
-        found.append(f"cap_add {added}: a capability the agent's sessions keep")
-    for option in _strings(spec.get("security_opt")):
-        lowered = option.lower().replace("=", ":")
-        if "unconfined" in lowered or lowered in (
-            "no-new-privileges:false",
-            "label:disable",
-        ):
-            found.append(f"security_opt {option}: a kernel protection turned off")
-    for key in HOST_NAMESPACES:
-        value = str(spec.get(key) or "")
-        if value == "host" or value.startswith(("container:", "service:")):
-            found.append(f"{key}: {value}: shares what should be the sandbox's own")
-    if spec.get("devices"):
-        found.append("devices: host devices inside the sandbox")
-    if spec.get("user") is not None:
-        found.append("user: the network block is set up as root; agbox won't start")
-    if spec.get("entrypoint") is not None:
-        found.append("entrypoint: skips the network block and the drop of privileges")
-    environment = spec.get("environment")
-    names = (
-        list(environment)
-        if isinstance(environment, dict)
-        else [str(e).split("=", 1)[0] for e in _strings(environment)]
-    )
-    for variable in names:
-        if str(variable).startswith("AGBOX_"):
-            found.append(
-                f"environment {variable}: changes how agbox sets the sandbox up"
-            )
-    for source in _mount_sources(spec.get("volumes")):
-        clean = source.rstrip("/") or "/"
-        if clean.endswith(SOCKETS):
-            found.append(f"volumes {source}: control of Docker, and with it the host")
-        elif clean in HOST_PATHS:
-            found.append(f"volumes {source}: the host's system files")
-    return found
-
-
-def _strings(value: Any) -> list[str]:
-    return [str(v) for v in value] if isinstance(value, list) else []
-
-
-def _mount_sources(volumes: Any) -> list[str]:
-    sources = []
-    for volume in volumes if isinstance(volumes, list) else []:
-        if isinstance(volume, dict):
-            sources.append(str(volume.get("source") or ""))
-        else:
-            sources.append(str(volume).split(":", 1)[0])
-    return [s for s in sources if s.startswith(("/", "~", "."))]
 
 
 def shown(line: str) -> str:
@@ -365,10 +194,10 @@ def approve_written(config: Config, written: str, name: str = CONFIG_NAME) -> bo
     or agbox.local.yaml), `written`, and only while the file still holds it
     (changed since, by anyone: nothing is approved, and the next start shows
     it and asks). The caller approves only what it wrote from what is
-    approved or chosen by you: a kept part (agbox.local.yaml's `compose:`,
-    say) that wasn't approved is shown and asked about at the next start,
-    with its risks. Never the remotes (the next start shows those that get a
-    credential). Returns whether it approved."""
+    approved or chosen by you: a kept part (agbox.local.yaml's MCP servers,
+    say) that wasn't approved is shown and asked about at the next start.
+    Never the remotes (the next start shows those that get a credential).
+    Returns whether it approved."""
     path = config.config_dir / config.file_name(name)
     try:
         on_disk = path.read_text(encoding="utf-8") if not path.is_symlink() else None

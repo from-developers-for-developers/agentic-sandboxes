@@ -54,7 +54,7 @@ what happens at a start, and where state is kept.
   `no-new-privileges`, so it cannot change the firewall rule. Root itself
   gets only the few capabilities setting the sandbox up takes, and a session
   opened with `docker exec` none. Started any other way than as root (a
-  `user:` under `compose:` in `agbox.local.yaml`), the sandbox refuses to start rather than
+  `docker compose run --user`), the sandbox refuses to start rather than
   run without its network rules.
 - **One folder to propose in**: `/run/agbox/proposal`, the only writable
   folder of agbox's state, where the agent writes what it proposes for its
@@ -62,8 +62,9 @@ what happens at a start, and where state is kept.
   agbox, and `/agbox-setup` and `/agbox-security-check` (which checks from
   the inside that the sandbox holds and lists the secrets left readable),
   which only you start.
-- **Bounded**: at most 4096 processes and three quarters of Docker's memory,
-  so a runaway build can't freeze Docker or the services beside it.
+- **Bounded**: at most 4096 processes and three quarters of Docker's memory
+  (`sandbox.memory` in `agbox.local.yaml` sets another limit), so a runaway
+  build can't freeze Docker or the services beside it.
 
 ## Settings the agent can't change
 
@@ -77,10 +78,11 @@ created them yourself with `agbox init`: a cloned repository's `agbox.yaml`
 was written by someone else. When they changed since your last approval (by
 you, or by a commit you took in), agbox shows the difference and asks first;
 without a terminal it refuses until you run `agbox approve`. The approved copies are
-kept in `~/.config/agbox/`, out of the sandbox's reach, and they are what is
-used: compose gets the `compose:` of the approved `agbox.local.yaml`, not
-the folder's file.
-This matters because the settings decide what is hidden, what is mounted,
+kept in `~/.config/agbox/`, out of the sandbox's reach. agbox writes the
+sandbox's compose file itself from the settings as approved; nothing of the
+folder's is merged into it.
+This matters because the settings decide what is hidden, what is mounted
+(`sandbox.mounts`),
 and which `sandbox.host_values` commands run on your machine.
 
 The agent can only propose. One folder of agbox's state is mounted writable

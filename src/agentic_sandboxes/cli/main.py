@@ -72,11 +72,6 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
         if args.command == "approve":
-            for risk in approval.risks(config.texts.get(cfg.OVERRIDE_NAME)):
-                print(
-                    f"agbox: warning: {config.local_name} takes a protection away: "
-                    + approval.shown(risk)
-                )
             remotes = projects.remotes(config)
             for line in approval.pin_changes(
                 config, approval.remotes_text(config, remotes)

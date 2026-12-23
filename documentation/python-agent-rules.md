@@ -23,8 +23,14 @@ changelog and in [limitations.md](limitations.md):
 
 - The agent works in a clone of the folder's repository, in a Docker volume,
   and sees nothing else of the host: no folder of it mounted (only
-  agbox's read-only files and the rules file), no home folder, no host
-  credentials, no Docker socket. Only commits cross, and your uncommitted
+  agbox's read-only files, the rules file and the folders
+  `sandbox.mounts` lists, read-only, each refused when it is a link, your
+  home or above it, a folder of keys and credentials agbox knows, a system
+  folder, a socket, agbox's own or Docker's, or in or holding a folder the
+  sandbox clones), no home folder, no host credentials, no Docker socket.
+  agbox writes the sandbox's compose file itself: no setting passes Docker
+  Compose through, and `agent.env` refuses every name agbox sets or that
+  steers the proxy, git, ssh, the agent's login or the set-up's programs. Only commits cross, and your uncommitted
   work going in: yours go in as a git bundle and a patch git makes on the
   host and `git apply` applies in the clone, the agent's come out as `agbox/<branch>` refs, every object
   checked by git; nothing the agent writes reaches the folder, its git
@@ -75,8 +81,9 @@ changelog and in [limitations.md](limitations.md):
   with its URL at approval: a new or changed one asks first, also at the
   first start; `agbox init` never pins, and approves only the exact
   text it wrote, and only while the file still holds it: agbox.yaml, and
-  agbox.local.yaml only when the `compose:` it kept means what the approved
-  copy's does (re-run to change some settings, only when every file was
+  agbox.local.yaml only when what it kept there (MCP servers, variables,
+  memory, mounts) was approved as it was, and never one it migrated from
+  `compose:` (re-run to change some settings, only when every file was
   approved). Repository paths compare as git hosts compare them,
   case-insensitively and without trailing `.git`, in agbox and the proxy
   alike. A repository whose own remote has an SSH key gets a token at the

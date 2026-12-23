@@ -80,10 +80,13 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   read from the repository's history (`git show`, `git log -p`) inside the
   sandbox's clone, which holds your branches' whole history. Remove it from
   the history before letting the agent in.
-- **Mounts you add under `compose:` are yours.** A bind mount in
-  `agbox.local.yaml` is not checked against `hidden`: what it mounts, the
-  agent sees (and with a source in the folder, as it is on your machine).
-  Mount from outside the folder, and nothing secret.
+- **Folders you mount are yours.** `sandbox.mounts` in `agbox.local.yaml`
+  is not checked against `hidden`: what it mounts, the agent reads. agbox
+  refuses your home itself, the folders of keys and credentials it knows
+  (`~/.ssh`, `~/.config`, `~/.aws`, ...), system folders, Docker's socket
+  and the folders it clones, but not a secret elsewhere: mount nothing
+  secret. A socket inside a mounted folder can be connected to on Linux,
+  read-only mount or not.
 - **A compose service's build reads its files when it builds.** agbox
   compares a `service:` build's Dockerfile with the approved one just before
   building, but builds from the file on disk, and its context is the

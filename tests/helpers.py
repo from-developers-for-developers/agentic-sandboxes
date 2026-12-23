@@ -87,6 +87,7 @@ class ScriptedUI:
         self.asked: list[tuple[str, Any]] = []
         self.steps: list[str] = []
         self.summary: Sequence[str] = []
+        self.lines: list[str] = []  # what it wrote and noted
 
     def _next(self, kind: str, prompt: Any) -> Any:
         self.asked.append((kind, prompt))
@@ -118,10 +119,10 @@ class ScriptedUI:
         pass
 
     def write(self, text: str = "") -> None:
-        pass
+        self.lines.append(text)
 
     def note(self, text: str) -> None:
-        pass
+        self.lines.append(text)
 
     def done(self, text: str) -> None:
         pass

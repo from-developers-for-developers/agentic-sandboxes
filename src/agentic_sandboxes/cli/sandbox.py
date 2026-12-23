@@ -644,12 +644,10 @@ def _exec_bash(config: cfg.Config, container_id: str) -> int:
 
 
 def compose_command(config: cfg.Config, compose: Path) -> list[str]:
-    """`docker compose` for this sandbox, taking nothing from the folder that
-    was not approved: the `compose:` of the approved copy of agbox.local.yaml
-    (the agent may have changed or created the folder's own since), the
-    project name from the
-    generated file, and no `.env` (it could set COMPOSE_* variables)."""
-    command = [
+    """`docker compose` for this sandbox, taking nothing from the folder: the
+    generated file alone, the project name given, and no `.env` (it could set
+    COMPOSE_* variables)."""
+    return [
         "docker",
         "compose",
         "--project-name",
@@ -661,10 +659,6 @@ def compose_command(config: cfg.Config, compose: Path) -> list[str]:
         "-f",
         str(compose),
     ]
-    override = approval.approved_override(config)
-    if override is not None:
-        command += ["-f", str(override)]
-    return command
 
 
 def _compose(config: cfg.Config, compose: Path, args: list[str]) -> int:

@@ -122,10 +122,13 @@ setting does:
   `.env: .env.agbox`.
 - Domains: on the outbound list, on the user's machine (`agbox allow
   DOMAIN`).
-- Anything else Docker Compose can do (environment variables, extra mounts)
-  goes under `compose:` in `agbox.local.yaml` (e.g. `compose: {services:
-  {claude: …}}`), the file that also holds the user's own settings (`auth`,
-  `git`, `agent.mcp`).
+- `agent.env`: environment variables for the agent (no secrets: the agent
+  reads them), in `agbox.yaml` or the user's `agbox.local.yaml`.
+- In `agbox.local.yaml` only, this machine's: `sandbox.memory` (the
+  sandbox's memory limit, e.g. `16g`) and `sandbox.mounts` (folders of the
+  user's machine the agent may read, read-only at their own path). The same
+  file holds the user's own settings (`auth`, `git`, `agent.mcp`). There is
+  no other way to change the sandbox's Docker Compose.
 
 @PROPOSAL_FORMAT@
 

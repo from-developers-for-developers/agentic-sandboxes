@@ -4,9 +4,9 @@ A folder's settings are `agbox.yaml` in it (or in a parent folder); without
 one, `agbox` uses your global settings, `~/.config/agbox/agbox.yaml`.
 `agbox init` writes either, with a comment on every setting. `agbox.yaml`
 is shared: commit it. Your own settings (your MCP servers under
-`agent.mcp`, `auth`, `git`) and
-anything else Docker Compose can do go in `agbox.local.yaml`, kept out of
-git (see the end of this page).
+`agent.mcp`, your variables under `agent.env`, `auth`, `git`) and this
+machine's (`sandbox.memory`, `sandbox.mounts`) go in `agbox.local.yaml`,
+kept out of git (see the end of this page).
 
 ## Setting a folder up
 
@@ -80,10 +80,14 @@ some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
 (`sandbox.install`, `host_values`, `replace`, `agent.settings`, `agent.mcp`
-in both files, the `compose:` section). It shows the changes to each file before writing them.
+and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`). It shows
+the changes to each file before writing them.
 When your own settings are still in `agbox.yaml`, it offers to move them to
-`agbox.local.yaml`. Starting over keeps `agbox.local.yaml`'s `compose:`
-section and its MCP servers (`agent.mcp`) too. What it
+`agbox.local.yaml`. Starting over keeps `agbox.local.yaml`'s variables,
+memory, mounts and MCP servers (`agent.mcp`) too. An `agbox.local.yaml`
+with the old `compose:` is rewritten without it (see
+[below](#agboxlocalyaml-your-own-settings-and-this-machines)), and is not
+approved: the next start shows it and asks. What it
 writes is approved when the settings it started from were approved; else the
 next start shows the change and asks, as for any change.
 
@@ -117,6 +121,7 @@ the top level is refused with what to write instead.
 | --- | --- | --- |
 | `use` | required | The agents this folder may run, e.g. `[claude]`; the first starts with `agbox`, any with `agbox agent NAME`. |
 | `settings` | `{}` | Settings the agent must run with, per agent, in its own format (see below). |
+| `env` | `{}` | Environment variables for the agent, name: text; `agbox.local.yaml` adds or changes yours by name (see [below](#environment-variables)). |
 | `self_analysis` | `true` | The agent checks its own sandbox on the first start, proposing what is missing, and after a change (see below). |
 
 ### sandbox
@@ -130,6 +135,8 @@ the top level is refused with what to write instead.
 | `network` | empty | Or a whole Docker network to join (all its containers). |
 | `copy` | `[]` | Files and folders git doesn't hold, copied into the agent's clone at each start and with `agbox sync files`; what `hidden` matches in them is left out, and a hidden entry refused. |
 | `projects` | `[]` | Other projects this sandbox holds too, each a clone of its own at its own path with the same protections, and the compose services of each it may reach; see [projects.md](projects.md). `agbox add-project PATH` adds one. |
+| `memory` | empty | `agbox.local.yaml` only: the sandbox's memory limit (`16g`, `512m`); empty: three quarters of Docker's. |
+| `mounts` | `[]` | `agbox.local.yaml` only: folders of this machine the agent may read, each read-only at its own path (see [below](#folders-of-this-machine-sandboxmounts)). |
 
 ### security
 
@@ -388,10 +395,9 @@ conda environments) is not searched; list one (`.venv/`) to hide it whole.
 [how-it-works.md](how-it-works.md) says how hiding works.
 
 `security.replace` wins over `hidden` for the same path, so keep `.env` in
-`hidden` as the fallback. Prefer it to passing values with `env_file:` under
-`compose:` in `agbox.local.yaml`: real environment variables beat what frameworks load from
-files, so a test run could pick up your development database instead of the
-test one.
+`hidden` as the fallback. Prefer it to the same values in `agent.env`: real
+environment variables beat what frameworks load from files, so a test run
+could pick up your development database instead of the test one.
 
 ## The agent checks its own sandbox
 
@@ -450,51 +456,91 @@ reports. `agent.self_analysis: false` turns the automatic runs off. They
 never run when you start the agent with arguments of your own
 (`agbox agent -- …`).
 
-## agbox.local.yaml: your own settings, and everything else
+## agbox.local.yaml: your own settings, and this machine's
 
 `agbox.local.yaml`, next to `agbox.yaml`, is yours: keep it out of git
-(`agbox init` offers the `.gitignore` line). It holds:
+(`agbox init` offers the `.gitignore` line). It holds, in `agbox.yaml`'s
+format:
 
-- your own settings, in `agbox.yaml`'s format: `agent.mcp`,
-  `auth` and `git` (`identity`, `access`). They win over `agbox.yaml`'s one
-  by one: an MCP server or a credential by its name, a remote's credential by
-  the remote, each of `git.identity`'s fields. So a shared `agbox.yaml` can say `origin: deploy`
-  in `git.access` while each of you says in `agbox.local.yaml` which key
-  `deploy` is. Any other agbox setting is refused there: it belongs in
-  `agbox.yaml`;
-- under `compose:`, plain Docker Compose, merged over the generated file on
-  every run. Relative paths in it resolve from the folder.
+- your own settings: `agent.mcp`, `agent.env`, `auth` and `git`
+  (`identity`, `access`). They win over `agbox.yaml`'s one by one: an MCP
+  server, a variable or a credential by its name, a remote's credential by
+  the remote, each of `git.identity`'s fields. So a shared `agbox.yaml` can
+  say `origin: deploy` in `git.access` while each of you says in
+  `agbox.local.yaml` which token `deploy` is;
+- this machine's settings, which only it holds: `sandbox.memory` and
+  `sandbox.mounts`.
 
-With global settings, it is `~/.config/agbox/agbox.local.yaml`. Like
-`agbox.yaml`, it is used only as you approved it, and `${VAR}` under
-`compose:` takes values from your shell environment only, not from the
-folder's `.env`. A file from before `compose:` (compose's `services:` at its
-top) is refused with what to change; `agbox init` moves it under `compose:`
-for you.
-
-Compose settings that take a protection away (`privileged`, `cap_add`, the
-Docker socket, `network_mode: host`, `user`, `entrypoint`, an `AGBOX_`
-variable, …) are named when you approve them, and the question says so.
+Any other agbox setting is refused there: it belongs in `agbox.yaml`. With
+global settings, it is `~/.config/agbox/agbox.local.yaml`. Like
+`agbox.yaml`, it is used only as you approved it.
 
 ```yaml
 auth:
   deploy:
-    ssh: ~/.ssh/app_deploy.pub
+    token: stored
 git:
   access:
     origin: deploy
-compose:
-  services:
-    claude:
-      environment:
-        APP_ENV: testing
-      mem_limit: 16g      # more than three quarters of Docker's memory
-      volumes:
-        - type: bind
-          source: /Users/me/Projects/shared-lib
-          target: /Users/me/Projects/shared-lib
-          read_only: true
+agent:
+  env:
+    APP_ENV: testing
+sandbox:
+  memory: 16g              # more than three quarters of Docker's memory
+  mounts:
+    - ~/Projects/shared-lib
 ```
+
+agbox writes the sandbox's Docker Compose file itself; no setting passes
+Docker Compose through. `compose:` is gone: a file with one (or with
+compose's `services:` at its top, from before `compose:`) is refused with
+what of it maps where: `environment` to `agent.env`, `mem_limit` to
+`sandbox.memory`, read-only bind volumes at their own path to
+`sandbox.mounts`. Anything else (ports, `privileged`, other volumes,
+networks, ...) is no longer supported. `agbox init` in the folder rewrites
+the file for you: it shows each part and where it went or that it was
+left out, and the next start asks you to approve the result.
+
+### Environment variables
+
+`agent.env` gives the agent variables, `NAME: text` (quote a number,
+`true` or a date). Both files may hold it; yours win by name. The agent can
+read every one: put no token or password in one. Refused, in any letter
+case: what agbox sets in the sandbox and what would steer its proxy, git,
+ssh, the agent's login or the programs that set the sandbox up: names
+starting with `AGBOX`, `ANTHROPIC_`, `CLAUDE_`, `GIT_`, `SSH_`, `LD_`,
+`PYTHON`, `XDG_`, `SSL_` or `WW_`; `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
+`ALL_PROXY`, `FTP_PROXY`; `PATH`, `HOME`, `USER`, `SHELL`, `ENV`,
+`BASH_ENV`, `IFS`; the terminal's (`TERM`, `TERM_PROGRAM`, `COLORTERM`,
+...); and the agent's own (for Claude: `DISABLE_AUTOUPDATER`). The commit
+identity is `git.identity`.
+
+### Folders of this machine: sandbox.mounts
+
+Each entry is an absolute path (`~` is your home) of a folder or file that
+exists, mounted read-only at the same path in the sandbox: a shared library
+your project builds against, say. Refused:
+
+- a link, or a path with a link above it: name the folder it points to;
+  `.` and `..` in the path;
+- your home folder itself and any folder holding it (`/`, `/Users`), and
+  inside your home: `~/.ssh`, `~/.config`, `~/.aws`, `~/.gnupg`,
+  `~/.docker`, `~/.kube`, `~/Library`, and the Docker VMs' `~/.colima`,
+  `~/.orbstack`, `~/.rd`, `~/.lima`, with what is below each;
+- system folders and what is below them: `/bin`, `/boot`, `/dev`, `/etc`,
+  `/lib*`, `/private`, `/proc`, `/root`, `/run`, `/sbin`, `/sys`, `/tmp`,
+  `/usr`, `/var`, `/System`, `/Library`, `/cores`;
+- a socket (Docker's, any `*.sock` of a container engine), agbox's own
+  folders (`~/.config/agbox`, `~/.cache/agbox`, `~/.local/share/agbox`)
+  and the folder of a `unix://` `DOCKER_HOST`, or a folder holding one of
+  them; and what holds or is inside the sandbox's own `/home/agent` or
+  `/opt/agbox`;
+- a folder the sandbox clones (the main one, an added project), a folder
+  inside one, or one holding one: add a repository with `sandbox.projects`.
+
+`hidden` doesn't apply in a mount: everything in it is readable by the
+agent. A change to the list, like any change to the file, is shown and
+approved before the next start.
 
 ## Your project's scripts
 

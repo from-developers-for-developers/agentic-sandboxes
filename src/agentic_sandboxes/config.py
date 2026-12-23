@@ -2,8 +2,10 @@
 """agbox.yaml: only what is needed to bootstrap the sandbox, shared by
 everyone who works in the folder.
 
-agbox.local.yaml holds your own settings (agent.mcp, auth, git),
-which win over agbox.yaml's, and, under `compose:`, plain Docker Compose additions.
+agbox.local.yaml holds your own settings (agent.mcp, agent.env, auth, git),
+which win over agbox.yaml's, and those of this machine alone (sandbox.memory,
+sandbox.mounts). agbox writes the sandbox's compose file itself: no setting
+passes Docker Compose through.
 """
 
 from __future__ import annotations
@@ -36,6 +38,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "login",  # gone: refused with how to move on (GONE)
         "settings",
         "mcp",
+        "env",
         "self_analysis",
     ),
     "sandbox": (
@@ -47,6 +50,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "workspace",  # gone: refused with how to move on (GONE)
         "copy",
         "projects",
+        "memory",
+        "mounts",
     ),
     "security": ("outbound", "host_access", "hidden", "replace"),
 }
@@ -54,12 +59,14 @@ KEYS = (*GROUPS, "auth", "git")
 # Settings agbox no longer has, still known so that the message says how to
 # move on (_workspace_gone, _login_gone), not "unknown".
 GONE = ("sandbox.workspace", "agent.login")
-# What agbox.local.yaml holds besides `compose:`: your own settings, which
-# win over agbox.yaml's.
-OWN = ("agent.mcp", "auth", "git")
+# What agbox.local.yaml holds: your own settings, which win over
+# agbox.yaml's, and this machine's (MACHINE), which only it holds.
+MACHINE = ("sandbox.memory", "sandbox.mounts")
+OWN = ("agent.mcp", "agent.env", *MACHINE, "auth", "git")
+# agbox.local.yaml's `compose:`, gone (see migrate_local), and Docker
+# Compose's own top-level keys, which a file from before `compose:` had at
+# its top.
 COMPOSE_KEY = "compose"
-# Docker Compose's own top-level keys: at the top of agbox.local.yaml, they
-# are from before its `compose:`.
 COMPOSE_TOP = ("services", "networks", "volumes", "configs", "secrets", "include")
 # Settings that were top-level before the groups: where each lives now.
 MOVED = {
@@ -177,6 +184,15 @@ agent:
   #       browser: {{command: npx, args: ["@playwright/mcp@latest"]}}
   mcp:{agent_mcp}
 
+  # Environment variables for the agent (texts: quote a number). The agent
+  # reads them: put no secret in one. Names agbox sets or that steer the
+  # proxy, git or credentials (AGBOX_*, *_PROXY, ANTHROPIC_*, CLAUDE_*,
+  # GIT_*, SSH_*, LD_*, PYTHON*, PATH, HOME, ...) are refused.
+  # agbox.local.yaml can add yours, or change one by its name. E.g.:
+  #   env:
+  #     APP_ENV: testing
+  env:{agent_env}
+
   # At the first start the agent checks the sandbox has what this project
   # needs and proposes what to add (tools, image, services, domains): agbox
   # shows it when the session ends and applies it only if you agree. After
@@ -261,21 +277,17 @@ security:
 
 {personal}"""
 
-# agbox.yaml's first lines: where Docker Compose additions and your own
-# settings go. In a folder they are agbox.local.yaml's, kept out of git;
-# your global settings hold them all.
+# agbox.yaml's first lines: where your own settings and this machine's go.
+# In a folder they are agbox.local.yaml's, kept out of git; your global
+# settings hold your own, and agbox.local.yaml next to them this machine's.
 SHARED_NOTE = """\
-# Shared: commit it. Your own settings (auth, git, your MCP servers) and plain
-# Docker Compose additions (under `compose:`, e.g. a higher mem_limit) go in
-# agbox.local.yaml, kept out of git. Compose settings there that take a
-# protection away (privileged, cap_add, the Docker socket, …) are named when
-# you approve them.
+# Shared: commit it. Your own settings (auth, git, your MCP servers and
+# variables) and this machine's (the sandbox's memory, folders it may read)
+# go in agbox.local.yaml, kept out of git.
 """
 GLOBAL_NOTE = """\
-# Plain Docker Compose additions (e.g. a higher mem_limit) go under
-# `compose:` in agbox.local.yaml next to this file; ones that take a
-# protection away (privileged, cap_add, the Docker socket, …) are named when
-# you approve them.
+# This machine's settings (the sandbox's memory, folders it may read) go in
+# agbox.local.yaml next to this file.
 """
 
 PERSONAL = """\
@@ -320,7 +332,33 @@ LOCAL_MCP = """\
 {agent_mcp}
 """
 
-LOCAL_ONLY_COMPOSE = """\
+LOCAL_ENV = """\
+  # Your own environment variables for the agent, on top of agbox.yaml's
+  # agent.env (yours win by name); the same names are refused. The agent
+  # reads them: put no secret in one. E.g.:
+  #   env:
+  #     APP_ENV: testing
+{agent_env}
+"""
+
+LOCAL_MACHINE = """\
+sandbox:
+  # The sandbox's memory limit, e.g. 16g or 512m. Empty: three quarters of
+  # what Docker has.
+  memory:{memory}
+
+  # Folders of this machine the agent may read, each mounted read-only at
+  # its own path: absolute paths (~ is your home). Refused: links, your home
+  # folder itself and anything above it, ~/.ssh, ~/.config, ~/.aws, ~/.gnupg,
+  # ~/.docker, ~/.kube, ~/Library, Docker's socket, agbox's own folders,
+  # system folders, and a folder the sandbox clones (or one holding it).
+  # `hidden` doesn't apply in them. E.g.:
+  #   mounts:
+  #     - ~/Projects/shared-lib
+  mounts:{mounts}
+"""
+
+LOCAL_ONLY_HEADER = """\
 # agbox: your own additions for this folder, kept out of git. Every change to
 # it is shown to you before the next start.
 """
@@ -331,16 +369,8 @@ LOCAL_TEMPLATE = """\
 # to you before the next start.
 
 agent:
-{mcp}{personal}
-# Plain Docker Compose added to the sandbox's (relative paths resolve from
-# this folder), e.g.:
-#   compose:
-#     services:
-#       claude:
-#         mem_limit: 8g
-# Settings that take a protection away (privileged, cap_add, the Docker
-# socket, …) are named when you approve them.
-"""
+{mcp}{env}{machine}
+{personal}"""
 
 
 @dataclass(frozen=True)
@@ -418,6 +448,13 @@ class Config:
     # agbox.local.yaml's, where None switches off a server of agbox.yaml's.
     agent_mcp: dict[str, dict[str, dict]] = field(default_factory=dict)
     local_mcp: dict[str, dict[str, dict | None]] = field(default_factory=dict)
+    # agent.env: agbox.yaml's, and agbox.local.yaml's, which wins by name.
+    env: dict[str, str] = field(default_factory=dict)
+    local_env: dict[str, str] = field(default_factory=dict)
+    # agbox.local.yaml's sandbox.memory (a size, as Docker reads it) and
+    # sandbox.mounts (checked absolute paths, read-only at the same path).
+    memory: str | None = None
+    mounts: list[Path] = field(default_factory=list)
     install: list[str] = field(default_factory=list)
     copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
     self_analysis: bool = True
@@ -494,6 +531,11 @@ class Config:
             **self.local_mcp.get(agent, {}),
         }
         return {name: entry for name, entry in merged.items() if entry is not None}
+
+    @property
+    def environment(self) -> dict[str, str]:
+        """agent.env, agbox.local.yaml's over agbox.yaml's by name."""
+        return {**self.env, **self.local_env}
 
     def api(self, agent: str) -> dict[str, ApiAccess]:
         """The hosts the agent's remote MCP servers get a token for, through
@@ -805,9 +847,10 @@ def parse(text: str) -> Any:
     return yaml.load(text, Loader=_UniqueKeys)  # noqa: S506 (a SafeLoader)
 
 
-class _LocalKeys(_UniqueKeys):
-    """agbox.local.yaml: its `compose:` may carry compose's tags (`!reset`,
-    `!override`), loaded as the plain value they tag."""
+class _ComposeKeys(_UniqueKeys):
+    """agbox.local.yaml read to find a `compose:` (gone): compose's tags
+    (`!reset`, `!override`) load as the plain value they tag, so the message
+    can say what of it maps to today's settings."""
 
 
 def _tagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
@@ -818,32 +861,21 @@ def _tagged(loader: yaml.SafeLoader, suffix: str, node: yaml.Node) -> Any:
     return loader.construct_scalar(node)  # type: ignore[arg-type]
 
 
-_LocalKeys.add_multi_constructor("!", _tagged)
+_ComposeKeys.add_multi_constructor("!", _tagged)
 
 
 def own_settings(text: str | None, path: Path) -> dict[str, Any]:
-    """agbox.local.yaml's own settings (agent.mcp, auth, git),
-    flattened as agbox.yaml's are; anything else but `compose:` is refused."""
+    """agbox.local.yaml's own settings (OWN), flattened as agbox.yaml's are;
+    anything else is refused, `compose:` with what to write instead."""
     if text is None:
         return {}
+    _refuse_compose(text, path)
     try:
-        data = yaml.load(text, Loader=_LocalKeys) or {}  # noqa: S506 (a SafeLoader)
+        data = parse(text) or {}
     except yaml.YAMLError as error:
         raise ConfigError(f"{path}: {error}") from None
     if not isinstance(data, dict):
         raise ConfigError(f"{path}: expected a mapping of settings")
-    old = sorted(str(k) for k in data if k in COMPOSE_TOP or str(k).startswith("x-"))
-    if old:
-        raise ConfigError(
-            f"{path}: Docker Compose settings ({', '.join(old)}) now go under "
-            f"`{COMPOSE_KEY}:`; indent them below a `{COMPOSE_KEY}:` line, e.g.\n"
-            f"  {COMPOSE_KEY}:\n    services:\n      claude:\n        mem_limit: 8g"
-        )
-    compose = data.pop(COMPOSE_KEY, None)
-    if compose is not None and not isinstance(compose, dict):
-        raise ConfigError(
-            f"{path}: `{COMPOSE_KEY}` must be a mapping, in Docker Compose's format"
-        )
     unknown = sorted(str(k) for k in set(data) - set(KEYS))
     if unknown:
         raise ConfigError(f"{path}: unknown setting(s): {', '.join(unknown)}")
@@ -854,116 +886,140 @@ def own_settings(text: str | None, path: Path) -> dict[str, Any]:
     if shared:
         raise ConfigError(
             f"{path}: {', '.join(shared)} belong(s) in {CONFIG_NAME}, shared with "
-            f"everyone here; {OVERRIDE_NAME} holds only your own settings "
-            f"({', '.join(OWN)}) and `{COMPOSE_KEY}:`"
+            f"everyone here; {OVERRIDE_NAME} holds only your own settings and "
+            f"this machine's ({', '.join(OWN)})"
         )
     return flat
 
 
-def compose_part(text: str | None) -> str | None:
-    """agbox.local.yaml's `compose:` as a Docker Compose file of its own,
-    compose's tags kept; None without one."""
-    node = compose_node(text)
-    if not isinstance(node, yaml.MappingNode) or not node.value:
-        return None
-    _block_style(node)
-    return str(yaml.serialize(node, Dumper=yaml.SafeDumper, allow_unicode=True))
-
-
-def _block_style(node: yaml.Node, seen: set[int] | None = None) -> None:
-    """Write `node`'s collections in block style, however they were written
-    (an alias's node, even one inside itself, once)."""
-    seen = set() if seen is None else seen
-    if id(node) in seen:
-        return
-    seen.add(id(node))
-    if isinstance(node, yaml.MappingNode):
-        node.flow_style = False
-        for key, value in node.value:
-            _block_style(key, seen)
-            _block_style(value, seen)
-    elif isinstance(node, yaml.SequenceNode):
-        node.flow_style = False
-        for item in node.value:
-            _block_style(item, seen)
-
-
-def compose_section(text: str | None) -> str | None:
-    """agbox.local.yaml's `compose:` block as written (comments, tags and
-    layout), for `agbox init` to keep when it writes the file again; None
-    without one. A file from before `compose:` (compose's keys at its top)
-    is the block whole. Fails closed (ConfigError) when the block cut out
-    doesn't mean what the file's `compose:` means (a `compose:` line inside
-    a quoted string, say): init must never keep a compose nobody saw."""
-    block = _compose_lines(text)
+def _refuse_compose(text: str, path: Path) -> None:
+    """A `compose:` (or compose's keys at the top, from before it): gone,
+    refused with what of it maps to today's settings."""
     try:
-        cut = compose_part(block and f"{block}\n")
-        meant: str | None = None
-        if _before_compose_key(text):
-            # From before `compose:`: the whole file is compose's.
-            root = yaml.compose(text or "", Loader=yaml.SafeLoader)
-            if root is not None:
-                _block_style(root)
-                meant = str(
-                    yaml.serialize(root, Dumper=yaml.SafeDumper, allow_unicode=True)
-                )
-        else:
-            meant = compose_part(text)
-    except yaml.YAMLError as error:
+        _, notes = migrate_local(text)
+    except yaml.YAMLError:
+        return  # not YAML: parse() says so
+    if notes:
         raise ConfigError(
-            f"{OVERRIDE_NAME}: its compose: can't be kept "
-            f"({error.__class__.__name__}); fix or remove the file and try again"
-        ) from None
-    if cut != meant:
-        raise ConfigError(
-            f"{OVERRIDE_NAME}: its compose: can't be kept as it was; fix the file "
-            "(or remove it) and try again"
+            f"{path}: `{COMPOSE_KEY}:` is gone: agbox writes the sandbox's "
+            "Docker Compose itself, from named settings. What maps: environment "
+            "-> agent.env, mem_limit -> sandbox.memory, read-only bind volumes "
+            "(the same path inside) -> sandbox.mounts; anything else is no "
+            "longer supported. Yours:\n  "
+            + "\n  ".join(notes)
+            + "\n`agbox init` (change some settings, or start over) rewrites the "
+            "file with what maps, or edit it yourself"
         )
-    return block
 
 
-def _compose_lines(text: str | None) -> str | None:
-    """compose_section's cut, unchecked."""
-    lines = (text or "").splitlines()
-    if _before_compose_key(text):
-        # From before `compose:`: the whole file is compose's.
-        return (
-            f"{COMPOSE_KEY}:\n"
-            + "\n".join(f"  {line}" if line.strip() else "" for line in lines).rstrip()
-        )
-    for start, line in enumerate(lines):
-        if re.match(rf"{COMPOSE_KEY}:(\s|$)", line):
-            end = start + 1
-            while end < len(lines) and (
-                not lines[end].strip() or lines[end][0] in " \t#"
-            ):
-                end += 1
-            block = lines[start:end]
-            while block and (not block[-1].strip() or block[-1].startswith("#")):
-                block.pop()
-            return "\n".join(block)
-    return None
+# What a migrated agbox.local.yaml's sizes and names look like.
+MEMORY = re.compile(r"([1-9][0-9]*)([mg])", re.IGNORECASE)
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-def _before_compose_key(text: str | None) -> bool:
-    """Whether agbox.local.yaml is from before `compose:`: compose's keys at
-    its top and no `compose:`."""
-    top = {m.group(1) for m in re.finditer(r"^([A-Za-z_][\w.-]*):", text or "", re.M)}
-    return COMPOSE_KEY not in top and any(
-        key in COMPOSE_TOP or key.startswith("x-") for key in top
+def migrate_local(text: str | None) -> tuple[str | None, list[str]]:
+    """agbox.local.yaml without its `compose:` (gone): what maps moved to
+    agent.env, sandbox.memory and sandbox.mounts (each as they are checked:
+    what wouldn't pass is left out), as YAML, and a line per part saying
+    where it went or that it is left out. The text as it was, and no lines,
+    when it has no `compose:`. Raises yaml.YAMLError for text that isn't
+    YAML."""
+    data = yaml.load(text or "", Loader=_ComposeKeys) or {}  # noqa: S506 (a SafeLoader)
+    if not isinstance(data, dict):
+        return text, []
+    old = [k for k in data if k in COMPOSE_TOP or str(k).startswith("x-")]
+    if COMPOSE_KEY in data:
+        compose = data.pop(COMPOSE_KEY)
+    elif old:
+        compose = {k: data.pop(k) for k in old}
+    else:
+        return text, []
+    notes: list[str] = []
+    env: dict[str, str] = {}
+    memory: str | None = None
+    mounts: list[str] = []
+    compose = compose if isinstance(compose, dict) else {}
+    services = compose.get("services")
+    for key in compose:
+        if key != "services":
+            notes.append(f"{key}: left out (no longer supported)")
+    for service, spec in (services if isinstance(services, dict) else {}).items():
+        for key, value in (spec if isinstance(spec, dict) else {}).items():
+            where = f"services.{service}.{key}"
+            if key == "environment":
+                notes += _migrated_env(value, where, env)
+            elif key == "mem_limit" and MEMORY.fullmatch(str(value)):
+                memory = str(value).lower()
+                notes.append(f"{where}: {value} -> sandbox.memory")
+            elif key == "volumes" and isinstance(value, list):
+                notes += _migrated_volumes(value, where, mounts)
+            else:
+                notes.append(f"{where}: left out (no longer supported)")
+    if not notes:
+        notes.append(f"{COMPOSE_KEY}: empty, left out")
+    agent: dict[str, Any] = data["agent"] if isinstance(data.get("agent"), dict) else {}
+    sandbox: dict[str, Any] = (
+        data["sandbox"] if isinstance(data.get("sandbox"), dict) else {}
     )
+    if env:
+        agent["env"] = {**env, **(agent.get("env") or {})}
+        data["agent"] = agent
+    if memory and not sandbox.get("memory"):
+        sandbox["memory"] = memory
+    if mounts:
+        sandbox["mounts"] = [*(sandbox.get("mounts") or []), *mounts]
+    if sandbox:
+        data["sandbox"] = sandbox
+    migrated = yaml.safe_dump(data, sort_keys=False, allow_unicode=True) if data else ""
+    return migrated, notes
 
 
-def compose_node(text: str | None) -> yaml.Node | None:
-    """The node of agbox.local.yaml's `compose:` value, tags as written;
-    raises yaml.YAMLError for text that isn't YAML."""
-    root = yaml.compose(text or "", Loader=yaml.SafeLoader)
-    if not isinstance(root, yaml.MappingNode):
-        return None
-    for key, value in root.value:
-        if isinstance(key, yaml.ScalarNode) and key.value == COMPOSE_KEY:
-            return value if isinstance(value, yaml.Node) else None
-    return None
+def _migrated_env(value: Any, where: str, env: dict[str, str]) -> list[str]:
+    pairs: list[tuple[str, Any]] = []
+    if isinstance(value, dict):
+        pairs = [(str(k), v) for k, v in value.items()]
+    elif isinstance(value, list):
+        for item in value:
+            name, has, given = str(item).partition("=")
+            pairs.append((name, given if has else None))
+    notes = []
+    for name, given in pairs:
+        if given is None or isinstance(given, (dict, list)):
+            notes.append(f"{where}.{name}: left out (no value of its own)")
+        elif env_refused(name) is not None:
+            notes.append(f"{where}.{name}: left out ({env_refused(name)})")
+        else:
+            env[name] = str(given).lower() if isinstance(given, bool) else str(given)
+            notes.append(f"{where}.{name} -> agent.env")
+    return notes
+
+
+def _migrated_volumes(value: list[Any], where: str, mounts: list[str]) -> list[str]:
+    notes = []
+    for volume in value:
+        source, target, read_only = None, None, False
+        if isinstance(volume, dict):
+            if volume.get("type", "bind") == "bind":
+                source, target = volume.get("source"), volume.get("target")
+                read_only = volume.get("read_only") is True
+        elif isinstance(volume, str):
+            parts = volume.split(":")
+            if len(parts) == 3:  # noqa: PLR2004
+                source, target = parts[0], parts[1]
+                read_only = "ro" in parts[2].split(",")
+        shown = f"{where}: {volume if isinstance(volume, str) else source}"
+        if not (read_only and source and source == target):
+            notes.append(
+                f"{shown}: left out (only a read-only bind mount at its own path maps)"
+            )
+            continue
+        problem = mount_refused(str(source))
+        if problem is not None:
+            notes.append(f"{shown}: left out ({problem})")
+        else:
+            mounts.append(str(source))
+            notes.append(f"{shown} -> sandbox.mounts")
+    return notes
 
 
 def load(
@@ -971,10 +1027,12 @@ def load(
     settings: Path | None = None,
     text: str | None = None,
     added: bool = False,
+    local_text: str | None = None,
 ) -> Config:
     """The settings of `root` (`settings`: the folder agbox.yaml is in, when
     it is not `root`); `text`: agbox.yaml's text to check instead of the
-    file's, as an edit would leave it."""
+    file's, as an edit would leave it; `local_text`: agbox.local.yaml's
+    likewise (`agbox init` with a file it migrates, see migrate_local)."""
     where = settings or root
     settings_name, local_name = settings_names(where)
     path = where / settings_name
@@ -987,9 +1045,9 @@ def load(
             text = path.read_text(encoding="utf-8")
         data = parse(text) or {}
         override = where / local_name
-        override_text = (
-            override.read_text(encoding="utf-8") if override.is_file() else None
-        )
+        override_text = local_text
+        if override_text is None and override.is_file():
+            override_text = override.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError, yaml.YAMLError) as error:
         raise ConfigError(f"{path}: {error}") from None
     if not isinstance(data, dict):
@@ -1006,6 +1064,12 @@ def load(
     if unknown:
         raise ConfigError(f"{path}: unknown setting(s): {', '.join(unknown)}")
     data = flatten(data, path)
+    machine = [key for key in MACHINE if data.get(key) is not None]
+    if machine:
+        raise ConfigError(
+            f"{path}: {', '.join(machine)} belong(s) in {OVERRIDE_NAME}: they are "
+            "this machine's (its memory, its folders), not everyone's"
+        )
 
     agents = _str_list(data, "agent.use", path)
     if not agents:
@@ -1083,6 +1147,10 @@ def load(
         agent_settings=_agent_settings(data, path),
         agent_mcp=agent_mcp,
         local_mcp=local_mcp_,
+        env=_env(data, path),
+        local_env=_env(local, local_path),
+        memory=_memory(local, local_path),
+        mounts=_mounts(local, local_path),
         install=_str_list(data, "sandbox.install", path),
         copy=_copy(data, path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
@@ -1097,6 +1165,7 @@ def load(
     mounted = [folder.root for folder in config.folders]
     for folder in config.folders:
         folder.beside = [other for other in mounted if other != folder.root]
+    _check_mounts(config, local_path)
     return config
 
 
@@ -1363,6 +1432,7 @@ def render(
     replace: dict[str, str] | None = None,
     agent_settings: dict[str, Any] | None = None,
     agent_mcp: dict[str, Any] | None = None,
+    env: dict[str, str] | None = None,
     host_access: bool = False,
     self_analysis: bool = True,
     copy: list[str] | None = None,
@@ -1379,6 +1449,7 @@ def render(
             agents="[" + ", ".join(agents) + "]",
             agent_settings=_block(agent_settings or {}, 4, "{}"),
             agent_mcp=_block(agent_mcp or {}, 4, "{}"),
+            agent_env=_block(env or {}, 4, "{}"),
             self_analysis="true" if self_analysis else "false",
             image=f" {scalar(image)}" if image else "",
             install=_block(install or [], 4, "[]"),
@@ -1405,28 +1476,34 @@ def render_local(
     auth: dict[str, dict[str, Any]] | None = None,
     access: dict[str, str] | None = None,
     git_identity: dict[str, str] | None = None,
-    compose: str | None = None,
     local_mcp: dict[str, Any] | None = None,
+    env: dict[str, str] | None = None,
+    memory: str | None = None,
+    mounts: list[str] | None = None,
     own: bool = True,
 ) -> str:
-    """agbox.local.yaml with your own settings and the explaining comments;
-    compose: its `compose:` section's text, kept as it was. own=False: your
-    MCP servers and the compose section alone (your other own settings are in
-    agbox.yaml)."""
+    """agbox.local.yaml with your own settings, this machine's and the
+    explaining comments. own=False: your MCP servers and variables and this
+    machine's settings alone (your other own settings are in agbox.yaml)."""
     mcp = LOCAL_MCP.format(
         agent_mcp=f"  mcp:{_block(local_mcp, 4, '{}')}\n" if local_mcp else ""
     )
-    text = LOCAL_TEMPLATE.format(
-        mcp=mcp,
-        personal=_personal(git_identity, auth, access),
+    variables = LOCAL_ENV.format(
+        agent_env=f"  env:{_block(env, 4, '{}')}\n" if env else ""
+    )
+    machine = LOCAL_MACHINE.format(
+        memory=f" {scalar(memory)}" if memory else "",
+        mounts=_block(mounts or [], 4, "[]"),
     )
     if not own:
-        text = (
-            LOCAL_ONLY_COMPOSE
-            + (f"\nagent:\n{mcp.rstrip()}\n" if local_mcp else "")
-            + text[text.index("\n# Plain Docker Compose") :]
-        )
-    return text + (f"\n{compose.rstrip()}\n" if compose else "")
+        return f"{LOCAL_ONLY_HEADER}\nagent:\n{mcp}{variables}{machine}"
+    text = LOCAL_TEMPLATE.format(
+        mcp=mcp,
+        env=variables,
+        machine=machine,
+        personal=_personal(git_identity, auth, access),
+    )
+    return text.rstrip("\n") + "\n"
 
 
 def has_own(text: str | None) -> bool:
@@ -1647,6 +1724,232 @@ def _host_values(data: dict[str, Any], path: Path) -> dict[str, str]:
                 f"{path}: sandbox.host_values: `{name}` is not a valid variable name"
             )
     return values
+
+
+# agent.env names refused (compared in upper case): agbox's own and what it
+# sets in the sandbox; what steers the proxy, git, ssh or the agent's
+# credentials; and what changes how the programs root runs while it sets the
+# sandbox up (the firewall, the proxy) load their code or settings.
+ENV_REFUSED_PREFIXES = (
+    "AGBOX",
+    "ANTHROPIC_",
+    "CLAUDE_",
+    "GIT_",
+    "SSH_",
+    "LD_",
+    "PYTHON",
+    "XDG_",
+    "SSL_",
+    "WW_",
+)
+ENV_REFUSED = (
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "ALL_PROXY",
+    "FTP_PROXY",
+    "PATH",
+    "HOME",
+    "USER",
+    "SHELL",
+    "ENV",
+    "BASH_ENV",
+    "IFS",
+    "TERM",
+    "TERM_PROGRAM",
+    "TERM_PROGRAM_VERSION",
+    "COLORTERM",
+    "LC_TERMINAL",
+    "LC_TERMINAL_VERSION",
+)
+
+
+def env_refused(name: str) -> str | None:
+    """Why agent.env can't set `name`; None when it can."""
+    if not ENV_NAME.fullmatch(name):
+        return "not a variable name: letters, digits and _, not first a digit"
+    upper = name.upper()
+    agbox_sets = {
+        variable.upper()
+        for agent in AGENTS.values()
+        for variable in [
+            *agent.env,
+            *(
+                [agent.credential.base_url_variable]
+                + [kind.variable for kind in agent.credential.kinds]
+                if agent.credential
+                else []
+            ),
+        ]
+    }
+    if (
+        upper in ENV_REFUSED
+        or upper in agbox_sets
+        or upper.startswith(ENV_REFUSED_PREFIXES)
+    ):
+        return (
+            "agbox sets it, or it steers the proxy, git, ssh, the agent's "
+            "login or how the sandbox is set up"
+        )
+    return None
+
+
+def _env(data: dict[str, Any], path: Path) -> dict[str, str]:
+    """agent.env: name -> text, each name one agent.env may set."""
+    value = data.get("agent.env")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(f"{path}: `agent.env` must map variable names to texts")
+    env: dict[str, str] = {}
+    for name, given in value.items():
+        if not isinstance(name, str):
+            raise ConfigError(f"{path}: agent.env: {name!r} is not a variable name")
+        problem = env_refused(name)
+        if problem is not None:
+            raise ConfigError(f"{path}: agent.env: `{name}` is refused: {problem}")
+        if not isinstance(given, str) or "\0" in given:
+            raise ConfigError(
+                f"{path}: agent.env: `{name}` must be a text (quote a number, "
+                "true or a date)"
+            )
+        env[name] = given
+    return env
+
+
+def _memory(data: dict[str, Any], path: Path) -> str | None:
+    """sandbox.memory: a size Docker reads (16g, 512m), lower case."""
+    value = data.get("sandbox.memory")
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or not MEMORY.fullmatch(value):
+        raise ConfigError(
+            f"{path}: `sandbox.memory` must be a size in megabytes or gigabytes, "
+            "such as 512m or 16g"
+        )
+    return value.lower()
+
+
+# sandbox.mounts: below your home, these (and what is inside them) are
+# refused: keys, credentials, Docker's and agbox's state, macOS's own.
+HOME_REFUSED = (
+    ".ssh",
+    ".config",
+    ".aws",
+    ".gnupg",
+    ".docker",
+    ".kube",
+    "Library",
+    ".colima",
+    ".orbstack",
+    ".rd",
+    ".lima",
+    ".local/share/containers",
+)
+# And these system folders, with what is inside them (Docker's socket
+# among them: /var/run, /run).
+SYSTEM_REFUSED = (
+    "/bin",
+    "/boot",
+    "/dev",
+    "/etc",
+    "/lib",
+    "/lib32",
+    "/lib64",
+    "/libx32",
+    "/private",
+    "/proc",
+    "/root",
+    "/run",
+    "/sbin",
+    "/sys",
+    "/tmp",
+    "/usr",
+    "/var",
+    "/System",
+    "/Library",
+    "/cores",
+)
+# Paths the sandbox's own image and mounts use (generate.HOME,
+# generate.SKILLS_TARGET): a mount holding one would cover it.
+SANDBOX_PATHS = ("/home/agent", "/opt/agbox")
+
+
+def mount_refused(text: str, folders: Iterable[Path] = ()) -> str | None:
+    """Why sandbox.mounts can't hold `text`; None when it can. `folders`:
+    the folders the sandbox clones (and a folder of repositories), which a
+    mount may neither be in nor hold."""
+    path = Path(text).expanduser()
+    if not path.is_absolute():
+        return "not an absolute path (~ is your home)"
+    if any(part in (".", "..") for part in PurePosixPath(text).parts):
+        return "a path with . or .. in it; write it plainly"
+    path = Path(os.path.normpath(path))
+    for at in (path, *path.parents):
+        if at.is_symlink():
+            return f"{at} is a link; name the folder it points to"
+    if not path.exists():
+        return "no such file or folder"
+    if path.is_socket() or path.name.endswith(_SOCKETS):
+        return "a socket: control of a program on this machine"
+    home = Path.home()
+
+    def holds(outer: Path, inner: Path) -> bool:
+        return outer == inner or outer in inner.parents
+
+    if holds(path, home):
+        return "your home folder, or a folder holding it: too much in there"
+    for name in HOME_REFUSED:
+        if holds(home / name, path):
+            return f"inside ~/{name}, which holds keys, credentials or settings"
+    for system in SYSTEM_REFUSED:
+        if holds(Path(system), path):
+            return f"inside {system}, a folder of the system"
+    if path == Path("/"):
+        return "the whole disk"
+    own = [config_home(), cache_dir(), data_dir()]
+    docker_host = os.environ.get("DOCKER_HOST", "")
+    if docker_host.startswith("unix://"):
+        own.append(Path(docker_host[len("unix://") :]))
+    for folder in own:
+        if holds(path, folder) or holds(folder, path):
+            return f"holds or is inside {folder}, agbox's or Docker's own"
+    for target in SANDBOX_PATHS:
+        if holds(path, Path(target)) or holds(Path(target), path):
+            return f"holds or is inside {target}, which the sandbox uses itself"
+    for folder in folders:
+        if holds(path, folder) or holds(folder, path):
+            return (
+                f"holds or is inside {folder}, a folder the sandbox clones: "
+                "add a repository with `sandbox.projects`"
+            )
+    return None
+
+
+_SOCKETS = ("docker.sock", "containerd.sock", "podman.sock", "crio.sock")
+
+
+def _mounts(data: dict[str, Any], path: Path) -> list[Path]:
+    """sandbox.mounts, each checked (but against the folders the sandbox
+    clones: _check_mounts), expanded, once."""
+    found: list[Path] = []
+    for entry in _str_list(data, "sandbox.mounts", path):
+        problem = mount_refused(entry)
+        if problem is not None:
+            raise ConfigError(f"{path}: sandbox.mounts: {entry}: {problem}")
+        mount = Path(os.path.normpath(Path(entry).expanduser()))
+        if mount not in found:
+            found.append(mount)
+    return found
+
+
+def _check_mounts(config: Config, path: Path) -> None:
+    """Refuse a mount in or holding a folder the sandbox clones."""
+    folders = [folder.root for folder in config.folders]
+    for mount in config.mounts:
+        problem = mount_refused(str(mount), folders)
+        if problem is not None:
+            raise ConfigError(f"{path}: sandbox.mounts: {mount}: {problem}")
 
 
 def _agent_settings(data: dict[str, Any], path: Path) -> dict[str, dict]:
@@ -1920,6 +2223,19 @@ def local_mcp_auth(text: str | None, path: Path, mcp: dict[str, Any]) -> dict:
         _token_entry(entry, name, "", path.parent, f"{path}: auth: `{name}`")
         kept[name] = entry
     return kept
+
+
+def local_kept(text: str | None, path: Path) -> dict[str, Any]:
+    """agbox.local.yaml's agent.env, sandbox.memory and sandbox.mounts as
+    written (render_local's `env`, `memory`, `mounts`), for `agbox init` to
+    keep; those it doesn't set are left out."""
+    flat = own_settings(text, path)
+    kept = {
+        "env": flat.get("agent.env"),
+        "memory": flat.get("sandbox.memory"),
+        "mounts": _str_list(flat, "sandbox.mounts", path),
+    }
+    return {key: value for key, value in kept.items() if value}
 
 
 def _local_node(text: str | None, path: Path, *keys: str) -> Any:
