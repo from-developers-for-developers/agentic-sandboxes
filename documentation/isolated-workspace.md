@@ -191,7 +191,10 @@ was mounted into a sandbox before (agbox before 2026-12-23), run
 
 With `sandbox.projects`, each added project gets a clone of its own the same
 way, and its branches come out in its repository as
-`agbox-<this folder>-<hash>/<branch>`; see [projects.md](projects.md).
+`agbox-<this folder>-<hash>/<branch>`; see [projects.md](projects.md). A
+folder of repositories (not one itself) has no clone of its own: only its
+projects are cloned, each at its own path inside it
+([projects.md](projects.md#a-folder-of-repositories)).
 
 ## What it doesn't change
 

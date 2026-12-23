@@ -26,6 +26,48 @@ them: what it reads in one (an issue, a dependency, a file) can steer what it
 does in the others, and every domain and service the sandbox allows serves
 them all. Add a project when the work needs it, not by default.
 
+## A folder of repositories
+
+When the projects sit together in one folder that is not a repository
+itself, that folder can be the sandbox:
+
+```yaml
+# work/agbox.yaml  (work/ holds shop/ and billing/, each a repository)
+sandbox:
+  projects:
+    - path: ./shop
+    - path: ./billing
+```
+
+`agbox init` in such a folder proposes this: it lists the repositories right
+inside it, for you to uncheck any (see
+[configuration.md](configuration.md#setting-a-folder-up)). Then:
+
+- nothing of the folder itself goes into the sandbox: it is not cloned and
+  not mounted. Only its `AGBOX-RULES.md`, if it has one, is mounted
+  read-only, as any folder's is. Its `CLAUDE.md` or `AGENTS.md` is not, so
+  `agbox init` puts the rules into each repository, pointed to from that
+  repository's own instruction files;
+- the agent starts in the folder's path, where each project is its own
+  clone, at `work/shop` and `work/billing`, exactly as an added project is
+  (below); the folder's path itself is empty but for them and belongs to
+  root, so the agent can't write there;
+- its `security.hidden` applies in every project, matched both from the
+  project's folder (`.env` hides `shop/.env`) and from the folder
+  (`shop/config/key.json`). A repository it hides can't be a project;
+- `sandbox.copy` and `security.replace` are refused there: there is no clone
+  of the folder to copy into or show a stand-in in. Give them in each
+  project's own `agbox.yaml`;
+- `agbox fetch`, `agbox sync`, `agbox stop` and the fetch when a session ends
+  work on the projects' clones; the folder has no branches of its own.
+
+A start needs at least one project: a folder that is not a repository and
+lists none stops with the `git init` hint, which mentions `sandbox.projects`
+when it holds repositories. A folder that is a repository is cloned as
+always, and its projects stay outside it, beside it; only a folder of
+repositories holds its projects. Your global settings never make a folder of
+repositories: `sandbox.projects` is for a folder's own `agbox.yaml`.
+
 ## What an added project gets
 
 The same as the main project, worked out from its own folder:

@@ -47,6 +47,28 @@ credentials, git identity, which remote uses which credential) to
 `agbox.local.yaml`. Without a terminal, or with `agbox init --yes`, it writes
 the defaults without asking.
 
+The sandbox works in a clone of a git repository, so what it proposes
+depends on the folder:
+
+- **the top of a repository**: the steps above.
+- **a folder of repositories**: not a repository itself, it holds some right
+  inside (`shop/.git`, `billing/.git`; hidden folders and links are left
+  out). It lists them, all checked, for you to uncheck any; each one kept
+  becomes a project (`sandbox.projects`, `path: ./shop`), cloned at its own
+  path, and the folder itself holds `agbox.yaml` and is not cloned. The
+  agent rules go into each repository instead. `--yes` takes them all. See
+  [projects.md](projects.md#a-folder-of-repositories).
+- **any other folder**: after writing the settings it offers (default yes)
+  to make it a repository and commit what is there. What `security.hidden`
+  matches is never committed: those files' paths go into `.gitignore` first,
+  with `agbox.local.yaml`, and a hidden file git would still add stops it
+  before anything is added. `--yes` leaves git alone: it writes the settings
+  and says that a start needs a repository with a commit. A folder inside a
+  repository, but not its top, is told the same.
+
+Your global settings (`agbox init --global`) serve only a folder that is the
+top of a repository with a commit.
+
 ### Changing the settings later
 
 Run `agbox init` again where there are settings. It asks whether to change

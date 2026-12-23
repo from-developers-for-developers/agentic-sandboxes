@@ -37,7 +37,7 @@ or Linux.
 
 ```console
 pipx install agentic-sandboxes
-cd ~/Projects/shop            # the top of a git repository, with a commit
+cd ~/Projects/shop            # a git repository, or a folder of them
 agbox
 ```
 
@@ -68,6 +68,12 @@ minute or two).
     ○ Go through each setting
     ○ Cancel  write nothing
 ```
+
+In a folder that is not a repository it offers to make it one and commit
+what is there, with what is hidden from the agent kept out; in a folder of
+repositories (`~/Projects` holding `shop/` and `billing/`) it proposes one
+sandbox of them all, each repository its own clone (see
+[documentation/projects.md](documentation/projects.md#a-folder-of-repositories)).
 
 It writes `agbox.yaml`, with a comment on every setting; commit it. Your
 own settings (the login, credentials, git identity) go to `agbox.local.yaml`,

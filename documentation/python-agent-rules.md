@@ -29,7 +29,10 @@ changelog and in [limitations.md](limitations.md):
   host and `git apply` applies in the clone, the agent's come out as `agbox/<branch>` refs, every object
   checked by git; nothing the agent writes reaches the folder, its git
   config or hooks. Every folder the sandbox clones is the top of a git
-  repository with a commit, or the sandbox does not start.
+  repository with a commit, or the sandbox does not start. A folder of
+  repositories (not one itself, with projects) is not cloned or mounted at
+  all, but for its rules file; its `hidden` applies in each project, matched
+  from it too.
 - What `hidden` matches is never readable at its path in the clone, by the
   agent or through a mount agbox adds: the files of the commit checked out
   where agbox started (found with git; letter case ignored, so `.env`
