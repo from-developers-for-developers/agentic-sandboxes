@@ -588,6 +588,10 @@ your project builds against, say. Refused:
 - a folder the sandbox clones (the main one, an added project), a folder
   inside one, or one holding one: add a repository with `sandbox.projects`.
 
+Paths compare by where they really are (links resolved) and with letter
+case ignored, as macOS's disk ignores it: `~/.SSH` and `/USERS/me` are
+refused as `~/.ssh` and `/Users/me` are, on every disk.
+
 `hidden` doesn't apply in a mount: everything in it is readable by the
 agent. A change to the list, like any change to the file, is shown and
 approved before the next start.

@@ -27,7 +27,8 @@ changelog and in [limitations.md](limitations.md):
   `sandbox.mounts` lists, read-only, each refused when it is a link, your
   home or above it, a folder of keys and credentials agbox knows, a system
   folder, a socket, agbox's own or Docker's, or in or holding a folder the
-  sandbox clones), no home folder, no host credentials, no Docker socket.
+  sandbox clones, comparing real paths with letter case ignored), no home
+  folder, no host credentials, no Docker socket.
   agbox writes the sandbox's compose file itself: no setting passes Docker
   Compose through. `agent.env` never enters the container's environment: it
   goes into the agent's managed settings, so only the agent's process and

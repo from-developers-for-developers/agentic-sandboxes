@@ -246,6 +246,39 @@ def test_mounts_refuse_home_and_its_secrets(root: Path, where: str) -> None:
         cfg.load(root)
 
 
+@pytest.mark.parametrize(
+    "where", ["~/.SSH", "~/.Config/gh", "~/LIBRARY/Keychains", "~/.Aws"]
+)
+def test_mounts_refuse_home_secrets_in_any_letter_case(root: Path, where: str) -> None:
+    # On a disk that ignores case (macOS's) these are ~/.ssh and the rest;
+    # here they are folders of their own, refused all the same.
+    path = Path(where).expanduser()
+    path.mkdir(parents=True)
+    _refused(root, str(path), "which holds keys, credentials or settings")
+
+
+def test_mounts_refuse_home_and_clones_in_another_spelling(root: Path) -> None:
+    home = Path.home()
+    other = home.with_name(home.name.upper())  # /USERS/ME for /Users/me
+    other.mkdir()
+    _refused(root, str(other), "your home folder")
+    clone = root.with_name(root.name.upper())
+    clone.mkdir()
+    _refused(root, str(clone), "a folder the sandbox clones")
+
+
+def test_mounts_compare_real_paths(root: Path, tmp_path: Path) -> None:
+    # Your home reached through a link: its .ssh by its real path is
+    # refused all the same.
+    real = tmp_path / "real-home"
+    (real / ".ssh").mkdir(parents=True)
+    linked = tmp_path / "linked-home"
+    linked.symlink_to(real)
+    with mock.patch.dict(os.environ, {"HOME": str(linked)}):
+        _refused(root, str(real / ".ssh"), "inside ~/.ssh")
+        _refused(root, str(real), "your home folder")
+
+
 def test_mounts_refuse_system_folders(root: Path) -> None:
     _refused(root, "/etc", "a folder of the system")
     _refused(root, "/usr/bin", "a folder of the system")

@@ -1889,12 +1889,16 @@ def mount_refused(text: str, folders: Iterable[Path] = ()) -> str | None:
             return f"{at} is a link; name the folder it points to"
     if not path.exists():
         return "no such file or folder"
-    if path.is_socket() or path.name.endswith(_SOCKETS):
+    if path.is_socket() or path.name.casefold().endswith(_SOCKETS):
         return "a socket: control of a program on this machine"
     home = Path.home()
 
     def holds(outer: Path, inner: Path) -> bool:
-        return outer == inner or outer in inner.parents
+        # Real paths, letter case ignored: on a disk that ignores case
+        # (macOS's, as a rule) ~/.SSH is ~/.ssh and /USERS/me your home; on
+        # one that doesn't this refuses a little more.
+        outer_key, inner_key = _mount_key(outer), _mount_key(inner)
+        return outer_key == inner_key or outer_key in inner_key.parents
 
     if holds(path, home):
         return "your home folder, or a folder holding it: too much in there"
@@ -1926,6 +1930,11 @@ def mount_refused(text: str, folders: Iterable[Path] = ()) -> str | None:
 
 
 _SOCKETS = ("docker.sock", "containerd.sock", "podman.sock", "crio.sock")
+
+
+def _mount_key(path: Path) -> PurePosixPath:
+    """How mount_refused compares paths: resolved, then case-folded."""
+    return PurePosixPath(os.path.realpath(path).casefold())
 
 
 def _mounts(data: dict[str, Any], path: Path) -> list[Path]:
