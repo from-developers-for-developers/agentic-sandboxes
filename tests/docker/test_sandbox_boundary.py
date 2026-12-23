@@ -183,7 +183,7 @@ def test_each_project_s_clone_in_the_helper_container(
     tmp_path: Path, image: str, helper_image: None, cleanup: list[list[str]]
 ) -> None:
     billing = repository(tmp_path / "billing")
-    touch(billing, ".env", "PASSWORD=billing\n")  # untracked: stays out
+    touch(billing, ".env", "PASSWORD=billing\n")  # untracked, but hidden: stays out
     root = project(tmp_path, "shop")
     edit_config(root, "  projects: []\n", "  projects:\n    - path: ../billing\n")
     git(root, "init", "-q", "-b", "main")
@@ -228,6 +228,67 @@ def test_each_project_s_clone_in_the_helper_container(
     assert git(billing, "show", f"{namespace}/feature/x:work.txt") == "agent"
     assert git(billing, "for-each-ref", "refs/remotes/agbox/") == ""
     assert git(billing, "status", "--porcelain") == "?? .env"
+
+
+def test_your_uncommitted_work_in_the_helper_container(
+    tmp_path: Path,
+    image: str,
+    helper_image: None,
+    cleanup: list[list[str]],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    root = project(tmp_path, "shop")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "settings")
+    touch(root, "README.md", "changed\n")
+    touch(root, "notes/todo.txt", "untracked\n")
+    touch(root, "Secrets/key.json", "KEY\n")  # hidden: secrets/, any case
+    touch(root, ".ENV", "PASSWORD=shop\n")  # hidden: .env, any case
+    config = cfg.load(root)
+    volume = workspace.volume_name(config)
+    cleanup.append(["volume", "rm", "-f", volume])
+
+    def in_clone(script: str) -> str:
+        return run_docker(
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--user",
+            USER,
+            "-e",
+            "HOME=/tmp",
+            "--mount",
+            f"type=volume,source={volume},target={root}",
+            "-w",
+            str(root),
+            "--entrypoint",
+            "sh",
+            image,
+            "-c",
+            script,
+        )
+
+    workspace_cli.fill(config, CLAUDE)
+    assert "main: your uncommitted changes brought in" in capsys.readouterr().err
+    in_clone(
+        'test "$(cat README.md)" = changed && test -f notes/todo.txt '
+        "&& test ! -e Secrets && test ! -e .ENV"
+    )
+    # Your newer work replaces it while the agent changed nothing...
+    touch(root, "README.md", "changed again\n")
+    workspace_cli.fill(config, CLAUDE)
+    in_clone('test "$(cat README.md)" = "changed again"')
+    # ...and stays out once it has.
+    in_clone("echo agent >>notes/todo.txt")
+    touch(root, "README.md", "a third time\n")
+    capsys.readouterr()
+    workspace_cli.fill(config, CLAUDE)
+    assert "the agent has its own changes on main" in capsys.readouterr().err
+    in_clone(
+        'test "$(cat README.md)" = "changed again" && grep -q agent notes/todo.txt'
+    )
 
 
 RELAY = """

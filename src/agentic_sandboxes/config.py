@@ -1977,9 +1977,8 @@ def _workspace_gone(data: dict[str, Any], path: Path) -> None:
             f"{path}: `sandbox.workspace: shared` is gone: the agent always works "
             "in a clone of this folder's git repository, and only commits reach "
             "this folder. Remove the line; the folder must be the top of a git "
-            "repository with a commit (`git init` and commit first if it isn't). "
-            "Commit what the agent should see: uncommitted work isn't in the "
-            "clone yet (`sandbox.copy` brings in files git doesn't hold)"
+            "repository with a commit (`git init` and commit first if it isn't); "
+            "`sandbox.copy` brings in files git ignores"
         )
     raise ConfigError(
         f"{path}: `sandbox.workspace` is no longer needed: the agent always works "

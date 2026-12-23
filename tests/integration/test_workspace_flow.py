@@ -614,3 +614,238 @@ def test_a_fetch_asked_for_brings_the_agents_commit_out(
     assert git(host, "log", "-1", "--format=%s", "agbox/feature") == "agent: b.txt"
     # Only agbox/* was written: your branches are as they were.
     assert git(host, "branch", "--format=%(refname:short)") == "dev"
+
+
+def _patch(config: cfg.Config) -> Path:
+    return workspace.transfer_dir(config) / "in" / workspace.UNCOMMITTED_PATCH
+
+
+def test_your_uncommitted_work_reaches_the_agents_branch(
+    host: Path, tmp_path: Path
+) -> None:
+    (host / "gone.txt").write_text("gone\n")
+    (host / "logo.bin").write_bytes(bytes(range(256)))
+    git(host, "add", ".")
+    git(host, "commit", "-qm", "more")
+    (host / "a.txt").write_text("staged\n")
+    git(host, "add", "a.txt")
+    (host / "a.txt").write_text("staged\nand not\n")
+    (host / "gone.txt").unlink()
+    (host / "logo.bin").write_bytes(bytes(range(255, -1, -1)) * 3)
+    (host / "new").mkdir()
+    (host / "new" / "notes.md").write_text("untracked\n")
+    (host / "new" / "blob.bin").write_bytes(b"\0\1\2\3" * 1000)
+    (host / "run.sh").write_text("#!/bin/sh\n")
+    (host / "run.sh").chmod(0o755)
+    (host / "link").symlink_to("/etc/hostname")
+    (host / "conf").mkdir()
+    (host / "conf" / "ignored.yml").write_text("ignored\n")
+    config = settings(host)
+    clone = tmp_path / "clone"
+    lines = start(config, clone)
+    assert "dev: your uncommitted changes brought in" in lines
+    assert (clone / "a.txt").read_text() == "staged\nand not\n"
+    assert not (clone / "gone.txt").exists()
+    assert (clone / "logo.bin").read_bytes() == bytes(range(255, -1, -1)) * 3
+    assert (clone / "new" / "notes.md").read_text() == "untracked\n"
+    assert (clone / "new" / "blob.bin").read_bytes() == b"\0\1\2\3" * 1000
+    assert os.access(clone / "run.sh", os.X_OK)
+    assert not os.path.lexists(clone / "link")
+    assert not (clone / "conf").exists()
+    # Not committed in the clone either: the agent's branch is yours.
+    assert git(clone, "rev-parse", "HEAD") == git(host, "rev-parse", "HEAD")
+    # The host's own index and files are as they were.
+    assert git(host, "diff", "--cached", "--name-only") == "a.txt"
+    assert "new/" in git(host, "status", "--porcelain")
+    # Nothing of it is the agent's: a fetch says nothing about it.
+    workspace.prepare_inbound(workspace.Clone.of(config), host, git=False, files=False)
+    lines = helper(config, clone, workspace.EXPORT)
+    assert not any("uncommitted change(s)" in x for x in lines)
+
+
+def test_your_newer_uncommitted_work_replaces_the_last(
+    host: Path, tmp_path: Path
+) -> None:
+    config = settings(host)
+    clone = tmp_path / "clone"
+    (host / "a.txt").write_text("first try\n")
+    (host / "draft.txt").write_text("draft\n")
+    start(config, clone)
+    # You committed part, threw the rest away and changed something else.
+    git(host, "add", "a.txt")
+    git(host, "commit", "-qm", "yours")
+    (host / "draft.txt").unlink()
+    (host / "b.txt").write_text("next\n")
+    lines = start(config, clone)
+    assert "dev: brought up to date with yours" in lines
+    assert "dev: your uncommitted changes brought in" in lines
+    assert git(clone, "rev-parse", "HEAD") == git(host, "rev-parse", "HEAD")
+    assert not (clone / "draft.txt").exists()
+    assert (clone / "b.txt").read_text() == "next\n"
+    # And nothing left uncommitted: the clone is clean again.
+    (host / "b.txt").unlink()
+    lines = start(config, clone)
+    assert not _patch(config).exists()
+    assert not any("uncommitted" in x for x in lines)
+    assert git(clone, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("staged", [True, False])
+def test_hidden_and_replaced_paths_never_come_in_uncommitted(
+    host: Path, tmp_path: Path, staged: bool
+) -> None:
+    (host / ".gitignore").write_text("")
+    (host / "Secrets").mkdir()
+    (host / "Secrets" / "key.pem").write_text("KEY\n")
+    (host / ".ENV").write_text("SECRET=1\n")
+    (host / "app").mkdir()
+    (host / "app" / ".Env.local").write_text("not hidden\n")
+    (host / "config").mkdir()
+    (host / "config" / "DB.yml").write_text("password: 1\n")
+    (host / "stand-in.yml").write_text("password: none\n")
+    (host / "ok.txt").write_text("fine\n")
+    if staged:
+        git(host, "add", ".")
+    config = settings(
+        host,
+        hidden=[".env", "secrets/"],
+        replace={"config/db.yml": "stand-in.yml"},
+    )
+    clone = tmp_path / "clone"
+    lines = start(config, clone)
+    assert "dev: your uncommitted changes brought in" in lines
+    patch = _patch(config).read_bytes()
+    for secret in (b"KEY", b"SECRET=1", b"password: 1"):
+        assert secret not in patch
+    assert not (clone / ".ENV").exists()
+    assert not (clone / "Secrets").exists()
+    assert not (clone / "config" / "DB.yml").exists()
+    assert (clone / "ok.txt").read_text() == "fine\n"
+    assert (clone / "app" / ".Env.local").read_text() == "not hidden\n"
+
+
+def test_a_change_to_a_committed_hidden_file_stays_out(
+    host: Path, tmp_path: Path
+) -> None:
+    (host / ".env").write_text("SECRET=old\n")
+    git(host, "add", "-f", ".env")
+    git(host, "commit", "-qm", "env")
+    (host / ".env").write_text("SECRET=new\n")
+    git(host, "add", "-f", ".env")
+    (host / "a.txt").write_text("changed\n")
+    config = settings(host, hidden=[".ENV"])
+    clone = tmp_path / "clone"
+    start(config, clone)
+    assert b"SECRET" not in _patch(config).read_bytes()
+    assert (clone / ".env").read_text() == "SECRET=old\n"
+    assert (clone / "a.txt").read_text() == "changed\n"
+
+
+def test_uncommitted_work_stays_out_once_the_agent_changed_the_tree(
+    host: Path, tmp_path: Path
+) -> None:
+    config = settings(host)
+    clone = tmp_path / "clone"
+    (host / "a.txt").write_text("yours\n")
+    start(config, clone)
+    (clone / "a.txt").write_text("the agent's\n")
+    (host / "b.txt").write_text("more of yours\n")
+    lines = start(config, clone)
+    assert (
+        "your uncommitted changes were not brought in: the agent has its own "
+        "changes on dev"
+    ) in lines
+    assert (clone / "a.txt").read_text() == "the agent's\n"
+    assert not (clone / "b.txt").exists()
+    # Its new file counts as a change too.
+    git(clone, "checkout", "-q", "--", "a.txt")
+    (clone / "mine.txt").write_text("agent\n")
+    lines = start(config, clone)
+    assert any("the agent has its own changes on dev" in x for x in lines)
+    assert (clone / "mine.txt").exists()
+
+
+def test_uncommitted_work_stays_out_once_the_agent_committed(
+    host: Path, tmp_path: Path
+) -> None:
+    config = settings(host)
+    clone = tmp_path / "clone"
+    start(config, clone)
+    agent_commits(clone, "b.txt", "agent\n")
+    (host / "a.txt").write_text("yours\n")
+    lines = start(config, clone)
+    assert (
+        "your uncommitted changes were not brought in: the agent has its own "
+        "commits on dev"
+    ) in lines
+    assert (clone / "a.txt").read_text() == "one\n"
+
+
+def test_uncommitted_work_waits_for_the_next_start_during_a_session(
+    host: Path, tmp_path: Path
+) -> None:
+    config = settings(host)
+    clone = tmp_path / "clone"
+    start(config, clone)
+    (host / "a.txt").write_text("yours\n")
+    lines = start(config, clone, workspace.SYNC_GIT)
+    assert any("come in at the sandbox's next start" in x for x in lines)
+    assert (clone / "a.txt").read_text() == "one\n"
+
+
+def test_nothing_uncommitted_means_no_patch(host: Path, tmp_path: Path) -> None:
+    config = settings(host)
+    clone = tmp_path / "clone"
+    lines = start(config, clone)
+    assert not _patch(config).exists()
+    assert not any("uncommitted" in x for x in lines)
+
+
+def test_a_large_untracked_file_stays_out_and_is_said(
+    host: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workspace, "MAX_UNTRACKED_FILE_BYTES", 10)
+    (host / "big.txt").write_text("x" * 11)
+    (host / "small.txt").write_text("x\n")
+    inbound = workspace.prepare_inbound(
+        workspace.Clone.of(settings(host)), host, git=True, files=False
+    )
+    assert any("1 untracked file(s)" in x for x in inbound.left_out)
+    patch = _patch(settings(host)).read_text()
+    assert "small.txt" in patch
+    assert "big.txt" not in patch
+
+
+def test_a_worktree_start_brings_the_worktrees_uncommitted_work(
+    host: Path, tmp_path: Path
+) -> None:
+    tree = tmp_path / "tree"
+    git(host, "worktree", "add", "-q", "-b", "feature", str(tree))
+    (tree / "a.txt").write_text("in the worktree\n")
+    (host / "a.txt").write_text("in the folder\n")
+    config = settings(host)
+    workspace.prepare_inbound(workspace.Clone.of(config), tree, git=True, files=False)
+    clone = tmp_path / "clone"
+    helper(config, clone, workspace.START)
+    assert (clone / "a.txt").read_text() == "in the worktree\n"
+
+
+def test_what_docker_makes_to_mount_over_is_not_the_agents_change(
+    host: Path, tmp_path: Path
+) -> None:
+    (host / ".gitignore").write_text("stand-in.yml\n")
+    (host / "stand-in.yml").write_text("password: none\n")
+    git(host, "add", ".gitignore")
+    git(host, "commit", "-qm", "ignore")
+    config = settings(host, replace={"config/db.yml": "stand-in.yml"})
+    clone = tmp_path / "clone"
+    (host / "a.txt").write_text("yours\n")
+    start(config, clone)
+    # The sandbox's start: Docker makes the path it mounts the stand-in at.
+    (clone / "config").mkdir()
+    (clone / "config" / "db.yml").write_text("")
+    (host / "a.txt").write_text("yours, later\n")
+    lines = start(config, clone)
+    assert "dev: your uncommitted changes brought in" in lines
+    assert (clone / "a.txt").read_text() == "yours, later\n"
+    assert (clone / "config" / "db.yml").exists()

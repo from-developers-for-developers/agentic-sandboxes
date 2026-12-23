@@ -62,7 +62,7 @@ def test_a_shared_workspace_is_refused_with_how_to_move(root: Path) -> None:
     assert str(root / cfg.CONFIG_NAME) in message
     assert "`sandbox.workspace: shared` is gone" in message
     assert "`git init`" in message
-    assert "uncommitted work isn't in the clone" in message
+    assert "uncommitted" not in message
 
 
 @pytest.mark.parametrize("value", ["isolated", "sometimes", "[isolated]", "''"])

@@ -5,7 +5,8 @@
 # ($AGBOX_WORKSPACE), what goes in read-only at /run/agbox-workspace/in and a
 # folder for what comes out at /run/agbox-workspace/out.
 #
-#   start        take your commits in, follow your branch, copy sandbox.copy
+#   start        take your commits in, follow your branch, bring your
+#                uncommitted work in, copy sandbox.copy
 #   sync-git     take your commits in, leaving the agent's checkout alone
 #   sync-files   copy sandbox.copy again
 #   export       bundle the agent's branches for `agbox fetch`
@@ -224,6 +225,113 @@ HOOK
   chmod 755 "$hook"
 }
 
+# Your uncommitted work: in/uncommitted.patch, made by git on your machine
+# (`git diff HEAD --binary`, untracked files as new ones, hidden paths left
+# out). It goes onto the agent's branch at a start only while the agent has
+# changed nothing there: the branch is at your commit and its working tree
+# holds nothing but what agbox put there at the last start (.git/agbox-
+# uncommitted remembers that: the commit, the working tree as a tree object,
+# the branch). That is taken out again first, so your commits can
+# fast-forward the branch and your work of now goes in in its place.
+mark=.git/agbox-uncommitted
+# The paths the sandbox mounts over, NUL-separated: Docker makes those
+# missing in the clone, so they never count as the agent's changes.
+mounted=.git/agbox-mountpoints
+# A copy of the clone's index, for the trees below: the clone's own index is
+# never locked or changed by them.
+scratch="$dir/.git/agbox-index"
+ours=no
+
+# The working tree as a tree object: tracked files and the untracked ones
+# git doesn't ignore, the paths the sandbox mounts over as HEAD has them.
+scratch_git() (
+  GIT_INDEX_FILE="$scratch"
+  export GIT_INDEX_FILE
+  g "$@"
+)
+worktree_tree() {
+  rm -f "$scratch"
+  if [ -f .git/index ] && [ ! -L .git/index ]; then
+    cp .git/index "$scratch" || return 1
+  else
+    scratch_git read-tree HEAD || return 1
+  fi
+  scratch_git add -A >/dev/null 2>&1 || return 1
+  if [ -s "$mounted" ] && [ ! -L "$mounted" ]; then
+    scratch_git --literal-pathspecs reset -q HEAD --pathspec-file-nul \
+      --pathspec-from-file="$mounted" >/dev/null 2>&1 || true
+  fi
+  scratch_git write-tree || return 1
+  rm -f "$scratch"
+}
+
+# Whether the clone is as the last start left it: $1, its working tree now.
+as_left() {
+  [ -f "$mark" ] && [ ! -L "$mark" ] && [ -n "$1" ] || return 1
+  { read -r left_commit && read -r left_tree && read -r left_branch; } <"$mark" ||
+    return 1
+  [ "$left_commit" = "$(g rev-parse HEAD)" ] && [ "$left_tree" = "$1" ] &&
+    [ "$left_branch" = "$(g symbolic-ref --quiet --short HEAD 2>/dev/null || true)" ]
+}
+
+# Before a start moves anything: what the last start brought in, taken out
+# while the agent changed nothing since; ours=yes when the working tree is
+# then the commit's, nothing of the agent's in it.
+take_ours_out() {
+  if [ ! -d .git ] || ! has HEAD; then
+    ours=yes
+    return 0
+  fi
+  now=$(worktree_tree) || now=""
+  if as_left "$now" && scratch_git read-tree "$now" &&
+    scratch_git update-index -q --refresh &&
+    scratch_git read-tree -m -u "$now" HEAD && g reset -q; then
+    ours=yes
+  elif [ -n "$now" ] && [ "$now" = "$(g rev-parse 'HEAD^{tree}')" ]; then
+    ours=yes
+  fi
+  rm -f "$mark"
+}
+
+bring_yours_in() {
+  patch="$in/uncommitted.patch"
+  [ -s "$patch" ] || return 0
+  branch=$(cat "$in/branch")
+  head=$(cat "$in/head")
+  current=$(g symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+  not="your uncommitted changes were not brought in"
+  if [ "$ours" != yes ]; then
+    report "$not: the agent has its own changes on ${current:-a detached HEAD}"
+  elif [ -z "$branch" ]; then
+    report "$not: your folder has no branch checked out"
+  elif [ "$current" != "$branch" ]; then
+    report "$not: the sandbox is on ${current:-a detached HEAD}, not $branch"
+  elif [ "$(g rev-parse HEAD)" != "$head" ]; then
+    if g merge-base --is-ancestor "$head" HEAD 2>/dev/null; then
+      report "$not: the agent has its own commits on $branch"
+    else
+      report "$not: $branch in the sandbox is not at your commit"
+    fi
+  elif g apply --whitespace=nowarn "$patch" 2>/dev/null; then
+    report "$branch: your uncommitted changes brought in"
+  else
+    report "$not: they don't apply to $branch in the sandbox"
+  fi
+}
+
+# After a start: what it left in the working tree, remembered while that is
+# agbox's alone (your uncommitted work, sandbox.copy).
+remember_ours() {
+  rm -f "$mark" "$mounted"
+  if [ -s "$in/mountpoints" ]; then
+    tr '\n' '\0' <"$in/mountpoints" >"$mounted"
+  fi
+  [ "$ours" = yes ] && has HEAD || return 0
+  now=$(worktree_tree) || return 0
+  current=$(g symbolic-ref --quiet --short HEAD 2>/dev/null || true)
+  printf '%s\n%s\n%s\n' "$(g rev-parse HEAD)" "$now" "$current" >"$mark"
+}
+
 copy_in() {
   [ -s "$in/copy-list" ] || return 0
   while read -r entry; do
@@ -245,6 +353,10 @@ export_out() {
   # No index refresh: the agent may be committing right now, and the
   # index.lock a refresh takes would fail its next command.
   changed=$(g --no-optional-locks status --porcelain 2>/dev/null | wc -l | tr -d ' ')
+  # Your own uncommitted work, as the start brought it in, is not the agent's.
+  if [ "$changed" != 0 ] && as_left "$(worktree_tree || true)"; then
+    changed=0
+  fi
   if [ "$changed" != 0 ]; then
     on=$(g symbolic-ref --quiet --short HEAD 2>/dev/null || echo "a detached HEAD")
     report "$changed uncommitted change(s) on $on stay in the sandbox: only commits come out"
@@ -270,8 +382,20 @@ export_out() {
 }
 
 case "$action" in
-  start) take_in start; copy_in ;;
-  sync-git) take_in sync ;;
+  start)
+    take_ours_out
+    rm -f "$scratch"
+    take_in start
+    bring_yours_in
+    copy_in
+    remember_ours
+    ;;
+  sync-git)
+    take_in sync
+    if [ -s "$in/uncommitted.patch" ]; then
+      report "your uncommitted changes come in at the sandbox's next start, not during a session"
+    fi
+    ;;
   sync-files) copy_in ;;
   export) export_out ;;
   *) echo "workspace.sh: unknown action: $action" >&2; exit 2 ;;

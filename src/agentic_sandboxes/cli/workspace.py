@@ -74,6 +74,8 @@ def _git_in(
         inbound = _prepare(clone, git=True, files=files)
         _helper(clone, image, action)
     workspace.remember_sent(clone, inbound)
+    for line in inbound.left_out:
+        _tell(f"{clone.label}{line}")
     return inbound
 
 
