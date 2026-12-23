@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""An isolated workspace from the command line: the clone made or brought up
+"""The sandbox's workspace from the command line: the clone made or brought up
 to date before a start, `agbox sync` and `agbox fetch` (see workspace.py)."""
 
 from __future__ import annotations
@@ -34,8 +34,7 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     sandbox.copy in. A sandbox of the folder already running keeps its
     checkouts."""
     clones = workspace.clones(config)
-    for clone in clones:
-        workspace.check_repository(clone)
+    workspace.check_repositories(config)
     workspace.make_folders(config)
     image = generate.image_name(config, agent)
     with startlock.workspace(config):
@@ -79,9 +78,7 @@ def _git_in(
 
 
 def _start(clone: workspace.Clone) -> Path:
-    """Whose checkout the clone follows: the main folder's where agbox
-    started (a worktree of it, say); an added project's own folder."""
-    return (started_in or clone.root) if clone.name is None else clone.root
+    return workspace.start_of(clone, started_in)
 
 
 def fetch(
@@ -96,7 +93,7 @@ def fetch(
     added project's repository, under Clone.namespace). quiet: the
     helper's output is not shown, only told through `say` when it fails;
     agent: whose image the helper runs in (None: the folder's default)."""
-    image = _ready(config, "fetch", agent)
+    image = _ready(config, agent)
     fetched: list[workspace.Clone] = []
     failed: list[str] = []
     with startlock.workspace(config):
@@ -165,8 +162,6 @@ def after_session(config: cfg.Config) -> None:
     there once you are back at your prompt. A
     failure only warns: `agbox fetch` tries again, and the commits stay in the
     clone meanwhile."""
-    if not workspace.isolated(config):
-        return
     try:
         fetch(config, prune=False, hint=False)
     except (AgboxError, OSError, subprocess.SubprocessError) as error:
@@ -181,11 +176,10 @@ def sync(config: cfg.Config, what: str) -> int:
     """`agbox sync [git|files]`: your commits, sandbox.copy, or both, into
     each clone now. A running sandbox keeps its checkouts: your newer commits
     wait at host/<branch> for the agent."""
-    image = _ready(config, "sync")
+    image = _ready(config)
     git, files = what in ("all", "git"), what in ("all", "files")
     clones = workspace.clones(config)
-    for clone in clones:
-        workspace.check_repository(clone)
+    workspace.check_repositories(config)
     with startlock.workspace(config):
         running = _running(config)
         for clone in clones:
@@ -202,15 +196,9 @@ def sync(config: cfg.Config, what: str) -> int:
     return 0
 
 
-def _ready(config: cfg.Config, command: str, agent: Agent | None = None) -> str:
-    """The image the helper runs in, for `agbox <command>` on a clone that
-    exists."""
-    if not workspace.isolated(config):
-        raise AgboxError(
-            f"`agbox {command}` is for an isolated workspace "
-            "(`sandbox.workspace: isolated` in agbox.yaml); with a shared one "
-            "the agent works in this folder itself"
-        )
+def _ready(config: cfg.Config, agent: Agent | None = None) -> str:
+    """The image the helper runs in, for `agbox fetch` or `agbox sync` on a
+    clone that exists."""
     docker.require_docker()
     from .sandbox import agent_for  # sandbox imports this module
 

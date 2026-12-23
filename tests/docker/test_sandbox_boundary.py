@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The sandbox's boundary with an added project, as Docker enforces it: the
-mounts compose would make, the workspace helper in its container, the
-session's request socket and the services of two stacks. Run with
+clones and the mounts over them compose would make, the workspace helper in
+its container, the session's request socket and the services of two stacks. Run with
 `scripts/test-docker`."""
 
 from __future__ import annotations
@@ -68,12 +68,19 @@ def shop_with_billing(tmp_path: Path, entry: str = "path: ../billing") -> cfg.Co
     return cfg.load(root)
 
 
-def run_mounts(volumes: list[dict]) -> list[str]:
-    """`docker run` options for the binds and tmpfs mounts of a compose
-    service, in order: as the sandbox gets them (its own volumes left out)."""
+def run_mounts(volumes: list[dict], named: dict[str, dict]) -> list[str]:
+    """`docker run` options for the clones, binds and tmpfs mounts of a
+    compose service, in order: as the sandbox gets them (`named`: the compose
+    file's volumes; the agent's home left out)."""
     args: list[str] = []
     for volume in volumes:
-        if volume["type"] == "bind":
+        if volume["type"] == "volume" and named[volume["source"]].get("external"):
+            args += [
+                "--mount",
+                f"type=volume,source={named[volume['source']]['name']},"
+                f"target={volume['target']}",
+            ]
+        elif volume["type"] == "bind":
             args += [
                 "--mount",
                 f"type=bind,source={volume['source']},target={volume['target']}"
@@ -94,67 +101,11 @@ for path in "$@"; do
     readonly:*) p=${path#readonly:}; ! writable "$p" || no "$p is writable" ;;
     empty:*) p=${path#empty:}; [ ! -s "$p" ] || no "$p is not empty" ;;
     emptydir:*) p=${path#emptydir:}; [ -z "$(ls -A "$p")" ] || no "$p has files" ;;
-    nohook:*) p=${path#nohook:}
-      ! ( : >"$p/agent-hook" ) 2>/dev/null || no "wrote in $p" ;;
+    make:*) p=${path#make:}; echo agent >"$p" || no "can't make $p" ;;
   esac
 done
 exit $failed
 """
-
-
-def test_an_added_project_s_mounts_hold_inside_docker(
-    tmp_path: Path, image: str
-) -> None:
-    billing = repository(tmp_path / "billing")
-    (billing / cfg.CONFIG_NAME).write_text(
-        "agent:\n  use: [claude]\nsecurity:\n  hidden: [certs/]\n"
-    )
-    touch(billing, ".env", "PASSWORD=billing\n")
-    touch(billing, "certs/key.pem", "KEY\n")
-    touch(billing, RULES_NAME, "rules\n")
-    touch(billing, "src/app.py", "print(1)\n")
-    config = shop_with_billing(tmp_path)
-    touch(config.root, ".env", "PASSWORD=shop\n")
-    config = cfg.load(config.root)
-    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
-    path = generate.write_all(
-        config, CLAUDE, dockerfile_text=text, networks=[], git_identity={}
-    )
-    service = yaml.safe_load(path.read_text())["services"]["claude"]
-
-    checks = [
-        f"write:{billing / 'src' / 'app.py'}",
-        f"empty:{billing / '.env'}",
-        f"readonly:{billing / '.env'}",
-        f"emptydir:{billing / 'certs'}",
-        f"nohook:{billing / '.git' / 'hooks'}",
-        f"readonly:{billing / '.git' / 'config'}",
-        f"readonly:{billing / cfg.CONFIG_NAME}",
-        f"readonly:{billing / RULES_NAME}",
-        f"empty:{config.root / '.env'}",
-        f"readonly:{config.root / cfg.CONFIG_NAME}",
-    ]
-    output = run_docker(
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "--user",
-        USER,
-        *run_mounts(service["volumes"]),
-        image,
-        "sh",
-        "-c",
-        CHECKS,
-        "checks",
-        *checks,
-        check=False,
-    )
-    assert "FAILED" not in output, output
-    # What the sandbox wrote reached billing's folder; nothing else did.
-    assert (billing / ".env").read_text() == "PASSWORD=billing\n"
-    assert (billing / "certs" / "key.pem").read_text() == "KEY\n"
-    assert not (billing / ".git" / "hooks" / "agent-hook").exists()
 
 
 @pytest.fixture
@@ -164,13 +115,76 @@ def helper_image(image: str) -> Iterator[None]:
         yield
 
 
+def test_an_added_project_s_clone_hides_inside_docker(
+    tmp_path: Path, image: str, helper_image: None, cleanup: list[list[str]]
+) -> None:
+    billing = repository(tmp_path / "billing")
+    (billing / cfg.CONFIG_NAME).write_text(
+        "agent:\n  use: [claude]\nsecurity:\n  hidden: [certs/]\n"
+    )
+    touch(billing, ".env", "PASSWORD=billing\n")
+    touch(billing, "certs/key.pem", "KEY\n")
+    touch(billing, RULES_NAME, "rules\n")
+    touch(billing, "src/app.py", "print(1)\n")
+    git(billing, "add", ".")
+    git(billing, "commit", "-qm", "secrets")
+    root = project(tmp_path, "shop")
+    edit_config(root, "  projects: []\n", "  projects:\n    - path: ../billing\n")
+    touch(root, ".env", "PASSWORD=shop\n")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "settings")
+    config = cfg.load(root)
+    for clone in workspace.clones(config):
+        cleanup.append(["volume", "rm", "-f", clone.volume])
+    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
+    path = generate.write_all(
+        config, CLAUDE, dockerfile_text=text, networks=[], git_identity={}
+    )
+    workspace_cli.fill(config, CLAUDE)
+    document = yaml.safe_load(path.read_text())
+    service = document["services"]["claude"]
+
+    checks = [
+        f"write:{billing / 'src' / 'app.py'}",
+        f"make:{billing / 'src' / 'agent.py'}",
+        f"empty:{billing / '.env'}",
+        f"readonly:{billing / '.env'}",
+        f"emptydir:{billing / 'certs'}",
+        f"readonly:{billing / RULES_NAME}",
+        f"empty:{root / '.env'}",
+        f"make:{root / 'agent.txt'}",
+    ]
+    output = run_docker(
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--user",
+        USER,
+        *run_mounts(service["volumes"], document["volumes"]),
+        image,
+        "sh",
+        "-c",
+        CHECKS,
+        "checks",
+        *checks,
+        check=False,
+    )
+    assert "FAILED" not in output, output
+    # What the sandbox wrote stayed in the clones: nothing reached the folders.
+    assert (billing / ".env").read_text() == "PASSWORD=billing\n"
+    assert (billing / "certs" / "key.pem").read_text() == "KEY\n"
+    assert not (billing / "src" / "agent.py").exists()
+    assert not (root / "agent.txt").exists()
+
+
 def test_each_project_s_clone_in_the_helper_container(
     tmp_path: Path, image: str, helper_image: None, cleanup: list[list[str]]
 ) -> None:
     billing = repository(tmp_path / "billing")
     touch(billing, ".env", "PASSWORD=billing\n")  # untracked: stays out
     root = project(tmp_path, "shop")
-    edit_config(root, "workspace: shared", "workspace: isolated")
     edit_config(root, "  projects: []\n", "  projects:\n    - path: ../billing\n")
     git(root, "init", "-q", "-b", "main")
     git(root, "add", ".")

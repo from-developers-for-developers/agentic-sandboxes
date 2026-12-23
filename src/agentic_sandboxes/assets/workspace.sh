@@ -1,6 +1,6 @@
 #!/bin/sh
 # agbox's workspace helper (see workspace.py): the git work in the volume that
-# holds an isolated workspace's clone. agbox runs it in a container of the
+# holds the sandbox's clone. agbox runs it in a container of the
 # sandbox's image with no network, the volume mounted at the folder's path
 # ($AGBOX_WORKSPACE), what goes in read-only at /run/agbox-workspace/in and a
 # folder for what comes out at /run/agbox-workspace/out.

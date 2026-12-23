@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Added projects in an isolated workspace, end to end with real git: the
+"""Added projects, each a clone of its own, end to end with real git: the
 start, `agbox sync` and `agbox fetch` as the command line runs them, over
 every clone. Docker is the one thing stood in for: each volume is a folder
 here, and the helper script runs on it as the current user, as
@@ -116,10 +116,9 @@ def volumes(tmp_path: Path) -> Iterator[Volumes]:
 
 
 def sandbox(where: Path, *projects: str) -> cfg.Config:
-    """A main project `shop` in `where`, isolated, adding `projects`."""
+    """A main project `shop` in `where`, adding `projects`."""
     where.mkdir(parents=True, exist_ok=True)
     root = project(where, "shop")
-    edit_config(root, "workspace: shared", "workspace: isolated")
     if projects:
         entries = "".join(f"    - {entry}\n" for entry in projects)
         edit_config(root, "  projects: []\n", "  projects:\n" + entries)

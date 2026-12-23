@@ -195,7 +195,7 @@ def test_a_layout_it_cant_edit_safely_says_what_to_add() -> None:
 
 def test_applying_approves_the_new_text_when_the_old_one_was(root: Path) -> None:
     config = cfg.load(root)
-    approval.approve(config, git=False, pins=False)
+    approval.approve(config, pins=False)
     applied = proposal.apply(
         config,
         Proposal(
@@ -214,7 +214,7 @@ def test_applying_approves_the_new_text_when_the_old_one_was(root: Path) -> None
 
 def test_unapproved_changes_are_not_approved_along(root: Path) -> None:
     config = cfg.load(root)
-    approval.approve(config, git=False, pins=False)
+    approval.approve(config, pins=False)
     edit_config(root, "host_access: false", "host_access: true")
     config = cfg.load(root)
     proposal.apply(config, Proposal(install=[Entry("make", "build")]))

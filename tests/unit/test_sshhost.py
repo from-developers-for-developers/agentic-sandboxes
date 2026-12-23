@@ -17,7 +17,7 @@ from agentic_sandboxes import config as cfg
 from agentic_sandboxes import generate, sshhost
 from agentic_sandboxes.agents import AGENTS
 from agentic_sandboxes.errors import AgboxError
-from tests.helpers import edit_config, project
+from tests.helpers import commit, edit_config, project
 
 pytestmark = pytest.mark.skipif(
     not shutil.which("ssh-keygen"), reason="needs OpenSSH's ssh-keygen"
@@ -245,7 +245,7 @@ def test_the_image_gets_sshd_only_when_enabled(tmp_path: Path) -> None:
 def test_app_login_mounts_your_ssh_key_and_the_gateway_does_not(
     tmp_path: Path,
 ) -> None:
-    root = project(tmp_path)
+    root = commit(project(tmp_path))
     claude = AGENTS["claude"]
     sshhost.enable(cfg.find(root), cfg.SSH_APP_LOGIN)
     config = cfg.find(root)

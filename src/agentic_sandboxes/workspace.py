@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""An isolated workspace: the agent's own clone of the folder's repository.
+"""The sandbox's workspace: the agent's own clone of the folder's repository.
 
-With `sandbox.workspace: isolated` the folder is not mounted at all. The agent
-works in a clone of its repository kept in a Docker volume, mounted at the
-folder's own path. Nothing it writes there reaches this machine: not its
-files, not its git config or hooks. Only commits cross, as git bundles:
+The folder is not mounted at all. The agent works in a clone of its
+repository kept in a Docker volume, mounted at the folder's own path. Nothing
+it writes there reaches this machine: not its files, not its git config or
+hooks. Only commits cross, as git bundles:
 
 - yours go in at every start and with `agbox sync`: a bundle of your branches
   and tags, fetched into the clone as `host/<branch>`; the branch checked out
@@ -87,10 +87,6 @@ WW_CARDS_TARGET = "/run/agbox/ww-cards"
 WW_FILES = ("ww.yaml", "ww.json")
 
 
-def isolated(config: Config) -> bool:
-    return config.workspace == "isolated"
-
-
 def volume_name(config: Config) -> str:
     """The Docker volume that holds the clone: one per folder, whichever agent
     runs, made by the helper before the sandbox starts."""
@@ -99,7 +95,7 @@ def volume_name(config: Config) -> str:
 
 @dataclass(frozen=True)
 class Clone:
-    """One repository an isolated sandbox works in a clone of: the main
+    """One repository the sandbox works in a clone of: the main
     folder's, or an added project's. Its volume, transfer folder and the
     prefix its branches are fetched under are the sandbox's (named after the
     main folder): a sandbox of the added project itself keeps its own."""
@@ -250,19 +246,32 @@ def check_repository(clone: Clone) -> None:
     top = _git(config.root, "rev-parse", "--show-toplevel")
     if top is None:
         raise AgboxError(
-            f"an isolated workspace is a clone of a git repository, and {whose} is "
+            f"the sandbox works in a clone of a git repository, and {whose} is "
             "not one: run `git init` there and commit, then start again"
         )
     if Path(top).resolve() != config.root.resolve():
         raise AgboxError(
-            f"an isolated workspace clones the repository a folder is the top of, "
+            f"the sandbox clones the repository a folder is the top of, "
             f"and {whose} is inside {top}: name that folder instead"
         )
     if _git(config.root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
         raise AgboxError(
-            f"an isolated workspace needs a commit to clone, and {whose} has none "
+            f"the sandbox needs a commit to clone, and {whose} has none "
             "yet: commit something there, then start again"
         )
+
+
+def check_repositories(config: Config) -> None:
+    """check_repository() of every folder the sandbox clones."""
+    for clone in clones(config):
+        check_repository(clone)
+
+
+def start_of(clone: Clone, started_in: Path | None) -> Path:
+    """Whose checkout the clone follows: the main folder's where agbox
+    started (`started_in`: a worktree of it, say; None: the folder); an
+    added project's own folder."""
+    return (started_in or clone.root) if clone.name is None else clone.root
 
 
 def checked_out(config: Config, start: Path) -> tuple[str | None, str]:
@@ -312,9 +321,8 @@ def prepare_inbound(clone: Clone, start: Path, git: bool, files: bool) -> Inboun
         _write(inbound / REMOTES_FILE, "".join(f"{n} {u}\n" for n, u in remotes))
         _write(inbound / BRANCH_FILE, f"{branch}\n" if branch else "")
         _write(inbound / HEAD_FILE, f"{head}\n")
-        _write(
-            inbound / MOUNTPOINTS_FILE, "".join(f"{p}\n" for p in mountpoints(config))
-        )
+        points = mountpoints(config, covered(clone, start))
+        _write(inbound / MOUNTPOINTS_FILE, "".join(f"{p}\n" for p in points))
     copied: list[str] = []
     if files:
         copied = _copy_in(config, inbound / COPY_DIR)
@@ -402,67 +410,141 @@ def forget_sent(clone: Clone) -> None:
     _sent_file(clone).unlink(missing_ok=True)
 
 
-def mountpoints(config: Config) -> list[str]:
+@dataclass(frozen=True)
+class Covered:
+    """What the agent must not see as it is in the clones, as absolute paths
+    (the same inside the sandbox): hidden files, hidden folders, and
+    replaced paths mapped to their stand-ins. A replaced path is listed only
+    among the replacements."""
+
+    files: list[Path]
+    dirs: list[Path]
+    replaced: dict[Path, Path]
+
+    def paths(self) -> list[Path]:
+        return [*self.files, *self.dirs, *self.replaced]
+
+
+def tracked(root: Path, commit: str) -> list[str]:
+    """The files of `commit` in the folder's repository (links among them,
+    not submodules), relative: what the clone checks out."""
+    listed = _run_git(root, ["ls-tree", "-r", "-z", "--full-tree", commit])
+    if listed.returncode != 0:
+        raise AgboxError(
+            f"could not list the files of {commit} in {root}: {listed.stderr.strip()}"
+        )
+    found = []
+    for entry in listed.stdout.split("\0"):
+        info, _, path = entry.partition("\t")
+        if path and info.split(" ")[1:2] == ["blob"]:
+            found.append(path)
+    return found
+
+
+def covered(clone: Clone, start: Path) -> Covered:
+    """What `hidden` and `replace` cover in one clone: the files of the commit
+    it checks out (the one checked out at `start`) that `hidden` matches, and
+    every replaced path. Found from git, not by walking the folder: a file
+    git doesn't hold never reaches the clone (sandbox.copy leaves hidden ones
+    out itself)."""
+    config = clone.folder
+    _, head = checked_out(config, start)
+    files, dirs = hidden.match(tracked(config.root, head), config.hidden)
+    replaced = replacements(config)
+    return Covered(
+        [config.root / f for f in files if config.root / f not in replaced],
+        [config.root / d for d in dirs if config.root / d not in replaced],
+        replaced,
+    )
+
+
+def sandbox_covered(config: Config, started_in: Path | None) -> Covered:
+    """covered() of every clone the sandbox has, each by its own settings (an
+    added project's `hidden` holds the main one's)."""
+    found = Covered([], [], {})
+    for clone in clones(config):
+        one = covered(clone, start_of(clone, started_in))
+        found.files.extend(one.files)
+        found.dirs.extend(one.dirs)
+        found.replaced.update(one.replaced)
+    return found
+
+
+def mountpoints(config: Config, found: Covered) -> list[str]:
     """The paths the sandbox mounts over in the clone (hidden and replaced
     ones, the rules file), relative: Docker makes those it doesn't find there
     as root's, and the helper gives them to the agent's user, so git can write
     there later."""
-    files, dirs = hidden.resolve(config.root, config.hidden)
     rules = config.root / RULES_NAME
     ruled = not config.is_global and rules.is_file() and not rules.is_symlink()
-    found = {
+    found_paths = {
         str(path.relative_to(config.root))
-        for path in (*files, *dirs, *replacements(config), rules)
+        for path in (*found.paths(), rules)
         if config.root in path.parents and (path != rules or ruled)
     }
-    return sorted(p for p in found if "\n" not in p)
+    return sorted(p for p in found_paths if "\n" not in p)
 
 
 def _copy_in(config: Config, target: Path) -> list[str]:
     """Copy sandbox.copy's files and folders under `target`: regular files
     only (no links), nothing `hidden` matches, nothing `replace` shows a
-    stand-in for. Returns the entries found."""
+    stand-in for. Only the entries are searched, never the whole folder.
+    Returns the entries found."""
     if not config.copy:
         return []
-    files, dirs = hidden.resolve(config.root, config.hidden)
-    covered_files = set(files) | set(replacements(config))
-    covered_dirs = set(dirs)
-
-    def is_covered(path: Path) -> bool:
-        return path in covered_files or any(
-            d == path or d in path.parents for d in covered_dirs
-        )
-
+    replaced = {
+        path.relative_to(config.root).as_posix()
+        for path in replacements(config)
+        if config.root in path.parents
+    }
     found = []
     for entry in config.copy:
         source = config.root / entry
         if not os.path.lexists(source):
             continue
         _no_link_on_the_way(config.root, source, entry)
-        if is_covered(source):
+        files, folders = _listing(config.root, source)
+        hidden_files, hidden_dirs = hidden.match(files, config.hidden, folders)
+        hiding = (set(hidden_files) | replaced, hidden_dirs)
+        if _is_covered(Path(entry).as_posix(), *hiding):
             raise ConfigError(
                 f"`sandbox.copy`: {entry} is hidden from the agent; show a stand-in "
                 "with `security.replace` instead"
             )
-        if source.is_dir():
-            for dirpath, dirnames, filenames in os.walk(source):
-                here = Path(dirpath)
-                dirnames[:] = [
-                    d
-                    for d in dirnames
-                    if not (here / d).is_symlink() and not is_covered(here / d)
-                ]
-                for name in filenames:
-                    path = here / name
-                    if path.is_symlink() or is_covered(path) or not path.is_file():
-                        continue
-                    _copy_file(path, target / path.relative_to(config.root))
-        elif source.is_file():
-            _copy_file(source, target / entry)
-        else:
+        if not source.is_dir() and not source.is_file():
             continue
+        for rel in files:
+            if not _is_covered(rel, *hiding):
+                _copy_file(config.root / rel, target / rel)
         found.append(entry)
     return found
+
+
+def _is_covered(rel: str, files: set[str], dirs: list[str]) -> bool:
+    return rel in files or any(rel == d or rel.startswith(f"{d}/") for d in dirs)
+
+
+def _listing(root: Path, source: Path) -> tuple[list[str], list[str]]:
+    """(files, folders) of one sandbox.copy entry, relative to the folder:
+    regular files only, no links, nothing reached through one."""
+    rel = source.relative_to(root).as_posix()
+    if source.is_symlink():
+        return [], []
+    if source.is_file():
+        return [rel], []
+    if not source.is_dir():
+        return [], []
+    files: list[str] = []
+    folders: list[str] = [rel]
+    for dirpath, dirnames, filenames in os.walk(source):
+        here = Path(dirpath)
+        dirnames[:] = [d for d in dirnames if not (here / d).is_symlink()]
+        folders += [(here / d).relative_to(root).as_posix() for d in dirnames]
+        for name in filenames:
+            path = here / name
+            if not path.is_symlink() and path.is_file():
+                files.append(path.relative_to(root).as_posix())
+    return files, folders
 
 
 def _no_link_on_the_way(root: Path, path: Path, entry: str) -> None:
@@ -602,4 +684,4 @@ def _run_git(
             check=False,
         )
     except OSError as error:
-        raise AgboxError(f"git is needed for an isolated workspace ({error})") from None
+        raise AgboxError(f"git is needed for the sandbox's clone ({error})") from None

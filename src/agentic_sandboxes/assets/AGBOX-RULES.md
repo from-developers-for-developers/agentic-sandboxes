@@ -40,11 +40,11 @@ limits whatever an agent does.
 - Don't change what limits you: `agbox.yaml`, `agbox.local.yaml`, this file,
   git hooks and git config, your own agent settings.
 
-## Your work in an isolated workspace
+## Your work in an agbox sandbox
 
-When `AGBOX_WORKSPACE` is `isolated`, you work in a clone of your own: only
-commits reach the user, as `agbox/<branch>` in their repository (in an
-added project's, `agbox-<main project>-<hash>/<branch>`).
+When `AGBOX` is `1`, you work in a clone of your own: only commits reach the
+user, as `agbox/<branch>` in their repository (in an added project's,
+`agbox-<main project>-<hash>/<branch>`).
 
 - Commit your work on the branch you started on, before you stop: what isn't
   committed doesn't reach the user. Don't rename or delete that branch.

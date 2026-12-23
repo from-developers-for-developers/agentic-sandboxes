@@ -65,17 +65,13 @@ def isolated_agbox_home(tmp_path: Path) -> Iterator[Path]:
 
 
 @pytest.fixture(autouse=True)
-def case_sensitive_folders(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Every folder counts as case-sensitive, as on Linux CI, so results do
-    not depend on the disk the tests run on; a test that needs the other kind
-    patches `spellings.case_insensitive` itself, and one marked `real_case`
-    gets the real check."""
-    from agentic_sandboxes import spellings
+def case_sensitive_folders() -> Iterator[None]:
+    """Every folder of this machine counts as case-sensitive, as on Linux CI,
+    so results do not depend on the disk the tests run on; a test that needs
+    the other kind patches `hidden.case_insensitive` itself."""
+    from agentic_sandboxes import hidden
 
-    if request.node.get_closest_marker("real_case"):
-        yield
-        return
-    with patch.object(spellings, "case_insensitive", return_value=False):
+    with patch.object(hidden, "case_insensitive", return_value=False):
         yield
 
 

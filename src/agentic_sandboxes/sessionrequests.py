@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What a running isolated sandbox may ask the agbox that waits for it on
+"""What a running sandbox may ask the agbox that waits for it on
 this machine: to fetch its branches now (agbox-fetch, sandbox_fetch.py),
 rather than when the session ends.
 

@@ -12,7 +12,7 @@ from agentic_sandboxes import approval, docker, generate
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.cli import sandbox
 from agentic_sandboxes.cli.sandbox import compose_command
-from tests.helpers import project
+from tests.helpers import commit, project
 
 
 def test_compose_uses_the_approved_override_never_the_folders(tmp_path: Path) -> None:
@@ -87,7 +87,7 @@ def test_sandbox_compose_loads_no_remote_include(tmp_path: Path) -> None:
 
 def test_a_build_needs_no_network_to_exist_yet(tmp_path: Path) -> None:
     # The services network is created at the first start, after the build.
-    config = cfg.load(project(tmp_path))
+    config = cfg.load(commit(project(tmp_path)))
     agent = mock.Mock()
     agent.name = "claude"
     with (

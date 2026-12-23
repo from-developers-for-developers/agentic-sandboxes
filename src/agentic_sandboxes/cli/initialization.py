@@ -21,6 +21,7 @@ from .. import (
     onepassword,
     outbound,
     sshkeys,
+    workspace,
 )
 from .. import config as cfg
 from ..errors import AgboxError
@@ -508,6 +509,12 @@ def _write_generated(root: Path, written: str | dict[str, str] | None) -> Path:
         written = {cfg.CONFIG_NAME: written}
     for name, text in (written or {}).items():
         approval.approve_written(config, text, name)
+    try:
+        # The compose file mounts over what the clone's commit holds.
+        workspace.check_repositories(config)
+    except AgboxError as error:
+        print(f"agbox: before the first start: {error}")
+        return config.state_dir
     # No docker calls here: base image and network are resolved at the first start.
     base = _placeholder_base(config)
     for name in config.agents:

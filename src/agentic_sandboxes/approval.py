@@ -155,7 +155,7 @@ def _check_settings(
                 )
         _show_changes(changes)
         _confirm_risks(current[OVERRIDE_NAME], interactive, config.local_name)
-        approve(config, git=False, pins=False)
+        approve(config, pins=False)
         return
     approved = _read(folder, list(current))
     print(
@@ -175,7 +175,7 @@ def _check_settings(
             sys.stderr.write("\n")
     _show_changes(changes)
     _confirm_risks(current[OVERRIDE_NAME], interactive, config.local_name)
-    approve(config, git=False, pins=False)
+    approve(config, pins=False)
 
 
 def _confirm_risks(
@@ -338,20 +338,13 @@ def confirm(interactive: bool | None, question: str | None = None) -> None:
 
 def approve(
     config: Config,
-    git: bool = True,
     pins: bool = True,
     remotes: list[Remote] | None = None,
 ) -> None:
     """Store the settings as they were loaded into `config` as approved and,
-    with `git`, what git in the folder would run as it is now (see gitguard);
     with `pins`, the remotes git.access gives a credential, as they are now
-    (`remotes`, read here without). Approving a settings change at a start
-    leaves git out: gitguard shows and asks about its own changes."""
-    from . import gitguard
-
+    (`remotes`, read here without)."""
     folder = store(config)
-    if git:
-        gitguard.save(folder, gitguard.sandbox_findings(config))
     if pins:
         _save_pins(config, remotes_text(config, remotes))
     folder.mkdir(parents=True, exist_ok=True)

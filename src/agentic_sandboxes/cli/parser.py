@@ -14,8 +14,8 @@ agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
-agbox fetch [--prune]        an isolated workspace's branches, as agbox/<branch> here
-agbox sync [all|git|files]   your commits and sandbox.copy into an isolated workspace
+agbox fetch [--prune]        the sandbox's branches, as agbox/<branch> here
+agbox sync [all|git|files]   your commits and sandbox.copy into the sandbox's clone
 agbox token [set|clear] [AGENT]  the agent's token, kept on this machine
 agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
 agbox disable ssh            stop that
@@ -85,14 +85,14 @@ def build_parser() -> argparse.ArgumentParser:
         ("domains", "the outbound list in effect for this folder"),
         (
             "fetch",
-            "with sandbox.workspace: isolated, the sandbox's branches here as "
-            "agbox/<branch> (an added project's under agbox-<this folder>-<hash>/): "
-            "commits only, never your branches, tags or files",
+            "the sandbox's branches here as agbox/<branch> (an added project's "
+            "under agbox-<this folder>-<hash>/): commits only, never your "
+            "branches, tags or files",
         ),
         (
             "sync",
-            "with sandbox.workspace: isolated, your commits (as host/<branch>) and "
-            "sandbox.copy into the sandbox's clone now",
+            "your commits (as host/<branch>) and sandbox.copy into the sandbox's "
+            "clone now",
         ),
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
         (

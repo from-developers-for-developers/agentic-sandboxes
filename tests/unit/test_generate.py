@@ -15,7 +15,7 @@ import yaml
 from agentic_sandboxes import access, auth, generate, gitrepos, outbound, proposal
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
-from tests.helpers import edit_config, project, public_key, touch
+from tests.helpers import commit, edit_config, project, public_key, touch
 
 
 @pytest.fixture
@@ -23,13 +23,15 @@ def root(tmp_path: Path) -> Path:
     root = project(tmp_path)
     touch(root, ".env", "SECRET=1")
     touch(root, "secrets/key.json")
-    return root
+    return commit(root)
 
 
 def compose(
     root: Path, networks: Sequence[str] = (), **settings: Any
 ) -> tuple[cfg.Config, dict[str, Any]]:
-    """The generated compose file for Claude, with settings changed."""
+    """The generated compose file for Claude, with settings changed, the
+    folder's files committed first: the sandbox's clone holds those."""
+    commit(root)
     config = cfg.load(root)
     for key, value in settings.items():
         setattr(config, key, value)
@@ -53,13 +55,17 @@ def bind(source: Path | str, target: Path | str) -> dict[str, Any]:
     }
 
 
-def test_mounts_folder_at_same_path_and_hides_secrets(root: Path) -> None:
+def test_the_clone_is_at_the_folders_path_with_its_secrets_hidden(root: Path) -> None:
     config, doc = compose(root)
     service = doc["services"]["claude"]
     assert doc["name"] == f"agbox-{config.folder_id}"
     assert service["working_dir"] == str(root)
     volumes = service["volumes"]
-    assert volumes[0] == {"type": "bind", "source": str(root), "target": str(root)}
+    assert volumes[0] == {"type": "volume", "source": "workspace", "target": str(root)}
+    assert doc["volumes"]["workspace"] == {
+        "name": f"agbox-{config.folder_id}_workspace",
+        "external": True,
+    }
     assert bind(config.state_dir / "empty", root / ".env") in volumes
     assert {
         "type": "tmpfs",
@@ -180,7 +186,10 @@ def test_host_access_skips_the_block(root: Path) -> None:
     service = doc["services"]["claude"]
     # Only switching to the agent user: no firewall, no proxy.
     assert service["cap_drop"] == ["ALL"]
-    assert service["cap_add"] == ["SETUID", "SETGID", "SETPCAP"]
+    # And the session socket's relay.
+    assert service["cap_add"] == ["SETUID", "SETGID", "SETPCAP", "CHOWN"] + [
+        "DAC_OVERRIDE"
+    ]
     assert service["environment"]["AGBOX_HOST_ACCESS"] == "1"
 
 
@@ -194,10 +203,11 @@ def test_host_access_skips_the_block(root: Path) -> None:
         ),
         (
             {"outbound": "open"},
-            {"SETUID", "SETGID", "SETPCAP", "NET_ADMIN", "NET_RAW"},
+            {"SETUID", "SETGID", "SETPCAP", "NET_ADMIN", "NET_RAW", "CHOWN"}
+            | {"DAC_OVERRIDE"},
         ),
         (
-            {"outbound": "open", "host_access": True, "agent_socket": True},
+            {"outbound": "open", "host_access": True},
             {"SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE"},
         ),
     ],
@@ -206,13 +216,9 @@ def test_root_gets_only_the_capabilities_its_setup_needs(
     root: Path, settings: dict[str, Any], expected: set[str]
 ) -> None:
     config = cfg.load(root)
-    git = access.Setup()
     for key, value in settings.items():
-        if key == "agent_socket":
-            git.agent_socket = Path("/run/agent.sock")
-        else:
-            setattr(config, key, value)
-    assert set(generate.capabilities(config, git)) == expected
+        setattr(config, key, value)
+    assert set(generate.capabilities(config)) == expected
     # Never the ones Docker gives by default for nothing agbox does.
     assert not {"MKNOD", "SYS_CHROOT", "KILL", "FSETID"} & expected
 
@@ -273,25 +279,15 @@ def test_open_outbound_has_no_proxy(root: Path) -> None:
     assert "HTTPS_PROXY" not in environment
 
 
-def test_settings_files_are_read_only_inside(root: Path) -> None:
-    _, doc = compose(root)
-    target = root / cfg.CONFIG_NAME
-    assert bind(target, target) in doc["services"]["claude"]["volumes"]
-
-
-def test_git_hooks_and_config_are_read_only(root: Path) -> None:
-    git = root / ".git"
-    git.mkdir()
-    (git / "config").write_text("[core]\n")
-    _, doc = compose(root)
-    volumes = doc["services"]["claude"]["volumes"]
-    for path in (git / "hooks", git / "config"):
-        assert bind(path, path) in volumes
-
-
-def test_git_dir_outside_the_folder_is_left_alone(root: Path) -> None:
-    (root / ".git").write_text("gitdir: /elsewhere/.git/worktrees/x\n")
-    assert generate.git_protected(root) == []
+def test_nothing_of_the_folder_is_mounted_but_its_rules(root: Path) -> None:
+    touch(root, "AGBOX-RULES.md", "rules")
+    config, doc = compose(root)
+    sources = {
+        v["source"] for v in doc["services"]["claude"]["volumes"] if "source" in v
+    }
+    rules = root / "AGBOX-RULES.md"
+    assert {s for s in sources if s.startswith(str(root))} == {str(rules)}
+    assert bind(rules, rules) in doc["services"]["claude"]["volumes"]
 
 
 def test_dollar_signs_stay_literal(root: Path) -> None:
@@ -476,36 +472,6 @@ def test_generated_files_are_replaced_whole_and_readable(root: Path) -> None:
         if p.name.startswith(".") and p.name != ".dockerignore"
     ]
     assert not leftovers
-
-
-def test_a_linked_git_dir_hooks_or_config_is_refused(
-    root: Path, tmp_path: Path
-) -> None:
-    secrets = tmp_path / "home-ssh"
-    secrets.mkdir()
-    (root / ".git").symlink_to(secrets)
-    with pytest.raises(cfg.ConfigError, match="symbolic link"):
-        generate.git_protected(root)
-    (root / ".git").unlink()
-    (root / ".git").mkdir()
-    (root / ".git" / "hooks").symlink_to(secrets)
-    with pytest.raises(cfg.ConfigError, match="symbolic link"):
-        generate.git_protected(root)
-    (root / ".git" / "hooks").unlink()
-    (root / ".git" / "config").symlink_to(touch(tmp_path, "credentials"))
-    with pytest.raises(cfg.ConfigError, match="symbolic link"):
-        generate.git_protected(root)
-
-
-def test_a_worktree_gitdir_through_a_link_is_refused(
-    root: Path, tmp_path: Path
-) -> None:
-    elsewhere = tmp_path / "elsewhere"
-    (elsewhere / "hooks").mkdir(parents=True)
-    (root / "inner").symlink_to(elsewhere)
-    (root / ".git").write_text("gitdir: inner\n")
-    with pytest.raises(cfg.ConfigError, match="symbolic link"):
-        generate.git_protected(root)
 
 
 def test_a_linked_replace_source_in_the_folder_is_refused(

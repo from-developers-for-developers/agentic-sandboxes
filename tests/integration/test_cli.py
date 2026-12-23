@@ -8,12 +8,12 @@ from unittest import mock
 
 import pytest
 
-from agentic_sandboxes import cli, gitguard, progress
+from agentic_sandboxes import cli, progress
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import domains, initialization, sandbox
 from agentic_sandboxes.errors import AgboxError
-from tests.helpers import project
+from tests.helpers import commit, project
 
 
 @pytest.fixture
@@ -63,14 +63,6 @@ def test_problems_the_user_can_fix_exit_1_and_ctrl_c_130(
     assert "agbox: fix this" in capsys.readouterr().err
     with mock.patch.object(sandbox, "run", side_effect=KeyboardInterrupt):
         assert agbox(root) == 130
-
-
-def test_approve_lists_what_git_would_run(
-    root: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    with mock.patch.object(gitguard, "unapproved", return_value=["core.fsmonitor"]):
-        assert agbox(root, "approve") == 0
-    assert "approving what git would run: core.fsmonitor" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(
@@ -128,7 +120,7 @@ def test_without_a_terminal_a_first_start_says_to_run_init(
 def test_reset_asks_first_then_removes_this_folders_things(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    from agentic_sandboxes import approval, docker, generate
+    from agentic_sandboxes import approval, docker, generate, workspace
 
     config = cfg.load(root)
     config.state_dir.mkdir(parents=True, exist_ok=True)
@@ -159,9 +151,15 @@ def test_reset_asks_first_then_removes_this_folders_things(
         mock.patch.object(docker, "require_docker"),
         mock.patch.object(docker, "running_containers", return_value=[]),
         mock.patch.object(docker, "remove", side_effect=remove),
+        mock.patch.object(docker, "volumes_starting", return_value=["old-clone"]),
     ):
         assert agbox(root, "reset", "--all", "--yes") == 0
-    assert removed["volume"] == generate.home_volume_names(config, CLAUDE)
+    # The homes, and the clones: the main one, and those of projects.
+    assert removed["volume"] == [
+        *generate.home_volume_names(config, CLAUDE),
+        workspace.volume_name(config),
+        "old-clone",
+    ]
     assert not approval.store(config).exists()
 
 
@@ -296,13 +294,12 @@ def _start(root: Path) -> mock.MagicMock:
     """Start up to the build, a stored token for every remote."""
     from agentic_sandboxes import credentials, docker
 
+    commit(root)
     with (
         mock.patch.object(credentials, "load", return_value="me:test-token"),
         mock.patch.object(docker, "require_docker"),
         mock.patch("agentic_sandboxes.approval.check"),
-        mock.patch("agentic_sandboxes.gitguard.check"),
         mock.patch("agentic_sandboxes.buildguard.check"),
-        mock.patch("agentic_sandboxes.hiddenguard.check"),
         mock.patch.object(sandbox, "_outdated") as outdated,
     ):
         assert agbox(root) == 1
@@ -325,13 +322,12 @@ def test_a_start_without_a_stored_token_and_no_terminal_says_what_to_run(
 
     _remote(root, "work", "https://github.com/t/a.git")
     _auth(root, "  gh:\n    token: stored\n", "    work: gh\n")
+    commit(root)
     with (
         mock.patch.object(credentials, "load", return_value=None),
         mock.patch.object(docker, "require_docker"),
         mock.patch("agentic_sandboxes.approval.check"),
-        mock.patch("agentic_sandboxes.gitguard.check"),
         mock.patch("agentic_sandboxes.buildguard.check"),
-        mock.patch("agentic_sandboxes.hiddenguard.check"),
         mock.patch("sys.stdin.isatty", return_value=False),
         mock.patch.object(sandbox, "_outdated") as outdated,
     ):
@@ -395,14 +391,14 @@ def test_verbose_says_what_happens_after_the_agent_exits(
         mock.patch.object(sandbox, "_new_container", return_value=lambda: True),
         mock.patch.object(sandbox, "_compose", return_value=0),
         mock.patch.object(sandbox.proposals, "offer", return_value=None),
-        mock.patch.object(gitguard, "report"),
+        mock.patch.object(sandbox, "_requests", return_value=None),
+        mock.patch.object(sandbox.workspace_cli, "after_session"),
         mock.patch.object(sandbox, "drop_token"),
     ):
         assert sandbox.run(config, CLAUDE, ["bash"]) == 0
     err = capsys.readouterr().err
     for line in (
         "the container exited (code 0)",
-        "checking what git runs and what is hidden: ",
         "looking for what the agent proposed",
         "removing the tokens' copies the start mounted: ",
     ):

@@ -25,7 +25,7 @@ from agentic_sandboxes import config as cfg
 from agentic_sandboxes import onepassword as onepasswords
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
-from tests.helpers import ScriptedUI, edit_config, public_key, touch
+from tests.helpers import ScriptedUI, commit, edit_config, public_key, touch
 
 
 @pytest.fixture
@@ -62,6 +62,7 @@ def test_global_settings_apply_to_a_folder_without_its_own(
     home: Path, folder: Path
 ) -> None:
     init_global()
+    commit(folder)  # the sandbox clones it
     config = cfg.find(folder)
     assert config.is_global
     assert config.root == folder
@@ -84,6 +85,17 @@ def test_global_settings_apply_to_a_folder_without_its_own(
         "read_only": True,
     } in doc["services"]["claude"]["volumes"]
     assert not (folder / ".agbox").exists()
+
+
+def test_global_settings_in_a_folder_that_isnt_a_repository_are_refused(
+    folder: Path,
+) -> None:
+    from agentic_sandboxes import workspace
+    from agentic_sandboxes.errors import AgboxError
+
+    init_global()
+    with pytest.raises(AgboxError, match=r"is not one: run `git init` there"):
+        workspace.check_repositories(cfg.find(folder))
 
 
 def test_a_folder_with_its_own_settings_wins(folder: Path) -> None:
@@ -527,29 +539,6 @@ def test_init_never_approves_an_agbox_local_yaml_it_did_not_write(
     # The next start shows it, risks included, and asks.
     with pytest.raises(cfg.ConfigError):
         approval.check(config, interactive=False)
-
-
-@pytest.mark.parametrize("how", ["plain", "interactive", "start over"])
-def test_init_never_approves_what_git_would_run(
-    home: Path, tmp_path: Path, how: str
-) -> None:
-    import subprocess
-
-    from agentic_sandboxes import gitguard
-
-    root = (tmp_path / "app").resolve()
-    root.mkdir()
-    _init(root, "plain")
-    config = cfg.load(root)
-    gitguard.save(approval.store(config), gitguard.findings(root))  # a start's
-    sub = root / "sub"
-    subprocess.run(["git", "init", "-q", str(sub)], check=True)
-    subprocess.run(
-        ["git", "-C", str(sub), "config", "core.fsmonitor", "true"], check=True
-    )
-    _init(root, how)
-    unapproved = gitguard.unapproved(cfg.load(root), approval.store(config))
-    assert any("core.fsmonitor" in line for line in unapproved)
 
 
 def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) -> None:

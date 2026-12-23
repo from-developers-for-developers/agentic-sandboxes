@@ -27,9 +27,6 @@ from .errors import ConfigError
 
 CONFIG_NAME = "agbox.yaml"
 OVERRIDE_NAME = "agbox.local.yaml"
-# Any instance's own settings files (agbox-dev.yaml, agbox-dev.local.yaml):
-# read-only in every sandbox, whichever agbox starts it.
-INSTANCE_FILES = re.compile(r"agbox-[a-z0-9]{1,16}(\.local)?\.yaml")
 
 # agbox.yaml's groups, and the settings in each.
 GROUPS: dict[str, tuple[str, ...]] = {
@@ -40,13 +37,16 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "services",
         "network",
         "host_values",
-        "workspace",
+        "workspace",  # gone: refused with how to move on (GONE)
         "copy",
         "projects",
     ),
     "security": ("outbound", "host_access", "hidden", "replace"),
 }
 KEYS = (*GROUPS, "auth", "git")
+# Settings agbox no longer has, still known so that the message says how to
+# move on (_workspace_gone), not "unknown".
+GONE = ("sandbox.workspace",)
 # What agbox.local.yaml holds besides `compose:`: your own settings, which
 # win over agbox.yaml's.
 OWN = ("agent.login", "agent.mcp", "auth", "git")
@@ -131,14 +131,13 @@ LOGIN_HOST = "host"
 SSH_APP_LOGIN = "app-login"
 SSH_GATEWAY = "gateway"
 SSH_MODES = (SSH_APP_LOGIN, SSH_GATEWAY)
-# sandbox.workspace: the folder itself mounted (shared), or a clone of its own
-# in a Docker volume that only commits leave (isolated; see workspace.py).
-WORKSPACE_SHARED = "shared"
-WORKSPACE_ISOLATED = "isolated"
-WORKSPACES = (WORKSPACE_SHARED, WORKSPACE_ISOLATED)
 
 TEMPLATE = """\
-# agbox: what the agent's sandbox gets. Only this folder is mounted into it.
+# agbox: what the agent's sandbox gets. The agent works in a clone of this
+# folder's git repository, its own, in a Docker volume: your commits go in at
+# each start (`agbox sync` during a session), its commits come out as
+# agbox/<branch> branches with `agbox fetch`, or through its pushes. Nothing
+# else it writes reaches this folder.
 {local_note}# Every change to these files is shown to you before the next start.
 
 agent:
@@ -205,22 +204,15 @@ sandbox:
   # Or join a whole Docker network (all its containers).
   network:{network}
 
-  # What the agent works in:
-  #   shared: this folder itself, mounted (edits show here as they happen).
-  #   isolated: a clone of this repository of its own, in a Docker volume;
-  #     nothing it writes reaches this folder. Your commits go in at each
-  #     start (`agbox sync` during a session), its commits come out as
-  #     agbox/<branch> branches with `agbox fetch` (added projects': see
-  #     documentation/projects.md), or through its pushes.
-  workspace: {workspace}
-
-  # With an isolated workspace: files and folders of this folder git doesn't
-  # hold (a local config, test data) copied into the clone at each start and
-  # with `agbox sync files`; never a hidden one (`replace` shows a stand-in).
+  # Files and folders of this folder git doesn't hold (a local config, test
+  # data) copied into the clone at each start and with `agbox sync files`;
+  # never a hidden one (`replace` shows a stand-in).
   copy:{copy}
 
-  # Other projects this sandbox holds too, each at its own path with every
-  # protection this one gets (shared workspace only). Their own agbox.yaml,
+  # Other projects this sandbox holds too, each a clone of its own
+  # repository at its own path, with every protection this one gets; their
+  # branches come out as described in documentation/projects.md. Their own
+  # agbox.yaml,
   # if any, adds its hidden, replace and copy, and the auth and git.access
   # of its remotes; nothing else of it is used. Their compose services the
   # sandbox reaches as NAME-SERVICE, or by the names you give. `agbox
@@ -245,11 +237,11 @@ security:
   # ports) and the local network.
   host_access: {host_access}
 
-  # Hidden from the agent: matching files and folders look empty. Without "/"
-  # a pattern matches at any depth; with "/" from this folder; a trailing "/"
-  # matches folders only. On macOS patterns ignore case, and a hidden file
-  # with a long name (e.g. .env.production) stops the start: put it in a
-  # hidden folder.
+  # Hidden from the agent: matching files and folders of the clone look
+  # empty, and `copy` leaves them out. Without "/" a pattern matches at any
+  # depth; with "/" from this folder; a trailing "/" matches folders only.
+  # Letter case counts, as on the clone's disk. Only the working tree is
+  # covered: a file ever committed is in the clone's history.
   hidden:
 {hidden}
 
@@ -431,7 +423,6 @@ class Config:
     local_mcp: dict[str, dict[str, dict | None]] = field(default_factory=dict)
     agent_login: str = LOGIN_SANDBOX
     install: list[str] = field(default_factory=list)
-    workspace: str = WORKSPACE_SHARED
     copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
     self_analysis: bool = True
     # `agbox enable ssh` for this folder (one of SSH_MODES), or None.
@@ -1068,7 +1059,7 @@ def load(
     )
     hidden = _str_list(data, "security.hidden", path)
     services = _str_list(data, "sandbox.services", path)
-    workspace = _choice(data, "sandbox.workspace", WORKSPACES, path)
+    _workspace_gone(data, path)
     # An added project's own `projects:` is never followed: only the main
     # project's list counts, so two projects that add each other just work.
     projects = [] if added else _projects(data, path, root, is_global, hidden, services)
@@ -1096,7 +1087,6 @@ def load(
         local_mcp=local_mcp_,
         agent_login=login,
         install=_str_list(data, "sandbox.install", path),
-        workspace=workspace,
         copy=_copy(data, path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         ssh=ssh_mode(root),
@@ -1331,7 +1321,6 @@ def render(
     agent_mcp: dict[str, Any] | None = None,
     host_access: bool = False,
     self_analysis: bool = True,
-    workspace: str = WORKSPACE_SHARED,
     copy: list[str] | None = None,
     projects: list[Any] | None = None,
     shared: bool = False,
@@ -1353,7 +1342,6 @@ def render(
             host_values=_block(host_values or {}, 4, "{}"),
             services="[" + ", ".join(scalar(s) for s in services or []) + "]",
             network=f" {scalar(network)}" if network else "",
-            workspace=workspace,
             copy=_block(copy or [], 4, "[]"),
             projects=_block(projects or [], 4, "[]"),
             hidden="\n".join(f"    - {scalar(p)}" for p in hidden)
@@ -1940,16 +1928,20 @@ def flatten(data: dict[str, Any], path: Path) -> dict[str, Any]:
             continue
         if not isinstance(value, dict):
             raise ConfigError(
-                f"{path}: `{key}` must be a mapping ({', '.join(GROUPS[key])})"
+                f"{path}: `{key}` must be a mapping ({', '.join(_current_keys(key))})"
             )
         unknown = sorted(str(k) for k in set(value) - set(GROUPS[key]))
         if unknown:
             raise ConfigError(
                 f"{path}: {key}: unknown setting(s) {', '.join(unknown)}; "
-                f"it holds {', '.join(GROUPS[key])}"
+                f"it holds {', '.join(_current_keys(key))}"
             )
         flat.update({f"{key}.{name}": v for name, v in value.items()})
     return flat
+
+
+def _current_keys(group: str) -> list[str]:
+    return [name for name in GROUPS[group] if f"{group}.{name}" not in GONE]
 
 
 def _moved_hint(moved: list[str], data: dict[str, Any]) -> str:
@@ -1974,6 +1966,26 @@ def _moved_hint(moved: list[str], data: dict[str, Any]) -> str:
     return (
         "agbox.yaml's settings are grouped now (agent, sandbox, security); "
         "move these:\n  " + "\n  ".join(lines)
+    )
+
+
+def _workspace_gone(data: dict[str, Any], path: Path) -> None:
+    """`sandbox.workspace`, refused: the sandbox always works in a clone."""
+    if "sandbox.workspace" not in data:
+        return
+    if data["sandbox.workspace"] == "shared":
+        raise ConfigError(
+            f"{path}: `sandbox.workspace: shared` is gone: the agent always works "
+            "in a clone of this folder's git repository, and only commits reach "
+            "this folder. Remove the line; the folder must be the top of a git "
+            "repository with a commit (`git init` and commit first if it isn't). "
+            "Commit what the agent should see: uncommitted work isn't in the "
+            "clone yet (`sandbox.copy` brings in files git doesn't hold)"
+        )
+    raise ConfigError(
+        f"{path}: `sandbox.workspace` is no longer needed: the agent always works "
+        "in a clone of the folder's repository (what `isolated` was); remove "
+        "the line"
     )
 
 

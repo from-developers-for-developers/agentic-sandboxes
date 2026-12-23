@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -42,3 +43,27 @@ def test_a_network_that_cannot_be_inspected_stops_the_start() -> None:
         pytest.raises(ConfigError, match="no such network"),
     ):
         docker.network_gateways(["gone"])
+
+
+def test_a_service_that_mounts_the_folder_is_said_to_see_what_is_hidden() -> None:
+    root = Path("/work/shop")
+    containers = [
+        {
+            "Name": "/shop-app-1",
+            "Mounts": [
+                {"Type": "bind", "Source": "/work/shop", "Destination": "/app"},
+                {"Type": "bind", "Source": "/work/conf", "Destination": "/conf"},
+            ],
+        }
+    ]
+    with (
+        mock.patch.object(docker, "_network_containers", return_value=["c1"]),
+        mock.patch.object(docker, "_inspect", return_value=containers),
+    ):
+        [warning] = docker.exposure_warnings(
+            ["net"], "agbox-shop", root, [root / ".env", root]
+        )
+    assert warning == (
+        "shop-app-1 can read what is hidden from the agent (.env, all of "
+        "/work/shop) through its mount at /app"
+    )

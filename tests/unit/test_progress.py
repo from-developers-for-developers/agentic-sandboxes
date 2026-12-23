@@ -64,13 +64,11 @@ def test_docker_commands_are_shown_quoted_and_long_ones_cut(
 
 
 @pytest.mark.usefixtures("verbose")
-def test_the_search_for_hidden_files_is_timed_once_per_start(
+def test_the_search_for_hidden_files_is_timed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (tmp_path / ".env").write_text("", encoding="utf-8")
-    with hidden.snapshot():
-        hidden.resolve(tmp_path, [".env"])
-        hidden.resolve(tmp_path, [".env"])
+    hidden.resolve(tmp_path, [".env"])
     err = capsys.readouterr().err
     assert err.count(f"searching {tmp_path} for hidden files...") == 1
     assert "hidden: 1 file(s), 0 folder(s)" in err

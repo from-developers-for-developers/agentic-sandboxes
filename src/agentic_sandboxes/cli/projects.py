@@ -74,9 +74,8 @@ def add(
         raise AgboxError(f"another project is named `{name}`; pass --name")
 
     own = cfg.project_settings(folder, config.hidden)
-    if workspace.isolated(config):
-        # Cloned like the main folder: refused now rather than at the start.
-        workspace.check_repository(workspace.Clone(config, own, name))
+    # Cloned like the main folder: refused now rather than at the start.
+    workspace.check_repository(workspace.Clone(config, own, name))
     _tell_own_settings(ui, own, config)
     mapping = _services(ui, config, folder, name, services, interactive)
     for line in _env_hints(folder, mapping):
@@ -114,15 +113,12 @@ def remove(root: Path, name: str, yes: bool, interactive: bool) -> int:
         )
     del entries[names.index(name)]
     text = _edited(before, entries)
-    data = cfg.parse(before) or {}
-    sandbox = data.get("sandbox") if isinstance(data, dict) else None
-    if isinstance(sandbox, dict) and sandbox.get("workspace") == cfg.WORKSPACE_ISOLATED:
-        print(
-            f"agbox: {name}'s clone stays, but nothing fetches from it once it is "
-            "out: run `agbox fetch` first for what the agent committed there "
-            "(adding the same folder back reaches it again)",
-            file=sys.stderr,
-        )
+    print(
+        f"agbox: {name}'s clone stays, but nothing fetches from it once it is "
+        "out: run `agbox fetch` first for what the agent committed there "
+        "(adding the same folder back reaches it again)",
+        file=sys.stderr,
+    )
     return _write(settings, before, text, yes, interactive, f"remove {name}")
 
 

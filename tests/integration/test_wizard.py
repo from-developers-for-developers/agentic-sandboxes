@@ -22,7 +22,6 @@ ALL_STEPS = [
     "Base image",
     "Services",
     "Internet",
-    "Workspace",
     "Hidden files",
     "Agent rules",
     ".gitignore",
@@ -79,7 +78,6 @@ def test_defaults_all_the_way(root: Path) -> None:
     assert "config/gcp.json" in answers.hidden
     assert answers.git_identity == {}
     assert answers.gitignore
-    assert answers.workspace == "shared"
 
 
 def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
@@ -94,7 +92,6 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
         "python:3.12-slim",
         wizard.WHOLE_NETWORK,
         1,  # internet: open
-        wizard.WORKSPACE_ISOLATED_CHOICE,
         None,  # hidden: as proposed
         "storage/app/private/, *.p8",  # more patterns
         False,  # agent rules: no
@@ -110,7 +107,6 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
     assert config.network == "sail"
     assert config.services == []
     assert config.outbound == "open"
-    assert config.workspace == "isolated"
     assert config.git_identity == {
         "name": "Claude (sandbox)",
         "email": "bot@example.com",
@@ -127,7 +123,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
 
 def test_declining_writes_nothing(root: Path) -> None:
     assert wizard.run(root, ScriptedUI(wizard.CANCEL)) is None
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 12, False)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 11, False)
     assert wizard.run(root, ui) is None
     assert not (root / cfg.CONFIG_NAME).exists()
 
@@ -209,7 +205,7 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
         # git: change one, origin, an SSH key, which, then use these
         ui = ScriptedUI(
             wizard.GO_THROUGH,
-            *[None] * 8,
+            *[None] * 7,
             wizard.CHANGE_ONE,
             None,
             wizard.SSH_KEY,
@@ -293,54 +289,25 @@ def test_no_git_access_is_one_answer(root: Path) -> None:
         ["git", "-C", str(root), "remote", "add", "o", "https://example.com/a/b"],
         check=True,
     )
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 8, wizard.NO_GIT, *[None] * 5)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7, wizard.NO_GIT, *[None] * 5)
     answers = wizard.run(root, ui)
     assert answers is not None
     assert "Git remotes" in ui.steps
     assert answers.git == []
 
 
-def test_a_hidden_name_with_too_many_spellings_is_refused_before_writing(
-    root: Path,
-) -> None:
-    long_name = "a-very-long-secret-file-name.key"
-    touch(root, long_name, "x")
-    ui = ScriptedUI(
-        None,  # proposed patterns, *.key among them: this file can't be hidden
-        None,  # no more patterns
-        "secrets/",  # asked again: a folder instead
-    )
-    refused: list[str] = []
-    ui.write = refused.append  # type: ignore[method-assign]
-    answers = wizard.Answers(agents=["claude"])
-    context = wizard.Context(root, None, None, False)
-    with mock.patch.object(wizard.spellings, "case_insensitive", return_value=True):
-        wizard._hidden(ui, 1, 1, answers, context)
-    assert answers.hidden == ["secrets/"]
-    assert any(long_name in text and "can't be hidden" in text for text in refused)
-    assert not any(text.startswith("not started") for text in refused)
-
-
-def test_the_workspace_is_asked_only_at_a_repositorys_top(root: Path) -> None:
-    sub = root / "sub"
-    sub.mkdir()
+def test_no_workspace_is_asked(root: Path) -> None:
     ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 20)
-    wizard.run(sub, ui)
+    wizard.run(root, ui)
     assert "Workspace" not in ui.steps
 
 
-def test_a_rerun_keeps_the_workspace_and_copy(root: Path) -> None:
+def test_a_rerun_keeps_copy(root: Path) -> None:
     ui = ScriptedUI(wizard.USE_THESE)
     answers = wizard.run(root, ui)
     assert answers is not None
-    answers.workspace = "isolated"
     answers.kept["copy"] = ["conf/local.yml"]
     wizard.write(root, answers)
     current = wizard.current(cfg.load(root))
-    assert current.workspace == "isolated"
-    assert "workspace  isolated: a clone of its own; only commits come out" in (
-        current.summary(True)
-    )
     wizard.write(root, current)
-    config = cfg.load(root)
-    assert (config.workspace, config.copy) == ("isolated", ["conf/local.yml"])
+    assert cfg.load(root).copy == ["conf/local.yml"]

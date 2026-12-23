@@ -3,45 +3,45 @@
 
 Patterns follow a small subset of .gitignore: without "/" a pattern matches a
 name at any depth, with "/" it matches the path from the project root, and a
-trailing "/" matches folders only. Matches are found again on every start, so
-a new file that matches is hidden from the next session on. In a folder that
-ignores case (macOS), so does matching: `.env` hides `.ENV`, `secrets/` hides
-`Secrets/`, since the agent could open them under either name.
+trailing "/" matches folders only. Matched in the sandbox's clone by the
+files git holds (`match`), letter case and all: the clone's disk tells `.ENV`
+from `.env`. Third-party code (`node_modules`, a Python environment) can be
+hidden whole, and is never searched inside.
+
+`resolve` walks a folder of this machine instead: the build context of your
+own Dockerfile, which holds files git doesn't. On a disk that ignores case
+(macOS) it ignores case too, since the build could open a file under either
+name.
 """
 
 from __future__ import annotations
 
-import contextlib
 import fnmatch
-import functools
 import os
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
 
-from . import progress, spellings
+from . import progress
+from .errors import ConfigError
 
 # Third-party code and git data: not where your secrets live, and slow to search.
 # (.agbox: where agbox kept generated files in the folder before 2026-12-04.)
-# Moving a hidden file into one of them is caught by hiddenguard.
 SKIP_DIRS = {".git", "node_modules", "vendor", ".agbox", ".tox", ".nox"}
+# Never hidden, never searched: git's data, and agbox's old folder.
+_NEVER = (".git", ".agbox")
 # A Python virtual environment or a conda environment, whatever its name:
 # installed packages, such as pip's own bundle of public certificates.
-ENVIRONMENT_MARKERS = ("pyvenv.cfg", "conda-meta")
+ENVIRONMENT_FILE = "pyvenv.cfg"
+ENVIRONMENT_DIR = "conda-meta"
 
 
 def skipped(folder: Path) -> bool:
-    """Whether `hidden` leaves this folder unsearched."""
+    """Whether `hidden` leaves this folder of this machine unsearched."""
     if folder.name in SKIP_DIRS:
         return True
-    return any((folder / marker).exists() for marker in ENVIRONMENT_MARKERS)
-
-
-def third_party(folder: Path) -> bool:
-    """A folder of installed code, which can be hidden as a whole."""
-    return folder.name != ".git" and skipped(folder)
+    return any((folder / m).exists() for m in (ENVIRONMENT_FILE, ENVIRONMENT_DIR))
 
 
 @dataclass(frozen=True)
@@ -77,61 +77,98 @@ def _rules(patterns: Iterable[str], fold: bool = False) -> list[_Rule]:
     return rules
 
 
-# While a start runs, one walk of the folder serves every step: it can take
-# seconds on a big project, and what is mounted, approved and recorded must be
-# the same list, not four walks that could differ.
-_snapshot: dict[tuple[Path, tuple[str, ...]], tuple[list[Path], list[Path]]] | None = (
-    None
-)
-
-F = TypeVar("F", bound=Callable[..., Any])
-
-
-@contextlib.contextmanager
-def snapshot() -> Iterator[None]:
-    """Inside, `resolve` and the other walks remember their answer; afresh
-    outside. Nested ones share the outer one."""
-    global _snapshot
-    if _snapshot is not None:
-        yield
-        return
-    _snapshot = {}
-    try:
-        yield
-    finally:
-        _snapshot = None
+def _decide(
+    rules: list[_Rule], prefix: str, dirnames: Iterable[str], filenames: Iterable[str]
+) -> tuple[list[str], list[str], list[str]]:
+    """One folder's entries (`prefix`: its path from the root, "" or ending
+    in "/"): (folders hidden, folders to search, files hidden), sorted."""
+    hidden_dirs, kept = [], []
+    for name in sorted(dirnames):
+        if name in _NEVER:
+            continue
+        # Installed code can be hidden whole (`.venv/`), never searched inside.
+        if any(rule.matches(prefix + name, name, True) for rule in rules):
+            hidden_dirs.append(name)
+        elif name not in SKIP_DIRS:
+            kept.append(name)
+    hidden_files = sorted(
+        n for n in filenames if any(r.matches(prefix + n, n, False) for r in rules)
+    )
+    return hidden_dirs, kept, hidden_files
 
 
-def snapshotted(function: F) -> F:
-    """Run `function` inside `snapshot()`: one walk per start, not one per step."""
+def match(
+    files: Iterable[str], patterns: Iterable[str], folders: Iterable[str] = ()
+) -> tuple[list[str], list[str]]:
+    """(files, folders) that `patterns` hide in a tree that holds `files`
+    (relative paths, "/" between parts; as `git ls-tree` lists them) and
+    `folders` besides those on their way (empty ones): what `resolve` finds
+    in a folder holding just those, letter case told apart. Relative paths,
+    sorted."""
+    rules = _rules(patterns)
+    if not rules:
+        return [], []
+    subdirs: dict[str, set[str]] = {}
+    names: dict[str, set[str]] = {}
 
-    @functools.wraps(function)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        with snapshot():
-            return function(*args, **kwargs)
+    def add(parts: list[str], file: str | None) -> None:
+        parent = ""
+        for part in parts:
+            subdirs.setdefault(parent, set()).add(part)
+            parent = f"{parent}/{part}" if parent else part
+        subdirs.setdefault(parent, set())
+        if file is not None:
+            names.setdefault(parent, set()).add(file)
 
-    return wrapper  # type: ignore[return-value]
+    for path in files:
+        parts = path.split("/")
+        if all(part not in ("", ".", "..") for part in parts):
+            add(parts[:-1], parts[-1])
+    for path in folders:
+        parts = path.split("/")
+        if all(part not in ("", ".", "..") for part in parts):
+            add(parts, None)
+    found_files: list[str] = []
+    found_dirs: list[str] = []
+    pending = [""]
+    while pending:
+        here = pending.pop()
+        dirnames, filenames = subdirs.get(here, set()), names.get(here, set())
+        if here and (ENVIRONMENT_FILE in filenames or ENVIRONMENT_DIR in dirnames):
+            continue  # an environment, recognised from its own listing
+        prefix = f"{here}/" if here else ""
+        hidden_dirs, kept, hidden_files = _decide(rules, prefix, dirnames, filenames)
+        found_dirs += [prefix + name for name in hidden_dirs]
+        found_files += [prefix + name for name in hidden_files]
+        pending += [prefix + name for name in kept]
+    return sorted(found_files), sorted(found_dirs)
 
 
-def remembered(key: Any, compute: Callable[[], Any]) -> Any:
-    """`compute()`, once per start inside `snapshotted`; always afresh outside."""
-    if _snapshot is None:
-        return compute()
-    if key not in _snapshot:
-        _snapshot[key] = compute()
-    return _snapshot[key]
+def case_insensitive(path: Path) -> bool:
+    """Whether the filesystem holding `path` ignores case: the nearest part of
+    the path with a letter in it is looked up under its other case. When the
+    lookup fails for another reason than a missing name, agbox cannot tell,
+    and stops (fail closed)."""
+    for part in (path, *path.parents):
+        swapped = part.name.swapcase()
+        if swapped != part.name:
+            try:
+                return part.samefile(part.with_name(swapped))
+            except (FileNotFoundError, NotADirectoryError):
+                return False
+            except OSError as error:
+                raise ConfigError(
+                    f"agbox cannot tell whether the disk holding {path} ignores "
+                    f"case: looking up {part} under another spelling failed "
+                    f"({error})"
+                ) from error
+    return False
 
 
 def resolve(root: Path, patterns: Iterable[str]) -> tuple[list[Path], list[Path]]:
-    """Return (files, folders) under root that match, as absolute paths."""
+    """Return (files, folders) under root that match, as absolute paths: a
+    walk of the folder on this machine."""
     patterns = list(patterns)
-    files, dirs = remembered(
-        ("resolve", root, tuple(patterns)), lambda: _timed(root, patterns)
-    )
-    return list(files), list(dirs)
-
-
-def _timed(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:
     with progress.step(f"searching {root} for hidden files"):
         files, dirs = _walk(root, patterns)
     progress.note(f"hidden: {len(files)} file(s), {len(dirs)} folder(s)")
@@ -139,7 +176,7 @@ def _timed(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:
 
 
 def _walk(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:
-    rules = _rules(patterns, fold=spellings.case_insensitive(root))
+    rules = _rules(patterns, fold=case_insensitive(root))
     files: list[Path] = []
     dirs: list[Path] = []
     if not rules:
@@ -148,23 +185,15 @@ def _walk(root: Path, patterns: list[str]) -> tuple[list[Path], list[Path]]:
     # Strings, not Paths, while walking: a big project has a million files, and
     # a Path is made only for the ones that match.
     for dirpath, dirnames, filenames in os.walk(top):
-        if dirpath != top and ("pyvenv.cfg" in filenames or "conda-meta" in dirnames):
+        if dirpath != top and (
+            ENVIRONMENT_FILE in filenames or ENVIRONMENT_DIR in dirnames
+        ):
             dirnames[:] = []  # an environment, recognised from its own listing
             continue
         rel_base = "" if dirpath == top else os.path.relpath(dirpath, top)
         prefix = rel_base.replace(os.sep, "/") + "/" if rel_base else ""
-        kept = []
-        for name in sorted(dirnames):
-            if name == ".git" or name == ".agbox":
-                continue
-            # Installed code can be hidden whole (`.venv/`), never searched inside.
-            if any(rule.matches(prefix + name, name, True) for rule in rules):
-                dirs.append(Path(dirpath, name))
-            elif name not in SKIP_DIRS:
-                kept.append(name)
+        hidden_dirs, kept, hidden_files = _decide(rules, prefix, dirnames, filenames)
+        dirs += [Path(dirpath, name) for name in hidden_dirs]
+        files += [Path(dirpath, name) for name in hidden_files]
         dirnames[:] = kept
-        for name in sorted(
-            n for n in filenames if any(r.matches(prefix + n, n, False) for r in rules)
-        ):
-            files.append(Path(dirpath, name))
     return files, dirs

@@ -257,9 +257,7 @@ def test_a_session_s_fetch_shows_nothing_and_answers_its_lines(
     from agentic_sandboxes import docker, workspace
     from agentic_sandboxes.cli import workspace as workspace_cli
 
-    config = cfg.Config(
-        root=tmp_path, agents=["claude"], default_agent="claude", workspace="isolated"
-    )
+    config = cfg.Config(root=tmp_path, agents=["claude"], default_agent="claude")
 
     def helper(args: list[str], quiet: bool = False) -> tuple[int, str]:
         assert quiet
@@ -292,9 +290,7 @@ def test_a_session_s_failed_helper_says_its_last_line(tmp_path: Path) -> None:
     from agentic_sandboxes import docker, workspace
     from agentic_sandboxes.cli import workspace as workspace_cli
 
-    config = cfg.Config(
-        root=tmp_path, agents=["claude"], default_agent="claude", workspace="isolated"
-    )
+    config = cfg.Config(root=tmp_path, agents=["claude"], default_agent="claude")
     with (
         mock.patch.object(workspace_cli, "_ready", return_value="image"),
         mock.patch.object(workspace, "prepare_inbound", side_effect=_fresh(config)),
@@ -332,9 +328,7 @@ def test_a_session_whose_socket_can_t_be_made_still_starts(
     from agentic_sandboxes import config as cfg
     from agentic_sandboxes.cli import sandbox
 
-    config = cfg.Config(
-        root=tmp_path, agents=["claude"], default_agent="claude", workspace="isolated"
-    )
+    config = cfg.Config(root=tmp_path, agents=["claude"], default_agent="claude")
     with mock.patch.object(
         sessionrequests, "socket_path", return_value=tmp_path / ("x" * 120)
     ):

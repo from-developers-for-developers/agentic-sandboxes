@@ -17,10 +17,7 @@ from .. import (
     credentials,
     docker,
     generate,
-    gitguard,
     gitrepos,
-    hidden,
-    hiddenguard,
     outbound,
     progress,
     projects,
@@ -39,10 +36,9 @@ from . import proposals
 from . import workspace as workspace_cli
 
 
-@hidden.snapshotted
 def install(config: cfg.Config, agent: Agent) -> int:
     docker.require_docker()
-    generate.check_spellings(config)
+    workspace.check_repositories(config)
     approval.check(config)
     buildguard.check(config, approval.store(config))
     return _build(config, agent)
@@ -85,6 +81,7 @@ def _build(config: cfg.Config, agent: Agent) -> int:
         dockerfile_text=text,
         networks=networks,
         ssh_client_key=ssh_client_key(config),
+        covered=workspace.sandbox_covered(config, workspace_cli.started_in),
         # No gateways: the services network may not exist before the first
         # start, and prepare() writes the file the sandbox runs from.
     )
@@ -128,27 +125,22 @@ def _outdated(config: cfg.Config, agent: Agent) -> str | None:
     return f"the image recipe changed ({cfg.CONFIG_NAME} or agbox)"
 
 
-@hidden.snapshotted
 def prepare(config: cfg.Config, agent: Agent) -> Path:
     """Everything before a sandbox starts: approved settings, an up-to-date
-    image, services connected, files generated. Returns the compose file."""
+    image, services connected, files generated, the clones filled. Returns
+    the compose file."""
     docker.require_docker()
     # Before anything a refusal would waste: approval, a token, an image build.
-    with progress.step("checking the spellings of hidden names"):
-        generate.check_spellings(config)
+    with progress.step("checking every folder is a repository to clone"):
+        workspace.check_repositories(config)
     with progress.step("checking the settings are approved"):
         # Read once: what is approved is what the sandbox gets.
         remotes = projects.remotes(config)
         for problem in projects.unreadable(config):
             print(f"agbox: warning: {approval.shown(problem)}", file=sys.stderr)
         approval.check(config, remotes=remotes)
-    with progress.step("checking what git in this folder runs"):
-        gitguard.check(config, approval.store(config))
     with progress.step("checking what the image is built from"):
         buildguard.check(config, approval.store(config))
-    with progress.step("checking hidden files stay hidden"):
-        files, dirs, replaced = generate.covered(config)
-        hiddenguard.check(config, approval.store(config), [*files, *dirs, *replaced])
     # Before a build: a missing token stops the start at once.
     with progress.step("getting the tokens and keys the sandbox uses"):
         token = _token(config, agent)
@@ -180,6 +172,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         gateways = docker.network_gateways(networks)
     with progress.step("writing the sandbox's files"):
         # Regenerated every time, so newly matching hidden paths are covered.
+        covered = workspace.sandbox_covered(config, workspace_cli.started_in)
         compose = generate.write_all(
             config,
             agent,
@@ -191,17 +184,18 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
             git=git,
             ssh_client_key=ssh_client_key(config),
             api_tokens=api_tokens,
+            covered=covered,
         )
-        files, dirs, replaced = generate.covered(config)
-        hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
-    if workspace.isolated(config):
-        with progress.step("bringing the sandbox's clone up to date"):
-            workspace_cli.fill(config, agent)
+    with progress.step("bringing the sandbox's clone up to date"):
+        workspace_cli.fill(config, agent)
     with progress.step("looking for what weakens the sandbox"):
         warnings = [
             *generate.warnings(config, git),
             *docker.exposure_warnings(
-                networks, project, config.root, [*files, *dirs, *replaced]
+                networks,
+                project,
+                config.root,
+                [*covered.paths(), *(folder.root for folder in config.folders)],
             ),
             *docker.desktop_warnings(git.agent_socket if git is not None else None),
         ]
@@ -378,9 +372,7 @@ def run(
             # From writing the tokens it mounts until its container runs.
             tokens = startlock.Tokens(config)
             try:
-                with hidden.snapshot():
-                    config, compose, why, label = _ready(config, agent, applied)
-                    hidden_then = gitguard.hidden_folders(config)
+                config, compose, why, label = _ready(config, agent, applied)
             except BaseException:
                 tokens.release()
                 raise
@@ -415,8 +407,6 @@ def run(
                 if requests is not None:
                     requests.stop()
                 tokens.release()
-                with progress.step("checking what git runs and what is hidden"):
-                    gitguard.report(config, approval.store(config), hidden_then)
                 workspace_cli.after_session(config)
             if rounds == ROUNDS:
                 if proposal.pending(config):
@@ -440,11 +430,9 @@ def run(
 
 
 def _requests(config: cfg.Config, agent: Agent) -> sessionrequests.Server | None:
-    """For an isolated workspace: what lets the sandbox ask for a fetch now
-    (agbox-fetch), listening until the session ends. A sandbox it can't be
-    made for still starts: its branches are fetched when the session ends."""
-    if not workspace.isolated(config):
-        return None
+    """What lets the sandbox ask for a fetch now (agbox-fetch), listening
+    until the session ends. A sandbox it can't be made for still starts: its
+    branches are fetched when the session ends."""
     server = sessionrequests.Server(
         sessionrequests.socket_path(config.state_dir),
         lambda: workspace_cli.fetch_for_session(config, agent),
@@ -525,10 +513,9 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     )
     # The clones go with --all only: they hold the agent's work. A project
     # taken out of `sandbox.projects` since leaves its clone: that goes too.
-    isolated = everything and workspace.isolated(config)
     main = workspace.volume_name(config)
-    clones = [main] if isolated else []
-    if isolated:
+    clones = [main] if everything else []
+    if everything:
         found = docker.volumes_starting(f"{main}-")
         if found is None:
             # The projects listed now, at least.
@@ -554,14 +541,10 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         lines += [
             f"the agents' homes, with their login and history: {', '.join(volumes)}",
             f"the approved settings ({approval.store(config)}): asked again",
-        ]
-    if isolated:
-        lines.append(
             f"the sandbox's own clone(s) ({', '.join(clones)}), with their "
-            "uncommitted work and "
-            "the branches neither fetched nor pushed, and its ww state "
-            f"({workspace.folder(config)})"
-        )
+            "uncommitted work and the branches neither fetched nor pushed, and "
+            f"its ww state ({workspace.folder(config)})",
+        ]
     lines.append("kept: your outbound domains, agbox.yaml and the folder itself")
     if config.ssh:
         lines.append(
@@ -590,7 +573,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         failed = docker.remove("container", containers)
         failed += docker.remove("network", [docker.services_network(config)])
         failed += docker.remove("image", images)
-        failed += docker.remove("volume", volumes + (clones if isolated else []))
+        failed += docker.remove("volume", volumes + clones)
         shutil.rmtree(config.state_dir, ignore_errors=True)
     if old:
         if legacy.is_symlink():  # never what it points to
@@ -599,8 +582,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             shutil.rmtree(legacy, ignore_errors=True)
     if everything:
         shutil.rmtree(approval.store(config), ignore_errors=True)
-        if isolated:
-            shutil.rmtree(workspace.folder(config), ignore_errors=True)
+        shutil.rmtree(workspace.folder(config), ignore_errors=True)
         approval.forget_remotes(config)
     for line in failed:
         print(f"agbox: could not remove {line}", file=sys.stderr)
@@ -635,7 +617,6 @@ def bash(config: cfg.Config, agent: Agent, new: bool) -> int:
     try:
         return _exec_bash(config, container_id)
     finally:
-        gitguard.report(config, approval.store(config))
         workspace_cli.after_session(config)
 
 

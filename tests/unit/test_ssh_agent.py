@@ -23,7 +23,7 @@ from agentic_sandboxes import config as cfg
 from agentic_sandboxes import generate, sshagent
 from agentic_sandboxes import sandbox_ssh_agent as filt
 from agentic_sandboxes.agents import CLAUDE
-from tests.helpers import project
+from tests.helpers import commit, project
 
 needs_ssh_keygen = pytest.mark.skipif(
     shutil.which("ssh-keygen") is None, reason="needs ssh-keygen"
@@ -245,7 +245,7 @@ def test_identity_agent_is_read_from_ssh_g(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_without_ssh_keys_nothing_is_mounted_or_passed(tmp_path: Path) -> None:
-    config = cfg.load(project(tmp_path))
+    config = cfg.load(commit(project(tmp_path)))
     text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
     path = generate.write_all(config, CLAUDE, dockerfile_text=text, networks=[])
     service = yaml.safe_load(path.read_text())["services"]["claude"]

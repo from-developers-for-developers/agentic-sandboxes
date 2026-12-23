@@ -10,7 +10,6 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
-import yaml
 
 from agentic_sandboxes import (
     approval,
@@ -174,30 +173,6 @@ def test_a_folder_with_only_an_instance_s_settings_is_that_instance_s(
     # The plain agbox never reads agbox-dev.yaml.
     assert cfg.settings_file(root) is None
     assert not cfg.has_settings(inside) or cfg.find(inside).is_global
-
-
-def test_every_instance_s_settings_are_read_only_in_any_sandbox(
-    tmp_path: Path,
-) -> None:
-    root = project(tmp_path, "app")
-    for name in ("agbox-dev.yaml", "agbox-dev.local.yaml", "agbox-x.yaml"):
-        (root / name).write_text((root / cfg.CONFIG_NAME).read_text())
-    (root / "agbox-notes.txt").write_text("")
-    config = cfg.find(root)  # the plain agbox
-    text, _ = generate.dockerfile(config, CLAUDE, "debian:bookworm-slim")
-    path = generate.write_all(config, CLAUDE, dockerfile_text=text, networks=[])
-    volumes = yaml.safe_load(path.read_text())["services"]["claude"]["volumes"]
-    mounted = {
-        Path(v["source"]).name
-        for v in volumes
-        if isinstance(v, dict)
-        and v.get("read_only")
-        and v["source"] == v["target"]
-        and Path(v["source"]).parent == root
-    }
-    names = {cfg.CONFIG_NAME, "agbox-dev.yaml", "agbox-dev.local.yaml", "agbox-x.yaml"}
-    assert names <= mounted
-    assert "agbox-notes.txt" not in mounted
 
 
 def test_approval_shows_and_approves_the_instance_s_own_file(

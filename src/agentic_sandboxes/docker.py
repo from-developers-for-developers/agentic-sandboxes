@@ -502,7 +502,9 @@ def _aliases(network: str, container: str) -> list[str]:
 def exposure_warnings(
     networks: Iterable[str], own_project: str, root: Path, covered: Iterable[Path]
 ) -> list[str]:
-    """Containers the sandbox can reach that see files hidden from the agent."""
+    """Containers the sandbox can reach that see files hidden from the agent.
+    `covered` may hold the folders the sandbox clones: a container that
+    mounts one sees it as it is on this machine, hidden files included."""
     covered = list(covered)
     if not covered:
         return []
@@ -523,6 +525,8 @@ def exposure_warnings(
                     rel = (
                         path.relative_to(root).as_posix()
                         if root in path.parents
+                        else f"all of {path}"
+                        if path == root
                         else str(path)
                     )
                     seen.setdefault(mount.get("Destination", "?"), []).append(rel)
@@ -649,7 +653,7 @@ def helper_command(
     odd = [p for p in paths if "," in p or "\n" in p]
     if odd:
         raise ConfigError(
-            f"{odd[0]}: an isolated workspace needs paths without commas or "
+            f"{odd[0]}: the sandbox's clone needs paths without commas or "
             "line breaks (Docker's --mount can't take them)"
         )
     args = [

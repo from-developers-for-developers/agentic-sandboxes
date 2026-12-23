@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""An isolated workspace with real git: what goes into the clone, what comes
+"""The sandbox's clone with real git: what goes into the clone, what comes
 out of it, and that nothing else crosses. The helper script runs here as the
 current user, in place of its container."""
 
@@ -45,7 +45,6 @@ def settings(root: Path, **values: object) -> cfg.Config:
         root=root,
         agents=["claude"],
         default_agent="claude",
-        workspace="isolated",
         **values,  # type: ignore[arg-type]
     )
 
@@ -433,6 +432,11 @@ def test_the_paths_mounted_over_are_listed_for_the_helper(host: Path) -> None:
     (host / ".env").write_text("SECRET=1\n")
     (host / "secrets").mkdir()
     (host / "secrets" / "key.json").write_text("{}\n")
+    git(host, "add", "-f", ".env", "secrets")
+    git(host, "commit", "-qm", "secrets")
+    # Not committed: the clone never has it, nothing is mounted over it.
+    (host / "app").mkdir()
+    (host / "app" / ".env").write_text("SECRET=2\n")
     (host / ".env.agbox").write_text("SECRET=local\n")
     config = settings(
         host, hidden=[".env", "secrets/"], replace={"config/.env": ".env.agbox"}

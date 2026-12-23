@@ -15,8 +15,8 @@ app shows), then:
 
 A sandbox that already runs is used only while it is what a start would
 give now: each connection (at most every CHECK_SECONDS) asks the questions
-of a start again (approved settings, git hooks, build files; a change
-refuses until `agbox approve`), and refuses with `agbox stop` once the
+of a start again (approved settings, build files; a change refuses until
+`agbox approve`), and refuses with `agbox stop` once the
 settings it started from or its image are no longer current. Nothing is
 built during that check.
 """
@@ -42,8 +42,6 @@ from .. import (
     buildguard,
     docker,
     generate,
-    gitguard,
-    hidden,
     projects,
     sshhost,
     sshlibs,
@@ -53,6 +51,7 @@ from .. import config as cfg
 from ..agents import Agent
 from ..errors import AgboxError
 from . import sandbox
+from . import workspace as workspace_cli
 
 SSHD = "/usr/sbin/sshd"
 WAIT_SECONDS = 60
@@ -283,15 +282,11 @@ def _check_current(config: cfg.Config, agent: Agent, name: str) -> None:
     checked.touch()
 
 
-@hidden.snapshotted
 def _ask_again(config: cfg.Config) -> None:
     """The questions of a start: here, with no one to answer, a change
     refuses (`agbox approve` in a terminal)."""
-    generate.check_spellings(config)
-    store = approval.store(config)
     approval.check(config, interactive=False, remotes=projects.remotes(config))
-    gitguard.check(config, store, interactive=False)
-    buildguard.check(config, store, interactive=False)
+    buildguard.check(config, approval.store(config), interactive=False)
 
 
 def _container_image(name: str) -> str | None:
@@ -358,13 +353,13 @@ def _remove(config: cfg.Config, agent: Agent, name: str) -> None:
     sandbox.drop_token(config, agent)
 
 
-def stopped(config: cfg.Config, agent: Agent, report: bool) -> None:
+def stopped(config: cfg.Config, agent: Agent, fetch: bool) -> None:
     """After the app sandbox stopped: what a terminal session's end does
-    (`report`: say what it left for git to run)."""
+    (`fetch`: the agent's branches, as agbox/<branch> here)."""
     _started_file(config, agent).unlink(missing_ok=True)
     _checked_file(config, agent).unlink(missing_ok=True)
-    if report:
-        gitguard.report(config, approval.store(config))
+    if fetch:
+        workspace_cli.after_session(config)
     sandbox.drop_token(config, agent)
 
 

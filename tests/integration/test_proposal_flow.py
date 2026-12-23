@@ -23,7 +23,7 @@ INSTALL = "install: [{command: make, why: the build uses it}]\n"
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
     root = project(tmp_path)
-    approval.approve(cfg.load(root), git=False, pins=False)
+    approval.approve(cfg.load(root), pins=False)
     return root
 
 
@@ -65,7 +65,8 @@ def start(
     with (
         mock.patch.object(sandbox, "prepare", prepare or (lambda c, a: Path("x"))),
         mock.patch.object(sandbox, "_compose", sessions),
-        mock.patch.object(sandbox.gitguard, "report"),
+        mock.patch.object(sandbox, "_requests", return_value=None),
+        mock.patch.object(sandbox.workspace_cli, "after_session"),
         mock.patch("builtins.input", side_effect=answers),
     ):
         return sandbox.run(cfg.load(root), CLAUDE, CLAUDE.command, analyse=True)

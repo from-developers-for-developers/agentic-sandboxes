@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,29 @@ def project(tmp_path: Path, name: str = "project") -> Path:
     root = (tmp_path / name).resolve()
     root.mkdir()
     cfg.create(root, "claude", shared=False)
+    return root
+
+
+def commit(root: Path, message: str = "files") -> Path:
+    """Commit everything in `root`, making it a repository first if it isn't
+    one: the sandbox clones it, and hides what its commit holds."""
+    if not (root / ".git").exists():
+        subprocess.run(["git", "-C", str(root), "init", "-q"], check=True)
+    for args in (["add", "-A"], ["commit", "-q", "--allow-empty", "-m", message]):
+        subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "-C",
+                str(root),
+                *args,
+            ],
+            check=True,
+            capture_output=True,
+        )
     return root
 
 

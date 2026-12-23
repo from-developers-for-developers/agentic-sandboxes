@@ -10,7 +10,7 @@ terminal session, SSH apps' connections, `agbox stop`, `agbox reset`.
   tokens takes it alone, and is skipped while a start holds it, so no start
   loses its tokens between writing and mounting them.
 
-- The workspace lock: one helper run on an isolated workspace's clone at a
+- The workspace lock: one helper run on the sandbox's clones at a
   time (a start's, `agbox sync`'s, a fetch's), since they share its transfer
   folder.
 

@@ -10,7 +10,7 @@ import yaml
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes import generate, rules
 from agentic_sandboxes.agents import CLAUDE
-from tests.helpers import project
+from tests.helpers import commit, project
 
 
 def test_the_rules_cover_a_secret_found_despite_the_sandbox() -> None:
@@ -61,6 +61,7 @@ def test_a_link_out_of_the_folder_is_left_alone(tmp_path: Path) -> None:
 def test_the_rules_file_is_read_only_in_the_sandbox(tmp_path: Path) -> None:
     root = project(tmp_path)
     (root / rules.RULES_NAME).write_text("rules")
+    commit(root)
     text = generate.compose_yaml(cfg.load(root), CLAUDE, [], {})
     volumes = yaml.safe_load(text)["services"][CLAUDE.name]["volumes"]
     path = str(root / rules.RULES_NAME)

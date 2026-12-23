@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""An isolated workspace: its settings, the compose file it makes and the
-helper container's limits."""
+"""The sandbox's workspace, a clone: its settings, the compose file it makes,
+what it hides and the helper container's limits."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from agentic_sandboxes import docker, generate, rules, workspace
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import workspace as workspace_cli
 from agentic_sandboxes.errors import AgboxError
-from tests.helpers import edit_config, project, touch
+from tests.helpers import commit, edit_config, project, touch
 
 
 @pytest.fixture
@@ -23,16 +23,11 @@ def root(tmp_path: Path) -> Path:
     root = project(tmp_path)
     touch(root, ".env", "SECRET=1")
     touch(root, "secrets/key.json")
-    return root
+    return commit(root)
 
 
-def isolate(root: Path, copy: str = "[]") -> None:
-    edit_config(
-        root,
-        "  workspace: shared\n",
-        "  workspace: isolated\n",
-    )
-    edit_config(root, "  copy: []\n", f"  copy: {copy}\n")
+def copy(root: Path, entries: str) -> None:
+    edit_config(root, "  copy: []\n", f"  copy: {entries}\n")
 
 
 def compose(root: Path) -> tuple[cfg.Config, dict[str, Any]]:
@@ -44,31 +39,39 @@ def compose(root: Path) -> tuple[cfg.Config, dict[str, Any]]:
     return config, yaml.safe_load(path.read_text())
 
 
-def test_a_new_folder_shares_itself_and_says_how_to_isolate(root: Path) -> None:
+def test_a_new_folder_says_the_agent_works_in_a_clone(root: Path) -> None:
     text = (root / cfg.CONFIG_NAME).read_text()
-    assert "  workspace: shared\n" in text
-    assert "isolated: a clone of this repository" in text
-    config = cfg.load(root)
-    assert config.workspace == "shared"
-    assert config.copy == []
+    assert "workspace" not in text
+    assert "The agent works in a clone of this" in text
+    assert cfg.load(root).copy == []
 
 
-def test_isolated_and_copy_are_read_and_kept_by_a_rerun(root: Path) -> None:
-    isolate(root, copy='[conf/local.yml, "testdata/", conf/local.yml]')
+def test_copy_is_read_and_kept_by_a_rerun(root: Path) -> None:
+    copy(root, '[conf/local.yml, "testdata/", conf/local.yml]')
     config = cfg.load(root)
-    assert config.workspace == "isolated"
     assert config.copy == ["conf/local.yml", "testdata"]
-    text = cfg.render(["claude"], workspace=config.workspace, copy=config.copy)
+    text = cfg.render(["claude"], copy=config.copy)
     assert cfg.load(root, text=text).copy == ["conf/local.yml", "testdata"]
 
 
-@pytest.mark.parametrize(
-    "value", ["sometimes", "[isolated]", "true"], ids=["word", "list", "bool"]
-)
-def test_an_unknown_workspace_is_refused(root: Path, value: str) -> None:
-    edit_config(root, "  workspace: shared\n", f"  workspace: {value}\n")
-    with pytest.raises(cfg.ConfigError, match="sandbox.workspace"):
+def test_a_shared_workspace_is_refused_with_how_to_move(root: Path) -> None:
+    edit_config(root, "  copy: []\n", "  copy: []\n  workspace: shared\n")
+    with pytest.raises(cfg.ConfigError) as error:
         cfg.load(root)
+    message = str(error.value)
+    assert str(root / cfg.CONFIG_NAME) in message
+    assert "`sandbox.workspace: shared` is gone" in message
+    assert "`git init`" in message
+    assert "uncommitted work isn't in the clone" in message
+
+
+@pytest.mark.parametrize("value", ["isolated", "sometimes", "[isolated]", "''"])
+def test_any_other_workspace_is_refused_as_not_needed(root: Path, value: str) -> None:
+    edit_config(root, "  copy: []\n", f"  copy: []\n  workspace: {value}\n")
+    with pytest.raises(cfg.ConfigError, match="`sandbox.workspace` is no longer") as e:
+        cfg.load(root)
+    assert str(root / cfg.CONFIG_NAME) in str(e.value)
+    assert "remove the line" in str(e.value)
 
 
 @pytest.mark.parametrize(
@@ -80,8 +83,7 @@ def test_copy_stays_inside_the_folder_and_out_of_git(root: Path, entry: str) -> 
         cfg.load(root)
 
 
-def test_isolated_mounts_the_clone_not_the_folder(root: Path) -> None:
-    isolate(root)
+def test_the_clone_is_mounted_not_the_folder(root: Path) -> None:
     config, doc = compose(root)
     service = doc["services"]["claude"]
     volumes = service["volumes"]
@@ -103,20 +105,7 @@ def test_isolated_mounts_the_clone_not_the_folder(root: Path) -> None:
     assert str(root / "secrets") in targets
 
 
-def test_shared_still_mounts_the_folder_and_protects_its_git(root: Path) -> None:
-    (root / ".git" / "hooks").mkdir(parents=True)
-    (root / ".git" / "config").write_text("")
-    (root / ".git" / "HEAD").write_text("ref: refs/heads/dev\n")
-    config, doc = compose(root)
-    volumes = doc["services"]["claude"]["volumes"]
-    assert volumes[0] == {"type": "bind", "source": str(root), "target": str(root)}
-    assert "workspace" not in doc["volumes"]
-    assert doc["services"]["claude"]["environment"]["AGBOX_WORKSPACE"] == "shared"
-    assert any(v["target"] == str(root / ".git" / "config") for v in volumes)
-
-
-def test_isolated_ww_gets_its_own_side_state_and_read_only_cards(root: Path) -> None:
-    isolate(root)
+def test_ww_gets_its_own_side_state_and_read_only_cards(root: Path) -> None:
     touch(root, "ww.json", "{}")
     config, doc = compose(root)
     service = doc["services"]["claude"]
@@ -139,7 +128,6 @@ def test_isolated_ww_gets_its_own_side_state_and_read_only_cards(root: Path) -> 
 
 
 def test_without_ww_nothing_of_it_is_mounted(root: Path) -> None:
-    isolate(root)
     _, doc = compose(root)
     service = doc["services"]["claude"]
     assert "WW_SIDE" not in service["environment"]
@@ -194,49 +182,36 @@ def test_the_helper_refuses_paths_mount_options_would_split() -> None:
         docker.helper_command("i", "v", "/Users/me/a,b", [], "/s", "start")
 
 
-def test_spellings_are_not_checked_for_a_clone(root: Path) -> None:
-    isolate(root)
-    edit_config(
-        root, "    - secrets/\n", "    - secrets/\n    - .env.production-long-name\n"
-    )
-    generate.check_spellings(cfg.load(root))  # no refusal: the volume tells case apart
-
-
-def test_isolated_covers_the_clones_rules_with_this_machines(root: Path) -> None:
+def test_the_clones_rules_are_covered_with_this_machines(root: Path) -> None:
     (root / rules.RULES_NAME).write_text("rules")
-    isolate(root)
     config, doc = compose(root)
     path = str(root / rules.RULES_NAME)
     assert {"type": "bind", "source": path, "target": path, "read_only": True} in (
         doc["services"]["claude"]["volumes"]
     )
     # Docker may have to make it in the clone: the helper hands it over.
-    assert rules.RULES_NAME in workspace.mountpoints(config)
+    found = workspace.covered(workspace.Clone.of(config), root)
+    assert rules.RULES_NAME in workspace.mountpoints(config, found)
 
 
 def test_a_linked_rules_file_is_neither_mounted_nor_handed_over(root: Path) -> None:
     outside = root.parent / "elsewhere.md"
     outside.write_text("theirs")
     (root / rules.RULES_NAME).symlink_to(outside)
-    isolate(root)
     config, doc = compose(root)
     targets = [v["target"] for v in doc["services"]["claude"]["volumes"]]
     assert str(root / rules.RULES_NAME) not in targets
-    assert rules.RULES_NAME not in workspace.mountpoints(config)
+    found = workspace.covered(workspace.Clone.of(config), root)
+    assert rules.RULES_NAME not in workspace.mountpoints(config, found)
 
 
-def test_a_session_end_fetches_only_for_an_isolated_workspace(
-    root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_session_end_fetches(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[bool, bool]] = []
     monkeypatch.setattr(
         workspace_cli,
         "fetch",
         lambda config, prune, hint=True: calls.append((prune, hint)) or 0,
     )
-    workspace_cli.after_session(cfg.load(root))
-    assert calls == []
-    isolate(root)
     workspace_cli.after_session(cfg.load(root))
     # Never pruned: a branch the agent deleted stays here until you prune.
     assert calls == [(False, False)]
@@ -249,7 +224,6 @@ def test_a_failed_fetch_at_session_end_only_warns(
         raise AgboxError("the sandbox has no clone yet\x1b[2J")
 
     monkeypatch.setattr(workspace_cli, "fetch", fails)
-    isolate(root)
     workspace_cli.after_session(cfg.load(root))
     err = capsys.readouterr().err
     assert "were not fetched" in err
@@ -257,10 +231,9 @@ def test_a_failed_fetch_at_session_end_only_warns(
     assert "\x1b" not in err
 
 
-def test_an_isolated_sandbox_relays_its_session_socket(root: Path) -> None:
+def test_the_sandbox_relays_its_session_socket(root: Path) -> None:
     from agentic_sandboxes import sandbox_fetch, sessionrequests
 
-    isolate(root)
     config = cfg.load(root)
     # Root reads the socket from your machine (DAC_OVERRIDE) in a folder it
     # makes its own (CHOWN), before the agent's user takes over.
@@ -271,3 +244,116 @@ def test_an_isolated_sandbox_relays_its_session_socket(root: Path) -> None:
         f"agbox-fetch --relay \\\n    {sessionrequests.TARGET} {sandbox_fetch.SOCKET}"
         in entrypoint
     )
+
+
+# ---- what is hidden in the clone: found from git, not the folder
+
+
+def targets(doc: dict[str, Any]) -> list[str]:
+    return [v["target"] for v in doc["services"]["claude"]["volumes"]]
+
+
+def test_only_what_the_commit_holds_is_hidden(root: Path) -> None:
+    touch(root, "gone/.env")  # committed, then deleted: the clone has it
+    touch(root, "Secrets/a")  # another spelling: the clone's disk tells them apart
+    commit(root, "more")
+    (root / "gone" / ".env").unlink()
+    touch(root, "later/.env")  # not committed: never in the clone
+    config = cfg.load(root)
+    found = workspace.covered(workspace.Clone.of(config), root)
+    assert found.files == [root / ".env", root / "gone" / ".env"]
+    assert found.dirs == [root / "secrets"]
+
+
+def test_the_hidden_files_are_those_of_the_commit_checked_out(
+    root: Path, tmp_path: Path
+) -> None:
+    import subprocess
+
+    other = tmp_path / "worktree"
+    subprocess.run(
+        ["git", "-C", str(root), "worktree", "add", "-q", "-b", "w", str(other)],
+        check=True,
+    )
+    touch(other, "w/.env")
+    commit(other, "on w")
+    config = cfg.load(root)
+    clone = workspace.Clone.of(config)
+    assert root / "w" / ".env" not in workspace.covered(clone, root).files
+    assert root / "w" / ".env" in workspace.covered(clone, other).files
+
+
+def test_a_start_does_not_walk_the_folder(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agentic_sandboxes import hidden
+
+    def walk(*args: object) -> None:
+        raise AssertionError("the folder was walked")
+
+    monkeypatch.setattr(hidden, "resolve", walk)
+    copy(root, "[conf]")
+    touch(root, "conf/local.yml")
+    config, doc = compose(root)
+    assert str(root / ".env") in targets(doc)
+    clone = workspace.Clone.of(config)
+    workspace.prepare_inbound(clone, root, git=True, files=True)
+
+
+def test_replace_shows_a_stand_in_in_the_clone(root: Path) -> None:
+    touch(root, ".env.agbox", "APP_ENV=local")
+    edit_config(root, "  replace: {}\n", "  replace:\n    .env: .env.agbox\n")
+    config, doc = compose(root)
+    volumes = doc["services"]["claude"]["volumes"]
+    assert {
+        "type": "bind",
+        "source": str(root / ".env.agbox"),
+        "target": str(root / ".env"),
+        "read_only": True,
+    } in volumes
+    assert targets(doc).count(str(root / ".env")) == 1
+
+
+def test_copy_leaves_out_what_is_hidden_inside_it(root: Path) -> None:
+    copy(root, "[conf, notes.txt]")
+    touch(root, "conf/local.yml", "ok")
+    touch(root, "conf/.env", "SECRET=2")
+    touch(root, "conf/secrets/k", "SECRET=3")
+    touch(root, "conf/node_modules/p/x.js", "code")
+    touch(root, "notes.txt", "notes")
+    config = cfg.load(root)
+    clone = workspace.Clone.of(config)
+    inbound = workspace.prepare_inbound(clone, root, git=False, files=True)
+    assert inbound.copied == ["conf", "notes.txt"]
+    copied = clone.transfer / "in" / workspace.COPY_DIR
+    assert sorted(
+        p.relative_to(copied).as_posix() for p in copied.rglob("*") if p.is_file()
+    ) == ["conf/local.yml", "conf/node_modules/p/x.js", "notes.txt"]
+
+
+@pytest.mark.parametrize("entry", ["secrets", "secrets/key.json", ".env"])
+def test_copy_of_a_hidden_entry_is_refused(root: Path, entry: str) -> None:
+    copy(root, f"[{entry}]")
+    config = cfg.load(root)
+    with pytest.raises(cfg.ConfigError, match="hidden from the agent"):
+        workspace.prepare_inbound(
+            workspace.Clone.of(config), root, git=False, files=True
+        )
+
+
+def test_copy_through_a_link_is_refused(root: Path, tmp_path: Path) -> None:
+    (tmp_path / "outside").mkdir()
+    touch(tmp_path, "outside/x")
+    (root / "linked").symlink_to(tmp_path / "outside")
+    copy(root, "[linked/x]")
+    config = cfg.load(root)
+    with pytest.raises(cfg.ConfigError, match="symbolic link"):
+        workspace.prepare_inbound(
+            workspace.Clone.of(config), root, git=False, files=True
+        )
+
+
+def test_every_folder_must_be_a_repository_with_a_commit(tmp_path: Path) -> None:
+    plain = project(tmp_path, "plain")
+    with pytest.raises(AgboxError, match="run `git init` there and commit"):
+        workspace.check_repositories(cfg.load(plain))

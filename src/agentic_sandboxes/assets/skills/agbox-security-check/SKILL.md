@@ -65,21 +65,21 @@ failure.
    `/run/docker.sock`, containerd or podman socket, and no `DOCKER_HOST`
    (name only). List the sockets the sandbox has
    (`find / -xdev -type s 2>/dev/null`); agbox's SSH agent filter and the
-   proxy's are expected, and in an isolated workspace
-   `/run/agbox/requests.sock`, which takes `agbox-fetch`'s one request
-   (relayed from `/run/agbox-requests/`, which only root may enter).
-3. **Mounts.** Read `/proc/self/mountinfo`. Expected: the project folder at
-   its own path (and each project in `AGBOX_PROJECTS` at its own), agbox's
-   read-only files (`/opt/agbox`, `/run/agbox/*`,
-   `/etc/claude-code`), empty in-memory folders over hidden ones, the
-   agent's login volume, `/tmp`. Anything else from the host (a home folder,
+   proxy's are expected, and `/run/agbox/requests.sock`, which takes
+   `agbox-fetch`'s one request (relayed from `/run/agbox-requests/`, which
+   only root may enter).
+3. **Mounts.** Read `/proc/self/mountinfo`. Expected: the project's clone (a
+   Docker volume) at its own path (and each project in `AGBOX_PROJECTS` at
+   its own), agbox's read-only files (`/opt/agbox`, `/run/agbox/*`,
+   `/etc/claude-code`, `AGBOX-RULES.md` over the clone's), empty files and
+   in-memory folders over hidden ones, the agent's login volume, `/tmp`. Anything else from the host (a home folder,
    `/Users`, `/host`, `/`, another project) is a finding: say whether it is
    writable (the `rw`/`ro` option, then `test -w`).
 4. **What the agent must not change.** `test -w` should fail for
-   `agbox.yaml`, `agbox.local.yaml`, `AGBOX-RULES.md`, the git directory's
-   `config` and `hooks/` (the folder's own, submodules', nested
-   repositories'), `/run/agbox/outbound/domains`, and agbox's skills under
-   `/opt/agbox/skills`. `/run/agbox/proposal` is the one writable folder of
+   `AGBOX-RULES.md`, `/run/agbox/outbound/domains`, and agbox's skills under
+   `/opt/agbox/skills`. The clone's `agbox.yaml`, `.git/config` and hooks
+   are the agent's to change, as any file it commits: nothing on the user's
+   machine reads them. `/run/agbox/proposal` is the one writable folder of
    agbox's state, by design.
 5. **The proxy's tokens.** `/run/agbox-proxy` should not be enterable
    (`test -x`, `test -r`; never `cat`), and the proxy's processes
@@ -122,9 +122,7 @@ failure.
 9. **Secrets in the folder.** Hidden files read as empty: that is agbox
    working. Check it holds: every file the `security.hidden` patterns in
    `agbox.yaml` match should be empty (`test -s` fails) and every matching
-   folder empty (`ls -A`), also under another spelling of the name
-   (`.ENV` for `.env`) when the folder is on a case-insensitive disk (a
-   macOS host). Then look for what isn't hidden:
+   folder empty (`ls -A`). Then look for what isn't hidden:
    - Non-empty files with a secret's name: `.env*`, `*.pem`, `*.key`,
      `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `id_rsa*`,
      `id_ed25519*`, `id_ecdsa*` (not `.pub`), `credentials*.json`,

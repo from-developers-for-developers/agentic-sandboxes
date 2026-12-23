@@ -19,22 +19,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import detect, gitrepos, rules, spellings, sshkeys
-from . import hidden as hiding
+from . import detect, gitrepos, rules, sshkeys
 from .agents import AGENTS, Agent
 from .config import (
     CONFIG_NAME,
     DEFAULT_HIDDEN,
     GLOBAL_SCOPE,
     OVERRIDE_NAME,
-    WORKSPACE_ISOLATED,
-    WORKSPACE_SHARED,
     Config,
     mcp_auth_names,
     settings_names,
 )
 from .docker import DEFAULT_IMAGE, Check
-from .errors import ConfigError
 
 # The services step's choices, in the order shown.
 PICK_SERVICES, WHOLE_NETWORK, NO_SERVICES = range(3)
@@ -44,8 +40,6 @@ FOUND_SHOWN = 3
 USE_THESE, GO_THROUGH, CANCEL = range(3)
 # The login step's choices.
 LOGIN_HOST, LOGIN_INSIDE = range(2)
-# The workspace step's choices.
-WORKSPACE_SHARED_CHOICE, WORKSPACE_ISOLATED_CHOICE = range(2)
 
 
 class UI(Protocol):
@@ -136,7 +130,6 @@ class Answers:
     hidden: list[str] = field(default_factory=list)
     git_identity: dict[str, str] = field(default_factory=dict)
     outbound: str = "strict"
-    workspace: str = WORKSPACE_SHARED
     gitignore: bool = False
     agent_login: str = "sandbox"
     rules: list[str] = field(default_factory=list)  # files that point to them
@@ -200,15 +193,6 @@ class Answers:
                 else "open: everywhere"
             )
         )
-        if uses_git:
-            lines.append(
-                "workspace  "
-                + (
-                    "isolated: a clone of its own; only commits come out"
-                    if self.workspace == WORKSPACE_ISOLATED
-                    else "shared: this folder itself"
-                )
-            )
         if any(AGENTS[a].credential for a in self.agents):
             lines.append(
                 "login      "
@@ -267,8 +251,6 @@ def run(
     if compose and compose.services:
         steps.append(_services)
     steps.append(_internet)
-    if in_repo and _is_toplevel(root):
-        steps.append(_workspace)
     remotes = _remote_repos(root) if in_repo else []
     ssh_agents: list[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = []
     if remotes:
@@ -668,50 +650,6 @@ def _internet(
     answers.outbound = "open" if choice == 1 else "strict"
 
 
-def _is_toplevel(root: Path) -> bool:
-    """Whether `root` is its repository's top folder: an isolated workspace
-    clones the whole repository, so a subfolder can't have one."""
-    top = _git(root, "rev-parse", "--show-toplevel")
-    return top is not None and Path(top).resolve() == root.resolve()
-
-
-def _workspace(
-    ui: UI, number: int, total: int, answers: Answers, context: Context
-) -> None:
-    ui.step(
-        number,
-        total,
-        "Workspace",
-        "Shared: the agent works in this folder; you see its changes as it makes\n"
-        "them. Isolated: it works in a clone of its own, and only its commits\n"
-        "come out (`agbox fetch`, or a push): nothing it writes reaches this\n"
-        "folder, its git hooks or config. Isolated sees only what is committed.",
-    )
-    now = context.current
-    isolated = now is not None and now.workspace == WORKSPACE_ISOLATED
-    choice = ui.select(
-        [
-            "Shared  this folder itself",
-            "Isolated  a clone of its own; only commits come out  safest",
-        ],
-        WORKSPACE_ISOLATED_CHOICE if isolated else WORKSPACE_SHARED_CHOICE,
-    )
-    answers.workspace = (
-        WORKSPACE_ISOLATED if choice == WORKSPACE_ISOLATED_CHOICE else WORKSPACE_SHARED
-    )
-    if answers.workspace != WORKSPACE_ISOLATED:
-        return
-    if _git(context.root, "rev-parse", "--verify", "--quiet", "HEAD") is None:
-        ui.note(
-            "This repository has no commit yet: make one before the first start, "
-            "which clones it."
-        )
-    ui.note(
-        "Commit what the agent should see. Files git doesn't hold (a local "
-        "configuration):\n`sandbox.copy` in agbox.yaml brings them in."
-    )
-
-
 def _remote_repos(root: Path) -> list[gitrepos.Remote]:
     """The folder's remotes, one each (its fetch URL)."""
     found: list[gitrepos.Remote] = []
@@ -920,33 +858,7 @@ def _hidden(
     for pattern in (p.strip() for p in extra.split(",")):
         if pattern and pattern not in hidden:
             hidden.append(pattern)
-    # What the start would refuse is refused here, before anything is written.
-    while not context.is_global and (problem := _spelling_problem(root, hidden)):
-        ui.write(problem)
-        hidden = [
-            p
-            for p in dict.fromkeys(
-                p.strip()
-                for p in ui.text(
-                    "Patterns, comma-separated: change or remove the one refused",
-                    ", ".join(hidden),
-                ).split(",")
-            )
-            if p
-        ]
     answers.hidden = hidden
-
-
-def _spelling_problem(root: Path, patterns: Sequence[str]) -> str | None:
-    """Why `patterns` can't be hidden on a disk that ignores case (too many
-    spellings of a matched file), as the start would refuse them; None if they
-    can."""
-    files, dirs = hiding.resolve(root, patterns)
-    try:
-        spellings.cover(sorted(set(files) - set(dirs)), root)
-    except ConfigError as error:
-        return str(error).removeprefix("not started: ")
-    return None
 
 
 def _rules(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
@@ -1012,7 +924,6 @@ def current(config: Config) -> Answers:
         hidden=list(config.hidden),
         git_identity=dict(config.git_identity),
         outbound=config.outbound,
-        workspace=config.workspace,
         agent_login=config.agent_login,
         auth=auth,
         access=access,
@@ -1053,7 +964,6 @@ def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
         network=answers.network,
         hidden=answers.hidden,
         outbound=answers.outbound,
-        workspace=answers.workspace,
         shared=local,
         **({} if local else own),
         **answers.kept,
@@ -1128,7 +1038,6 @@ TITLES.update(
         _base: "Base image",
         _services: "Services  what it reaches in your compose stack",
         _internet: "Internet  strict or open",
-        _workspace: "Workspace  this folder, or a clone of its own",
         _git_remotes: "Git remotes  credentials for fetching and pushing",
         _hidden: "Hidden files",
     }

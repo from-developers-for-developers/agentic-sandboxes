@@ -12,9 +12,6 @@ from .. import (
     approval,
     buildguard,
     docker,
-    generate,
-    gitguard,
-    hiddenguard,
     progress,
     projects,
 )
@@ -75,8 +72,6 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
         if args.command == "approve":
-            for line in gitguard.unapproved(config, approval.store(config)):
-                print(f"agbox: approving what git would run: {line}")
             for risk in approval.risks(config.texts.get(cfg.OVERRIDE_NAME)):
                 print(
                     f"agbox: warning: {config.local_name} takes a protection away: "
@@ -88,8 +83,6 @@ def main(argv: list[str] | None = None) -> int:
             ):
                 print(f"agbox: approving: {approval.shown(line)}")
             approval.approve(config, remotes=remotes)
-            files, dirs, replaced = generate.covered(config)
-            hiddenguard.save(config, approval.store(config), [*files, *dirs, *replaced])
             if (
                 config.image
                 or config.services
@@ -98,8 +91,8 @@ def main(argv: list[str] | None = None) -> int:
                 docker.require_docker()
                 buildguard.save(approval.store(config), buildguard.inputs(config))
             print(
-                "agbox: approved the current settings, what the image is built "
-                f"from and what git in this folder runs ({approval.store(config)})"
+                "agbox: approved the current settings and what the image is "
+                f"built from ({approval.store(config)})"
             )
             return 0
         if args.command in ("allow", "deny"):

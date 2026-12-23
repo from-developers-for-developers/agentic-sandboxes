@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Projects added to the main project's sandbox (`sandbox.projects`).
 
-Each is mounted at its own path and gets what the main folder gets, worked
-out from its own folder: its git directories' hooks and config read-only and
-what git there runs approved, its hidden and replaced paths, its settings
-files read-only, the credentials `git.access` gives its remotes (pinned when
-you approve), and the services of its compose stack you name. Its settings
+Each is a clone of its own repository at its own path, and gets what the
+main folder gets, worked out from its own folder: its hidden and replaced
+paths, its rules file read-only, the credentials `git.access` gives its
+remotes (pinned when you approve), and the services of its compose stack you
+name. Its settings
 come with the main project's approval: a change to them asks again.
 """
 

@@ -124,8 +124,8 @@ def stop(config: cfg.Config) -> int:
 
 
 def _stop_app_sandbox(config: cfg.Config, agent: Agent) -> bool:
-    """Stop the folder's app sandbox, then what a session's end does: say
-    what it left for git to run, drop the tokens no sandbox needs (done even
+    """Stop the folder's app sandbox, then what a session's end does: fetch
+    the agent's branches, drop the tokens no sandbox needs (done even
     when none runs: a start cut short may have left them)."""
     name = sshconnect.container_name(config, agent)
     # Not while a connection starts it: its tokens would be taken away
@@ -135,5 +135,5 @@ def _stop_app_sandbox(config: cfg.Config, agent: Agent) -> bool:
         if was_running:
             print(f"agbox: stopping {name}", file=sys.stderr)
             subprocess.run(["docker", "stop", name], capture_output=True)
-        sshconnect.stopped(config, agent, report=was_running)
+        sshconnect.stopped(config, agent, fetch=was_running)
     return was_running
