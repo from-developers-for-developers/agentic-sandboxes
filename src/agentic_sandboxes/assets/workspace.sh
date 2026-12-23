@@ -44,8 +44,28 @@ if [ "$(id -u)" = 0 ]; then
 fi
 
 cd "$dir"
-# The clone is the agent's: never run a hook or fsmonitor it may have set.
-g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+# The clone is the agent's: never run a hook, fsmonitor, filter, merge or
+# diff driver it may have set. Each driver its config names (includes too) is
+# blanked on every git command here; a name git -c can't carry stops it.
+drivers=$(git -c core.hooksPath=/dev/null config --name-only --get-regexp \
+  '^(filter|merge|diff)\..*\.(clean|smudge|process|driver|textconv|command)$' \
+  2>/dev/null || true)
+case $drivers in
+*=*)
+  echo "agbox: a git driver name in the clone holds '=': not touched" >&2
+  exit 1
+  ;;
+esac
+g() {
+  set -f
+  _ifs=$IFS
+  IFS='
+'
+  for _key in $drivers; do set -- -c "$_key=" "$@"; done
+  IFS=$_ifs
+  set +f
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+}
 report() { printf '%s\n' "$*" >>"$out/report"; }
 has() { g rev-parse --quiet --verify "$1" >/dev/null 2>&1; }
 # Checked out in a worktree of the clone other than this one: never moved.

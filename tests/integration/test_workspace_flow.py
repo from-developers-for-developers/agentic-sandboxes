@@ -849,3 +849,31 @@ def test_what_docker_makes_to_mount_over_is_not_the_agents_change(
     assert "dev: your uncommitted changes brought in" in lines
     assert (clone / "a.txt").read_text() == "yours, later\n"
     assert (clone / "config" / "db.yml").exists()
+
+
+@pytest.mark.parametrize("key", ["filter.agent.clean", "filter.agent.smudge"])
+def test_a_filter_the_agent_set_never_runs_in_the_helper(
+    host: Path, tmp_path: Path, key: str
+) -> None:
+    """The clone's config is the agent's: a filter it names would run at the
+    next start, out of the sandbox, with the helper's way to this machine."""
+    clone = tmp_path / "clone"
+    start(settings(host), clone)
+    ran = tmp_path / "ran"
+    git(clone, "config", key, f"touch {ran}; cat")
+    (clone / ".gitattributes").write_text("* filter=agent\n")
+    git(clone, "add", "-f", ".gitattributes")  # set up as the agent would
+    ran.unlink(missing_ok=True)  # the agent's own git ran it: that's fine
+    (host / "a.txt").write_text("two\n")  # uncommitted: brought in at start
+    start(settings(host), clone)
+    assert not ran.exists()
+
+
+def test_a_driver_name_git_c_cannot_carry_stops_the_helper(
+    host: Path, tmp_path: Path
+) -> None:
+    clone = tmp_path / "clone"
+    start(settings(host), clone)
+    git(clone, "config", "filter.a=b.clean", "cat")
+    with pytest.raises(subprocess.CalledProcessError):
+        start(settings(host), clone)
