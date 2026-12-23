@@ -25,9 +25,10 @@ what happens at a start, and where state is kept.
   `conda-meta`); list one in `security.hidden` (`.venv/`) to hide it whole.
   Files git doesn't hold never reach the clone, except `sandbox.copy`
   entries, which leave out what `hidden` matches.
-- **Its own login**, kept in a Docker volume, so you sign in once per folder;
-  or, with `agent.login: host`, a placeholder its proxy swaps for your token.
-  Nothing from your own agent setup (`~/.claude`) goes in.
+- **A placeholder for its login**, which its proxy swaps for the token or
+  API key stored on your machine (`agbox token set`); its settings and
+  history are kept in a Docker volume. Nothing from your own agent setup
+  (`~/.claude`) goes in.
 - **Your git name and email**, so its commits are yours; optionally a
   credential for each git remote that never enters the sandbox (see
   [git-and-credentials.md](git-and-credentials.md)).
@@ -137,7 +138,7 @@ hosts only. The sandbox resolves the names of its services and containers
 other name is "not found", so a lookup can't carry data out. With
 `security.outbound: open`, lookups are not filtered.
 
-Tokens the agent may use but never read (its login with `agent.login: host`,
+Tokens the agent may use but never read (its login,
 git's from `git.access`, and a remote MCP server's from its `auth:`) reach the proxy alone: each
 is mounted into a folder only root may enter, copied at the start where only
 the proxy's user can read it, and added by the proxy to plain-HTTP calls

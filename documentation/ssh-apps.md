@@ -28,15 +28,14 @@ folders that were moved or deleted since (not those on a drive under
 | Extra Python packages | none | none | paramiko and its libraries, fetched when you choose it |
 | Added to the image | nothing | OpenSSH's server | OpenSSH's server (for SFTP) |
 | The app's Claude login, readable by the agent | — | yes, until it expires | no |
-| Needs `agent.login: host` | no | no | yes |
 
 **`--app-login`**: the app's connection ends in sshd inside the sandbox,
 started for each connection with `docker exec`, as the agent user, with no
 port open. The app passes its own Claude login to the Claude Code it starts
 there, so the agent can read it, and could send it anywhere it may connect,
-until it expires. With `agent.login: host`, the managed settings point the
-agent at agbox's proxy and your stored token is used instead, but the app's
-login is still there.
+until it expires. The managed settings point the agent at agbox's proxy and
+your stored token (`agbox token set`) is used instead, but the app's login
+is still there.
 
 **`--gateway`**: the app's connection ends on this machine, in agbox, which
 speaks SSH over the pipe ssh gives it. Each session goes into the sandbox

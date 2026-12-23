@@ -56,9 +56,16 @@ changelog and in [limitations.md](limitations.md):
   the user agreed on the host. The one request the agent can make of the
   agbox waiting for its session is `agbox-fetch`'s, through a socket of that
   session's own: a fetch as `agbox fetch` makes it, with no arguments, and
-  rate-limited. With `agent.login: host`
-  the agent's token, and the git tokens of `auth`, are
-  readable by the proxy's user alone, never by the agent; the proxy adds a
+  rate-limited. The agent's login is kept on the host only (no setting
+  puts it in the sandbox): the agent's token, and the git tokens of `auth`,
+  are readable by the proxy's user alone, never by the agent. The proxy adds
+  the agent's token, in the header of the kind the stored token is (told by
+  its prefix on the host; none known: no start), to the agent's API host and
+  paths alone, and drops every other credential header the agent sends
+  there. `agbox token setup` runs the agent's setup command in a throwaway
+  container of the sandbox image with nothing of the host mounted. The
+  Claude app's `--app-login` still puts the app's own login in the session.
+  The proxy adds a
   git token to the git requests of the repositories `git.access` gives it
   only. So are the tokens remote MCP servers' `auth:` gives hosts: the proxy
   adds each to calls to its host alone, for MCP's methods. An SSH key from the user's agent is reached only through the

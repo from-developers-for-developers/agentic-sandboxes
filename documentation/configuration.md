@@ -3,8 +3,8 @@
 A folder's settings are `agbox.yaml` in it (or in a parent folder); without
 one, `agbox` uses your global settings, `~/.config/agbox/agbox.yaml`.
 `agbox init` writes either, with a comment on every setting. `agbox.yaml`
-is shared: commit it. Your own settings (`agent.login`, your MCP servers
-under `agent.mcp`, `auth`, `git`) and
+is shared: commit it. Your own settings (your MCP servers under
+`agent.mcp`, `auth`, `git`) and
 anything else Docker Compose can do go in `agbox.local.yaml`, kept out of
 git (see the end of this page).
 
@@ -20,9 +20,6 @@ what it proposes from what it found, to take with one key or go through:
 - **git identity**: yours (read from git at every start) or a custom one for
   the agent's commits;
 - **agents**: those whose files it found (`.claude/`, `CLAUDE.md`) checked;
-- **login**: on this machine (`agent.login: host`, proposed when `claude` is
-  installed here; it offers to run `claude setup-token` and stores the token)
-  or in the sandbox;
 - **base image**: a service from your compose file (your app's, preselected),
   your own image or Dockerfile, or agbox's small default;
 - **services** it may reach: data services (mysql, postgres, redis, …)
@@ -42,8 +39,15 @@ what it proposes from what it found, to take with one key or go through:
   sandbox's limits hold without it;
 - **.gitignore**: whether to add `agbox.local.yaml`.
 
-In a folder, the shared settings go to `agbox.yaml` and yours (login,
-credentials, git identity, which remote uses which credential) to
+Once the files are written, when no token of the agent's is stored yet, it
+offers to get one (see [the agent's login](#the-agents-login-on-your-machine)):
+with `claude` installed here, it runs `claude setup-token`; without it, in a
+folder, it runs it in a throwaway container of the sandbox image (built
+first); either way you can paste a token or an API key instead, or leave it
+for later.
+
+In a folder, the shared settings go to `agbox.yaml` and yours (credentials,
+git identity, which remote uses which credential) to
 `agbox.local.yaml`. Without a terminal, or with `agbox init --yes`, it writes
 the defaults without asking.
 
@@ -93,7 +97,8 @@ agent there, in a clone of that folder's repository (so it must be the top
 of a git repository with a commit; agbox says to `git init` and commit
 otherwise):
 
-- one image and one login for all such folders: built once, signed in once;
+- one image for all such folders, built once (one stored token serves every
+  folder anyway);
 - nothing is written into the folder (generated files go to `~/.cache/agbox/`);
 - `security.hidden` applies in whichever folder you start it;
 - a folder's own `agbox.yaml` (here or in a parent) always wins, also when it
@@ -111,7 +116,6 @@ the top level is refused with what to write instead.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `use` | required | The agents this folder may run, e.g. `[claude]`; the first starts with `agbox`, any with `agbox agent NAME`. |
-| `login` | `sandbox` | Where the agent's login is kept: `sandbox` (the agent can read it) or `host` (see below). |
 | `settings` | `{}` | Settings the agent must run with, per agent, in its own format (see below). |
 | `self_analysis` | `true` | The agent checks its own sandbox on the first start, proposing what is missing, and after a change (see below). |
 
@@ -214,21 +218,49 @@ Good to know:
 
 ## The agent's login on your machine
 
-By default the agent logs in inside the sandbox and keeps its login there,
-where it can read it, and could send it anywhere it may connect. With
-`agent.login: host`, the login stays on your machine:
+The agent never holds its login: it stays on your machine, and agbox's proxy
+adds it to the agent's API calls. Store it once, for every folder:
 
 ```console
-claude setup-token    # on your machine: a long-lived token for your subscription
-agbox token set       # paste it; kept in the macOS Keychain (elsewhere ~/.config/agbox)
-agbox token           # whether one is stored; `agbox token clear` removes it
+agbox token setup     # runs `claude setup-token` in a throwaway container; stores the token
+agbox token set       # or paste one: a token from `claude setup-token` here, or an API key
+agbox token           # whether one is stored, and its kind; `agbox token clear` removes it
 ```
 
-The agent then holds a placeholder, and calls agbox's proxy in the sandbox
-instead of the API; the proxy puts your token in its place on the way to
-`api.anthropic.com`. The agent can use your subscription while it runs, but
-can't take the token with it. Only the API calls Claude Code makes go
-through. Without a stored token the sandbox doesn't start.
+Two kinds are accepted for Claude, told apart by how they start:
+
+| Kind | Starts with | The agent gets | The proxy sends |
+| --- | --- | --- | --- |
+| Subscription token (`claude setup-token`) | `sk-ant-oat` | `CLAUDE_CODE_OAUTH_TOKEN` | `Authorization: Bearer …` |
+| Anthropic API key (console.anthropic.com) | `sk-ant-api` | `ANTHROPIC_API_KEY` | `x-api-key: …` |
+
+`agbox token set` refuses anything else, since agbox couldn't tell how to
+send it. It is kept in the macOS Keychain (elsewhere a file only you can
+read under `~/.config/agbox`). The agent then holds a placeholder in that
+kind's variable, and calls agbox's proxy in the sandbox instead of the API;
+the proxy sends each call on to `api.anthropic.com`, only for the paths
+Claude Code uses (`/v1/messages`, `/v1/models`), with your secret in that
+kind's header, and drops any `Authorization`, `x-api-key` or
+`Proxy-Authorization` header the agent sent. The agent can use your
+subscription or key while it runs, but can't take it with it. Without a
+stored token, or with one of no known kind, a start stops before anything
+is built, saying how to get one.
+With an API key, Claude Code may ask once whether to use the key it finds
+in its environment: say yes, it is agbox's placeholder.
+
+`agbox token setup` needs no Claude on your machine: it runs
+`claude setup-token` in a container of the folder's sandbox image (built
+first when there is none, as `agbox install` would), removed when it ends.
+Nothing of your machine is mounted (no folder, none of agbox's state), it
+runs as the image's unprivileged user with no capabilities, and past the
+image's entrypoint, so without its firewall and proxy: it reaches what
+Docker's default network reaches. Sign in with the link it shows; agbox
+takes the token from what it prints, shows it hidden, and stores it.
+
+`agent.login` is gone: `login: sandbox` is refused with how to store a token
+instead, `login: host` as no longer needed (remove the line). A login the
+agent kept in the sandbox from before (`~/.claude/.credentials.json`) is
+named at each start until you remove it.
 
 ## The agent's own settings
 
@@ -301,8 +333,8 @@ remote server's token goes in `auth` instead (below). A login in the browser
 ### A remote server's token, kept on your machine
 
 `auth:` on a remote server's entry (`type: http`) names a token of
-`auth` that agbox's proxy adds to the server's calls, as `agent.login: host`
-does for the agent's own login. The token is stored on your machine (`agbox
+`auth` that agbox's proxy adds to the server's calls, as it does the agent's
+own login. The token is stored on your machine (`agbox
 auth set NAME`; the Keychain, elsewhere ~/.config/agbox), or read from
 1Password at each start (`token: "op://vault/item/field"`, see
 [git-and-credentials.md](git-and-credentials.md)), and never enters the
@@ -423,7 +455,7 @@ never run when you start the agent with arguments of your own
 `agbox.local.yaml`, next to `agbox.yaml`, is yours: keep it out of git
 (`agbox init` offers the `.gitignore` line). It holds:
 
-- your own settings, in `agbox.yaml`'s format: `agent.login`, `agent.mcp`,
+- your own settings, in `agbox.yaml`'s format: `agent.mcp`,
   `auth` and `git` (`identity`, `access`). They win over `agbox.yaml`'s one
   by one: an MCP server or a credential by its name, a remote's credential by
   the remote, each of `git.identity`'s fields. So a shared `agbox.yaml` can say `origin: deploy`
@@ -445,8 +477,6 @@ Docker socket, `network_mode: host`, `user`, `entrypoint`, an `AGBOX_`
 variable, …) are named when you approve them, and the question says so.
 
 ```yaml
-agent:
-  login: host
 auth:
   deploy:
     ssh: ~/.ssh/app_deploy.pub

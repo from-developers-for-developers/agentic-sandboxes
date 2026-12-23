@@ -13,8 +13,9 @@ What it protects:
   SSH keys or your other projects. Nothing it writes reaches your folder
   but the commits you fetch, and it can't become root.
 - **The secrets in the folder**: `.env`, keys and other files you hide look
-  empty inside; your git credentials and the agent's login can stay on your
-  machine, used for the agent but never handed to it.
+  empty inside; the agent's login (a Claude token or API key) stays on your
+  machine, and so can your git credentials: used for the agent but never
+  handed to it.
 - **Where data can go**: only the domains on your list, never your machine or
   your local network; settings the agent could change are shown to you
   before the next start.
@@ -43,8 +44,10 @@ agbox
 
 The first `agbox` in a folder sets it up: it checks Docker, looks at what is
 there, and proposes the settings, to take with one key or go through one by
-one. Then it starts the agent; the first start builds the sandbox image (a
-minute or two).
+one. Then it offers to store the agent's login on your machine (with
+`claude setup-token`, here or in a throwaway container when Claude isn't
+installed, or a token or API key you paste; `agbox token setup` later) and
+starts the agent; the first start builds the sandbox image (a minute or two).
 
 ```text
    ▄▀█ █▀▀ █▄▄ █▀█ ▀▄▀
@@ -60,7 +63,6 @@ minute or two).
  │ hidden     .env, *.key, id_rsa, id_ed25519, secrets/            │
  │ commits as you (from git)                                       │
  │ internet   strict: Claude, git hosts, package registries        │
- │ login      on this machine; the agent can't take it             │
  │ git        origin → token, kept on this machine (auth `github`) │
  │ rules      AGBOX-RULES.md, from CLAUDE.md                       │
  ╰─────────────────────────────────────────────────────────────────╯
@@ -76,7 +78,7 @@ sandbox of them all, each repository its own clone (see
 [documentation/projects.md](documentation/projects.md#a-folder-of-repositories)).
 
 It writes `agbox.yaml`, with a comment on every setting; commit it. Your
-own settings (the login, credentials, git identity) go to `agbox.local.yaml`,
+own settings (credentials, git identity) go to `agbox.local.yaml`,
 kept out of git. Run `agbox init` again to change some settings: it proposes
 what is set and keeps the rest.
 `agbox init --global` instead sets up one sandbox for every folder without
@@ -96,11 +98,12 @@ holds, and list the secrets still readable in it (by place, never value).
 | --- | --- |
 | `agbox` | Start the agent here (sets the folder up the first time). |
 | `agbox allow DOMAIN` | Let the sandbox reach a domain; applies at once. `agbox blocked` lists what was refused. |
+| `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). |
 | `agbox auth set NAME` | Store a git token on this machine (also asked for at the first start). |
 | `agbox auth 1password set` | Read `op://` tokens with a 1Password service account, which reads only its own vaults, instead of through the 1Password app. |
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
-| `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the login and approvals. |
+| `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history) and approvals. |
 | `agbox fetch` | The sandbox's branches, as `agbox/<branch>` here. |
 | `agbox sync` | Your commits, your uncommitted work and `sandbox.copy` into the sandbox's clone now. |
 | `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
@@ -132,8 +135,6 @@ security:
 And your own `agbox.local.yaml`, kept out of git:
 
 ```yaml
-agent:
-  login: host                 # the agent's login stays on this machine
 auth:                         # credentials, by a name of your choice
   deploy:
     ssh: ~/.ssh/shop_deploy.pub   # a key your SSH agent holds; it never enters
@@ -170,7 +171,8 @@ agbox does not do yet.
 - [git-and-credentials.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/git-and-credentials.md): remotes,
   SSH keys, tokens, host aliases, several remotes.
 - [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md): the Claude
-  desktop app (or another SSH app) in the sandbox, with or without its login.
+  desktop app (or another SSH app) in the sandbox, with or without its own
+  login.
 - [how-it-works.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/how-it-works.md): what the agent gets,
   approvals, the proxy, the image.
 - [limitations.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/limitations.md): what the sandbox does not

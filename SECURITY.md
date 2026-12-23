@@ -68,16 +68,20 @@ keeps its token as the agent's token below is kept; the proxy's git port
 adds it to the git requests of the repositories `git.access` gives it, and
 nothing else.
 
-**The agent's token, when you ask for it.** With `agent.login: host`,
-`agbox token set` keeps the agent's token in the macOS Keychain (elsewhere a
+**The agent's token.** `agbox token set` (or `agbox token setup`) keeps the
+agent's token or API key in the macOS Keychain (elsewhere a
 file only you can read in `~/.config/agbox/credentials/`). At each start agbox
 copies it to its state folder in `~/.cache/agbox/`, also yours alone, mounts
 it read-only into a folder only root can enter, and removes the copy once no
 sandbox of the folder runs. In the sandbox the entrypoint hands it to the
 proxy's user alone; the agent holds a placeholder, and the proxy puts the
-token into the agent's `GET` and `POST` calls to its API paths on
-`api.anthropic.com`, over HTTPS with the certificate checked, and nowhere
-else.
+token, in the header of its kind (`Authorization: Bearer` for a
+subscription token, `x-api-key` for an API key), into the agent's `GET` and
+`POST` calls to its API paths on `api.anthropic.com`, over HTTPS with the
+certificate checked, and nowhere else; any credential header the agent sent
+is dropped. `agbox token setup` runs `claude setup-token` in a throwaway
+container of the sandbox image, with nothing of your machine mounted, and
+stores the token it prints without showing it.
 
 **agbox runs Docker for you.** It builds images, creates networks, connects
 the services you list to the sandbox's network, and runs containers, all
@@ -106,7 +110,7 @@ allow it to; building the image fetches the agent's CLI and the packages your
 **State on your machine**: approved settings, build inputs, git settings,
 the device and inode of each hidden path, outbound lists, and the agent's token
 outside the macOS Keychain in `~/.config/agbox/`, generated files (and, while
-a sandbox with `agent.login: host` runs, a copy of the token) in
+a sandbox runs, a copy of the agent's token) in
 `~/.cache/agbox/`. agbox writes
 nothing into the folder except `agbox.yaml` (and `.gitignore`, when `agbox
 init` asks you). None of them holds the contents of a hidden file.

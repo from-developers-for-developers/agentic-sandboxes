@@ -130,13 +130,21 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `ssh -G` (an alias's host name, user and port), and the host's lines of
   your `known_hosts` are copied into the sandbox (with strict outbound, for
   hosts it may reach).
-- **The agent's login can be used while it runs.** By default the login is
-  stored in the sandbox, where the agent can read it. With
-  `agent.login: host` the token stays out of its reach, but the agent
-  can still make API calls with it through agbox's proxy while the sandbox
-  runs (that is how it works). The token is also in agbox's state folder on
-  your machine, readable by you alone, from a start until no sandbox of the
-  folder runs.
+- **The agent's login can be used while it runs.** The token or API key
+  stays on your machine and out of the agent's reach, but the agent can
+  still make API calls with it through agbox's proxy while the sandbox runs
+  (that is how it works), to the API's message and model paths only. The
+  token is also in agbox's state folder on your machine, readable by you
+  alone, from a start until no sandbox of the folder runs. A login the agent
+  makes itself in the sandbox (Claude Code's `/login`) is kept there, where
+  it can read it; agbox names one at each start.
+- **`agbox token setup` runs Claude in the sandbox image with Docker's
+  network.** The throwaway container that runs `claude setup-token` mounts
+  nothing of your machine and has no capabilities, but it starts past the
+  image's entrypoint, without the firewall and proxy, so it reaches what
+  Docker's default network does while you sign in. What the image holds
+  (its base, `sandbox.install`) sees the token it prints, as the sandbox's
+  proxy would.
 - **A remote's git token can be used for its repository while the sandbox
   runs.** The agent never reads it, and the proxy adds it to that
   repository's git requests only (fetch and push over HTTPS), so it can't
@@ -179,7 +187,8 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 
 - **An SSH app's own login, with `agbox enable ssh --app-login`.** The
   Claude desktop app passes its Claude login to the Claude Code it starts in
-  the sandbox, where the agent can read it until it expires. `--gateway`
+  the sandbox, where the agent can read it until it expires (the agent's
+  calls still go through the proxy with your stored token). `--gateway`
   keeps it out by swapping it on your machine, which depends on how the app
   sends it today; an update of the app could change that. The swap also
   changes any `sk-ant-…` text the app sends, a file it uploads included.
