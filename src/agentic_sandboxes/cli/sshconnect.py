@@ -82,13 +82,6 @@ def command(name: str) -> int:
             raise AgboxError(f"{name}: run `agbox enable ssh` in {root} again")
         agent = sandbox.agent_for(config, None)
         if mode == cfg.SSH_GATEWAY:
-            # Before a start that would be wasted.
-            if not config.login_on_host:
-                raise AgboxError(
-                    f"{name}: --{cfg.SSH_GATEWAY} needs `agent.login: host` in "
-                    f"{cfg.CONFIG_NAME}; set it again, or `agbox enable ssh "
-                    f"--{cfg.SSH_APP_LOGIN}`"
-                )
             sshlibs.load()
         with _start_not_cut_short(), _output_kept(config):
             container = ensure_running(config, agent)

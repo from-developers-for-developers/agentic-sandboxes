@@ -542,11 +542,10 @@ def test_the_gateways_of_joined_networks_reach_the_sandbox(root: Path) -> None:
     assert environment["AGBOX_GATEWAYS"] == "172.30.0.1 192.168.96.1"
 
 
-def test_with_the_login_on_this_machine_the_agent_holds_a_placeholder(
+def test_the_agent_holds_a_placeholder_of_the_stored_token_s_kind(
     root: Path,
 ) -> None:
     config = cfg.load(root)
-    config.agent_login = "host"
     path = generate.write_all(
         config, CLAUDE, None, networks=[], git_identity={}, token="sk-ant-oat01-real"
     )
@@ -554,8 +553,12 @@ def test_with_the_login_on_this_machine_the_agent_holds_a_placeholder(
     assert "sk-ant-oat01-real" not in text
     service = yaml.safe_load(text)["services"]["claude"]
     environment = service["environment"]
+    assert CLAUDE.credential is not None
+    token = CLAUDE.credential.kinds[0]
     assert environment["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:3129"
-    assert environment["CLAUDE_CODE_OAUTH_TOKEN"] == CLAUDE.credential.placeholder
+    assert environment["CLAUDE_CODE_OAUTH_TOKEN"] == token.placeholder
+    assert "ANTHROPIC_API_KEY" not in environment
+    assert environment["AGBOX_CREDENTIAL_HEADER"] == "bearer"
     assert environment["AGBOX_CREDENTIAL_HOST"] == "api.anthropic.com"
     assert environment["AGBOX_STORED_LOGIN"] == "/home/agent/.claude/.credentials.json"
     source = generate.credential_file(config, CLAUDE)
@@ -566,15 +569,38 @@ def test_with_the_login_on_this_machine_the_agent_holds_a_placeholder(
     assert {"CHOWN", "DAC_OVERRIDE"} <= set(service["cap_add"])
 
 
-def test_with_the_login_in_the_sandbox_nothing_changes(root: Path) -> None:
+def test_an_api_key_gets_its_own_variable_and_header(root: Path) -> None:
+    config = cfg.load(root)
+    path = generate.write_all(
+        config, CLAUDE, None, networks=[], git_identity={}, token="sk-ant-api03-real"
+    )
+    text = path.read_text()
+    assert "sk-ant-api03-real" not in text
+    environment = yaml.safe_load(text)["services"]["claude"]["environment"]
+    assert CLAUDE.credential is not None
+    assert environment["ANTHROPIC_API_KEY"] == CLAUDE.credential.kinds[1].placeholder
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in environment
+    assert environment["AGBOX_CREDENTIAL_HEADER"] == "x-api-key"
+
+
+def test_a_token_of_no_known_kind_is_never_written(root: Path) -> None:
+    config = cfg.load(root)
+    with pytest.raises(cfg.ConfigError, match="subscription token"):
+        generate.write_all(
+            config, CLAUDE, None, networks=[], git_identity={}, token="other-token"
+        )
+    assert not generate.credential_file(config, CLAUDE).exists()
+
+
+def test_without_a_token_the_proxy_has_no_kind_to_start_with(root: Path) -> None:
+    # The build's compose file: a sandbox started from it stops at once.
     _, doc = compose(root)
     environment = doc["services"]["claude"]["environment"]
-    assert "ANTHROPIC_BASE_URL" not in environment
+    assert environment["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:3129"
+    assert environment["AGBOX_CREDENTIAL_HOST"] == "api.anthropic.com"
+    assert "AGBOX_CREDENTIAL_HEADER" not in environment
     assert "CLAUDE_CODE_OAUTH_TOKEN" not in environment
-    assert not any(
-        v["target"] == generate.CREDENTIAL_TARGET
-        for v in doc["services"]["claude"]["volumes"]
-    )
+    assert "ANTHROPIC_API_KEY" not in environment
 
 
 def test_the_entrypoint_hands_the_token_to_the_proxy_only() -> None:

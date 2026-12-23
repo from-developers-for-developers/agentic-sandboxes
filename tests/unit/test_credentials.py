@@ -72,16 +72,19 @@ def test_a_keychain_refusal_is_reported() -> None:
 
 
 @pytest.mark.usefixtures("no_keychain")
-def test_a_start_with_the_proxy_needs_a_stored_token(tmp_path: object) -> None:
+def test_a_start_needs_a_stored_token_of_a_known_kind(tmp_path: object) -> None:
     from agentic_sandboxes import config as cfg
     from agentic_sandboxes.agents import CLAUDE
     from agentic_sandboxes.cli import sandbox
     from tests.helpers import project
 
     config = cfg.load(project(tmp_path))  # type: ignore[arg-type]
-    assert sandbox._token(config, CLAUDE) is None  # not asked for
-    config.agent_login = "host"
-    with pytest.raises(AgboxError, match="claude setup-token"):
+    with pytest.raises(AgboxError, match="agbox token setup"):
+        sandbox._token(config, CLAUDE)
+    credentials.store("claude", "made-up-token")
+    with pytest.raises(AgboxError, match="not a subscription token"):
         sandbox._token(config, CLAUDE)
     credentials.store("claude", "sk-ant-oat01-abc")
     assert sandbox._token(config, CLAUDE) == "sk-ant-oat01-abc"
+    credentials.store("claude", "sk-ant-api03-abc")
+    assert sandbox._token(config, CLAUDE) == "sk-ant-api03-abc"

@@ -67,7 +67,7 @@ def test_global_settings_apply_to_a_folder_without_its_own(
     assert config.is_global
     assert config.root == folder
     assert config.config_dir == cfg.global_dir()
-    # Nothing is written into the folder; one image, one login for all folders.
+    # Nothing is written into the folder; one image for all folders.
     assert folder not in config.state_dir.parents
     assert generate.image_name(config, CLAUDE) == "agbox/global-claude:latest"
     other = cfg.find(home / "work")
@@ -138,7 +138,6 @@ def test_global_wizard_skips_project_steps() -> None:
     assert ui.steps == [
         "Git identity",
         "Agents",
-        "Login",
         "Base image",
         "Internet",
         "Hidden files",
@@ -432,11 +431,51 @@ def test_the_token_is_offered_once_and_stored(home: Path) -> None:
         mock.patch("getpass.getpass", return_value="sk-ant-oat01-x\n"),
         mock.patch.object(credentials, "_keychain", return_value=False),
     ):
-        initialization._offer_token(ScriptedUI(), "claude")  # type: ignore[arg-type]
+        # Global settings: no image to make it in; pasted.
+        initialization._offer_token(ScriptedUI(), "claude", None)  # type: ignore[arg-type]
         assert credentials.load("claude") == "sk-ant-oat01-x"
         with mock.patch("getpass.getpass") as again:
-            initialization._offer_token(ScriptedUI(), "claude")  # type: ignore[arg-type]
+            initialization._offer_token(ScriptedUI(), "claude", None)  # type: ignore[arg-type]
         again.assert_not_called()
+
+
+def test_a_pasted_secret_of_no_known_kind_is_not_stored(home: Path) -> None:
+    notes: list[str] = []
+    ui = ScriptedUI()
+    ui.note = notes.append  # type: ignore[method-assign]
+    with (
+        mock.patch("shutil.which", return_value=None),
+        mock.patch("getpass.getpass", return_value="not-a-claude-token"),
+        mock.patch.object(credentials, "_keychain", return_value=False),
+    ):
+        initialization._offer_token(ui, "claude", None)  # type: ignore[arg-type]
+        assert credentials.load("claude") is None
+    assert "subscription token (sk-ant-oat…)" in notes[0]
+
+
+def test_without_claude_here_init_offers_the_container(
+    home: Path, tmp_path: Path
+) -> None:
+    from agentic_sandboxes.cli import token
+
+    root = (tmp_path / "app").resolve()
+    root.mkdir()
+    cfg.create(root, "claude")
+    done: list[str] = []
+    ui = ScriptedUI(True)  # sign in in a container
+    ui.done = done.append  # type: ignore[method-assign]
+    kind = CLAUDE.credential.kinds[0] if CLAUDE.credential else None
+    with (
+        mock.patch("shutil.which", return_value=None),
+        mock.patch.object(token, "ensure_image", return_value="img") as image,
+        mock.patch.object(token, "setup_here", return_value=kind) as setup,
+        mock.patch("getpass.getpass") as pasted,
+    ):
+        initialization._offer_token(ui, "claude", root)  # type: ignore[arg-type]
+    image.assert_called_once()
+    assert setup.call_args.args[:2] == (CLAUDE, "img")
+    pasted.assert_not_called()
+    assert done == ["stored Claude Code's subscription token on this machine"]
 
 
 def test_the_git_token_is_offered_with_what_to_make(home: Path, tmp_path: Path) -> None:
@@ -471,7 +510,7 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(wizard, "_can_make_token", return_value=False),
+        mock.patch.object(initialization, "_offer_tokens"),
         mock.patch.object(credentials, "_keychain", return_value=False),
         mock.patch("builtins.input", return_value="me"),
         mock.patch("getpass.getpass", return_value="test-token"),
@@ -520,7 +559,7 @@ def _init(root: Path, how: str) -> None:
     with (
         mock.patch.object(tui, "Terminal", return_value=ScriptedUI(*answers)),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(wizard, "_can_make_token", return_value=False),
+        mock.patch.object(initialization, "_offer_tokens"),
     ):
         assert initialization.init(root, "claude", interactive=True) == 0
 
@@ -557,7 +596,7 @@ def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) 
         mock.patch("sys.stdout.isatty", return_value=True),
         mock.patch.object(tui, "Terminal", return_value=ScriptedUI(None)),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(wizard, "_can_make_token", return_value=False),
+        mock.patch.object(initialization, "_offer_tokens"),
         mock.patch.object(sandbox, "run", return_value=0) as run,
     ):
         assert main(["-C", str(root)]) == 0
@@ -617,7 +656,7 @@ def _again(root: Path, *answers: object) -> ScriptedUI:
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(wizard, "_can_make_token", return_value=False),
+        mock.patch.object(initialization, "_offer_tokens"),
     ):
         assert initialization.init(root, "claude", interactive=True) == 0
     return ui
@@ -784,7 +823,7 @@ def test_starting_over_shows_the_kept_mcp_servers(configured: Path) -> None:
 
 
 def test_no_mcp_servers_write_no_mcp_key_to_agbox_local_yaml() -> None:
-    answers = wizard.Answers(agents=["claude"], agent_login="host")
+    answers = wizard.Answers(agents=["claude"], git_identity={"name": "Bot"})
     mine = wizard.texts(answers)[cfg.OVERRIDE_NAME]
     assert mine is not None
     assert "agent.mcp" not in cfg.own_settings(mine, Path(cfg.OVERRIDE_NAME))
@@ -806,7 +845,6 @@ def test_init_moves_an_old_agbox_local_yaml_under_compose(configured: Path) -> N
 def test_your_own_settings_go_to_agbox_local_yaml() -> None:
     answers = wizard.Answers(
         agents=["claude"],
-        agent_login="host",
         auth={"deploy": {"token": "stored"}},
         access={"origin": "deploy"},
     )
@@ -814,10 +852,11 @@ def test_your_own_settings_go_to_agbox_local_yaml() -> None:
     shared, mine = files[cfg.CONFIG_NAME], files[cfg.OVERRIDE_NAME]
     assert mine is not None
     assert "deploy" not in shared and "login:" not in shared
-    assert "login: host" in mine and "origin: deploy" in mine
+    assert "origin: deploy" in mine and "login:" not in mine
     everything = wizard.texts(answers, global_=True)
     assert everything[cfg.OVERRIDE_NAME] is None
-    assert "login: host" in everything[cfg.CONFIG_NAME]
+    assert "origin: deploy" in everything[cfg.CONFIG_NAME]
+    assert "login:" not in everything[cfg.CONFIG_NAME]
 
 
 def test_init_again_keeps_the_credentials_mcp_servers_use(configured: Path) -> None:

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
-from . import Agent, Credential
+from . import HEADER_API_KEY, HEADER_BEARER, Agent, Credential, CredentialKind
 
 CLAUDE = Agent(
     name="claude",
@@ -33,16 +33,36 @@ CLAUDE = Agent(
     markers=[".claude", "CLAUDE.md", ".mcp.json"],
     skills_dir=".claude/skills",
     # A subscription token from `claude setup-token`, which Claude Code sends
-    # as a Bearer token; it needs no refreshing.
+    # as a Bearer token and needs no refreshing, or an Anthropic API key,
+    # which it sends as x-api-key.
     credential=Credential(
         api_host="api.anthropic.com",
         base_url_variable="ANTHROPIC_BASE_URL",
-        token_variable="CLAUDE_CODE_OAUTH_TOKEN",
-        placeholder="sk-ant-oat01-agbox-placeholder-the-proxy-adds-the-token",
         paths=("/v1/messages", "/v1/models"),
-        how_to_get="run `claude setup-token` on this machine, then `agbox token set`",
+        kinds=(
+            CredentialKind(
+                title="subscription token",
+                prefix="sk-ant-oat",
+                variable="CLAUDE_CODE_OAUTH_TOKEN",
+                placeholder="sk-ant-oat01-agbox-placeholder-the-proxy-adds-the-token",
+                header=HEADER_BEARER,
+            ),
+            CredentialKind(
+                title="Anthropic API key",
+                prefix="sk-ant-api",
+                variable="ANTHROPIC_API_KEY",
+                placeholder="sk-ant-api03-agbox-placeholder-the-proxy-adds-the-key",
+                header=HEADER_API_KEY,
+            ),
+        ),
+        how_to_get=(
+            "`agbox token setup` (runs `claude setup-token` in the sandbox "
+            "image), or `claude setup-token` on this machine then `agbox token "
+            "set`, or `agbox token set` with an Anthropic API key"
+        ),
         stored_login=".claude/.credentials.json",
         token_prefix="sk-ant-",
+        setup=("claude", "setup-token"),
     ),
     settings_env="env",
 )

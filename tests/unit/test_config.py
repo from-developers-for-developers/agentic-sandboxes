@@ -263,13 +263,25 @@ def test_a_group_holds_only_its_own_settings(tmp_path: Path) -> None:
         cfg.load(tmp_path)
 
 
-def test_agent_login_is_sandbox_or_host(root: Path) -> None:
-    assert cfg.load(root).agent_login == "sandbox"
-    assert not cfg.load(root).login_on_host
-    edit_config(root, "login: sandbox\n", "login: host\n")
-    assert cfg.load(root).login_on_host
-    edit_config(root, "login: host\n", "login: vault\n")
-    with pytest.raises(cfg.ConfigError, match="must be `sandbox` or `host`"):
+@pytest.mark.parametrize(
+    ("value", "says"),
+    [
+        ("sandbox", "`agent.login: sandbox` is gone.*`agbox token setup`.*API key"),
+        ("host", "`agent.login` is no longer needed.*remove the line"),
+        ("", "`agent.login` is no longer needed"),
+    ],
+)
+@pytest.mark.parametrize("name", [cfg.CONFIG_NAME, cfg.OVERRIDE_NAME])
+def test_agent_login_is_refused_with_what_to_do(
+    root: Path, name: str, value: str, says: str
+) -> None:
+    shared = root / cfg.CONFIG_NAME
+    assert "login:" not in shared.read_text()
+    if name == cfg.CONFIG_NAME:
+        edit_config(root, "agent:\n", f"agent:\n  login: {value}\n")
+    else:
+        (root / name).write_text(f"agent:\n  login: {value}\n")
+    with pytest.raises(cfg.ConfigError, match=f"{name}: {says}"):
         cfg.load(root)
 
 
@@ -277,7 +289,7 @@ def test_the_old_name_says_what_to_write_instead(root: Path) -> None:
     (root / cfg.CONFIG_NAME).write_text(
         (root / cfg.CONFIG_NAME).read_text() + "agent_credentials: proxy\n"
     )
-    with pytest.raises(cfg.ConfigError, match="now `login` under `agent`"):
+    with pytest.raises(cfg.ConfigError, match="`agent_credentials` is gone"):
         cfg.load(root)
 
 
@@ -306,14 +318,12 @@ def test_your_own_settings_in_agbox_local_yaml_win_one_by_one(root: Path) -> Non
     edit_config(root, "auth: {}\n", "auth:\n  deploy:\n    token: stored\n")
     edit_config(root, "  access: {}\n", "  access:\n    origin: deploy\n")
     (root / cfg.OVERRIDE_NAME).write_text(
-        "agent:\n  login: host\n"
         "auth:\n  deploy:\n    ssh: ~/.ssh/mine.pub\n"
         "git:\n  identity: {email: me@example.com}\n"
         "  access: {upstream: deploy}\n"
         "compose:\n  services: {claude: {mem_limit: 8g}}\n"
     )
     config = cfg.load(root)
-    assert config.agent_login == "host"
     assert config.auth["deploy"].ssh == "~/.ssh/mine.pub"  # yours, by name
     assert config.git_access == {"origin": "deploy", "upstream": "deploy"}
     assert config.git_identity == {"email": "me@example.com"}

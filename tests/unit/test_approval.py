@@ -397,19 +397,19 @@ def test_a_remote_with_a_secret_in_its_url_is_never_pinned(root: Path) -> None:
 
 def test_compose_gets_the_approved_compose_section_alone(root: Path) -> None:
     (root / cfg.OVERRIDE_NAME).write_text(
-        "agent: {login: host}\n" + local("services: {claude: {mem_limit: 8g}}")
+        "git: {identity: {name: Bot}}\n" + local("services: {claude: {mem_limit: 8g}}")
     )
     config = cfg.load(root)
     approval.approve(config)
     copy = approval.approved_override(config)
     assert copy is not None
     assert copy.read_text() == "services:\n  claude:\n    mem_limit: 8g\n"
-    (root / cfg.OVERRIDE_NAME).write_text("agent: {login: host}\n")
+    (root / cfg.OVERRIDE_NAME).write_text("git: {identity: {name: Bot}}\n")
     approval.approve(cfg.load(root))
     assert approval.approved_override(config) is None  # no compose: left
     assert not copy.exists()
 
 
 def test_your_own_settings_are_no_compose_risk() -> None:
-    assert approval.risks("agent: {login: host}\nauth: {}\n") == []
+    assert approval.risks("git: {identity: {name: Bot}}\nauth: {}\n") == []
     assert approval.risks("privileged: true\n") == []  # not under compose:

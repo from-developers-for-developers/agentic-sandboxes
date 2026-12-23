@@ -101,7 +101,7 @@ start_proxy() {
   python3 /usr/local/bin/agbox-proxy wait
 }
 
-# agent.login: host. The agent's token is mounted in a folder that
+# The agent's token (`agbox token set`) is mounted in a folder that
 # only root may enter; it is copied where only the proxy's user can read it,
 # and the agent gets a placeholder (see agbox-proxy).
 lock_credentials() {
@@ -303,9 +303,11 @@ if [ "${AGBOX_SET_UP:-}" != 1 ]; then
 fi
 unset AGBOX_SET_UP
 if [ -n "${AGBOX_STORED_LOGIN:-}" ] && [ -f "$AGBOX_STORED_LOGIN" ]; then
+  # Left from when the agent could sign in inside the sandbox, or signed in
+  # there since: agbox's proxy adds the token stored on your machine.
   echo "agbox: warning: a login of the agent's own is still stored in the sandbox" \
     "($AGBOX_STORED_LOGIN), where the agent can read it; agbox's proxy adds your" \
-    "token now, so remove it: \`agbox bash\`, then \`rm $AGBOX_STORED_LOGIN\`" >&2
+    "token, so remove it: \`agbox bash\`, then \`rm $AGBOX_STORED_LOGIN\`" >&2
 fi
 
 # The keys of an earlier start go: a key file copied in then stays out once

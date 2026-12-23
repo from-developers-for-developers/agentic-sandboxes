@@ -25,6 +25,7 @@ from .. import (
 )
 from .. import config as cfg
 from ..errors import AgboxError
+from . import token as token_cli
 from .sandbox import known_agent
 
 if TYPE_CHECKING:
@@ -176,9 +177,6 @@ def _init_interactive(
         )
     }
     try:
-        if answers.agent_login == "host":
-            for agent_name in answers.agents:
-                _offer_token(ui, agent_name)
         tokens = [c for c in answers.git if c.token]
         if tokens and not global_:
             loaded = cfg.load(root)
@@ -196,6 +194,7 @@ def _init_interactive(
     if global_:
         for file, text in approve.items():
             approval.approve_written(cfg.load(root), text, file)
+        _offer_tokens(ui, answers, None)
         ui.done(f"wrote {root / cfg.settings_names(root)[0]}")
         ui.write()
         ui.write(
@@ -203,11 +202,13 @@ def _init_interactive(
             f"{cfg.CONFIG_NAME} starts the agent there;"
         )
         ui.write(
-            "   the first start builds the image (a minute or two), and you sign in "
-            "once for all folders."
+            "   the first start builds the image (a minute or two); one stored "
+            "token serves every folder."
         )
         return 0
     _write_generated(root, approve)
+    # After the approval: getting the token in a container builds the image.
+    _offer_tokens(ui, answers, root)
     shared, local = cfg.settings_names(root)
     names = {cfg.CONFIG_NAME: shared, cfg.OVERRIDE_NAME: local}
     ui.done(
@@ -501,33 +502,68 @@ def _check_served(
     )
 
 
-def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
-    """Store the agent's token for `agent.login: host` now, if the user
-    wants to and none is stored yet."""
+def _offer_tokens(ui: tui.Terminal, answers: wizard.Answers, root: Path | None) -> None:
+    """Store each agent's token now, if none is stored yet and the user wants
+    to; `root`: the folder whose sandbox image the token can be made in (None:
+    your global settings, where it can't be)."""
+    from .. import tui
+
+    try:
+        for agent_name in answers.agents:
+            _offer_token(ui, agent_name, root)
+    except (tui.AbortedError, KeyboardInterrupt):
+        ui.write()
+
+
+def _offer_token(ui: tui.Terminal, agent_name: str, root: Path | None) -> None:
+    """The agent's token: made with its CLI on this machine when it is here,
+    else, in a folder, in a throwaway container of the sandbox image
+    (`agbox token setup`); or pasted (a token or an API key)."""
     agent = known_agent(agent_name)
-    if agent.credential is None or credentials.load(agent.name) is not None:
+    credential = agent.credential
+    if credential is None or credentials.load(agent.name) is not None:
         return
-    command = agent.command[0]
-    if shutil.which(command) and ui.confirm(
-        f"Run `{command} setup-token` now for {agent.title}'s token? "
-        "(it opens your browser)",
-        True,
+    later = f"Before starting: {credential.how_to_get}."
+    setup = " ".join(credential.setup)
+    if credential.setup and shutil.which(credential.setup[0]):
+        if ui.confirm(
+            f"Run `{setup}` now for {agent.title}'s token? (it opens your browser)",
+            True,
+        ):
+            # From your home folder: the project's own settings (which the
+            # agent can write) must not apply to it.
+            subprocess.run(list(credential.setup), check=False, cwd=Path.home())
+    elif (
+        credential.setup
+        and root is not None
+        and ui.confirm(
+            f"Sign in now? `{setup}` runs in a throwaway container of the "
+            "sandbox image (built first, a minute or two), and agbox stores the "
+            "token it prints",
+            True,
+        )
     ):
-        # From your home folder: the project's own settings (which the agent
-        # can write) must not apply to it.
-        subprocess.run([command, "setup-token"], check=False, cwd=Path.home())
+        try:
+            image = token_cli.ensure_image(cfg.find(root), agent)
+            kind = token_cli.setup_here(agent, image)
+        except AgboxError as error:
+            ui.note(f"⚠ {error}")
+            ui.note(later)
+            return
+        ui.done(f"stored {agent.title}'s {kind.title} on this machine")
+        return
     text = getpass.getpass(
-        f"   › Paste {agent.title}'s token (not shown; empty: later): "
+        f"   › Paste {agent.title}'s token or API key (not shown; empty: later): "
     )
     if not text.strip():
-        ui.note(f"Before starting: {agent.credential.how_to_get}.")
+        ui.note(later)
         return
     try:
-        credentials.store(agent.name, text)
+        kind = token_cli.store(agent, text)
     except AgboxError as error:
-        ui.note(f"⚠ {error}; later: {agent.credential.how_to_get}")
+        ui.note(f"⚠ {error}")
         return
-    ui.done(f"stored {agent.title}'s token on this machine")
+    ui.done(f"stored {agent.title}'s {kind.title} on this machine")
 
 
 def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:

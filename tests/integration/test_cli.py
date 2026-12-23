@@ -144,7 +144,7 @@ def test_reset_asks_first_then_removes_this_folders_things(
     assert removed["container"] == ["c1"]
     assert removed["image"] == [generate.image_name(config, CLAUDE)]
     assert removed["network"] == [docker.services_network(config)]
-    assert removed["volume"] == []  # the login stays
+    assert removed["volume"] == []  # the agent's home stays
     assert not config.state_dir.exists()
     assert approval.store(config).exists()
     with (
@@ -297,6 +297,7 @@ def _start(root: Path) -> mock.MagicMock:
     commit(root)
     with (
         mock.patch.object(credentials, "load", return_value="me:test-token"),
+        mock.patch.object(sandbox, "_token", return_value="sk-ant-oat01-test"),
         mock.patch.object(docker, "require_docker"),
         mock.patch("agentic_sandboxes.approval.check"),
         mock.patch("agentic_sandboxes.buildguard.check"),
@@ -304,6 +305,26 @@ def _start(root: Path) -> mock.MagicMock:
     ):
         assert agbox(root) == 1
     return outdated
+
+
+def test_a_start_without_the_agent_s_token_stops_before_any_build(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentic_sandboxes import credentials, docker
+
+    commit(root)
+    with (
+        mock.patch.object(credentials, "load", return_value=None),
+        mock.patch.object(docker, "require_docker"),
+        mock.patch("agentic_sandboxes.approval.check"),
+        mock.patch("agentic_sandboxes.buildguard.check"),
+        mock.patch.object(sandbox, "_outdated") as outdated,
+    ):
+        assert agbox(root) == 1
+    outdated.assert_not_called()
+    err = capsys.readouterr().err
+    assert "needs its token stored on this machine" in err
+    assert "agbox token setup" in err
 
 
 def test_a_start_with_a_token_for_a_host_off_the_outbound_list_says_to_allow_it(
@@ -325,6 +346,7 @@ def test_a_start_without_a_stored_token_and_no_terminal_says_what_to_run(
     commit(root)
     with (
         mock.patch.object(credentials, "load", return_value=None),
+        mock.patch.object(sandbox, "_token", return_value="sk-ant-oat01-test"),
         mock.patch.object(docker, "require_docker"),
         mock.patch("agentic_sandboxes.approval.check"),
         mock.patch("agentic_sandboxes.buildguard.check"),

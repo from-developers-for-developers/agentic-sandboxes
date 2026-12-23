@@ -246,11 +246,11 @@ def test_the_most_specific_token_wins_in_plan_and_proxy(tmp_path: Path) -> None:
     handler = Handler.__new__(Handler)
     assert handler.route("GET", "/github.com/team/app.git/info/refs") == (
         "github.com",
-        "x-token-auth:token-of-narrow",
+        "Authorization: x-token-auth:token-of-narrow",
     )
     assert handler.route("GET", "/github.com/team/x.git/info/refs") == (
         "github.com",
-        "x-token-auth:token-of-wide",
+        "Authorization: x-token-auth:token-of-wide",
     )
 
 
@@ -380,7 +380,7 @@ def test_a_second_remote_of_the_repository_keeps_its_own_token(
     assert access.credential(upstream, config.git_access) == "tok"
     assert _proxy_route(setup, "/github.com/team/app.git/info/refs") == (
         "github.com",
-        "x-token-auth:token-of-tok",
+        "Authorization: x-token-auth:token-of-tok",
     )
 
 
@@ -401,7 +401,7 @@ def test_a_remote_gets_its_own_token_in_any_spelling(tmp_path: Path, url: str) -
     for path in ("team/app.git", "team/App.git", "team/app.git.git"):
         assert _proxy_route(setup, f"/github.com/{path}/info/refs") == (
             "github.com",
-            "x-token-auth:token-of-a",
+            "Authorization: x-token-auth:token-of-a",
         )
 
 

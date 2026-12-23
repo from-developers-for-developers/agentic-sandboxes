@@ -16,7 +16,7 @@ agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
 agbox fetch [--prune]        the sandbox's branches, as agbox/<branch> here
 agbox sync [all|git|files]   your commits and sandbox.copy into the sandbox's clone
-agbox token [set|clear] [AGENT]  the agent's token, kept on this machine
+agbox token [set|setup|clear] [AGENT]  the agent's token, kept on this machine
 agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
 agbox disable ssh            stop that
 agbox stop                   stop the sandbox SSH apps use here
@@ -102,8 +102,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         (
             "token",
-            "the agent's token, kept on this machine for the sandbox's proxy to "
-            "add (agent.login: host); `set` reads from the terminal or stdin",
+            "the agent's token (Claude: a subscription token or an API key), "
+            "kept on this machine for the sandbox's proxy to add; `set` reads it "
+            "from the terminal or stdin, `setup` signs in in a throwaway "
+            "container of the sandbox image and stores the token it prints",
         ),
         (
             "auth",
@@ -149,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
                 "--all",
                 dest="everything",
                 action="store_true",
-                help="also the agents' homes (login, history) and the approved "
+                help="also the agents' homes (settings, history) and the approved "
                 "settings: like a first start",
             )
             sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
@@ -193,8 +195,9 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "words",
                 nargs="*",
-                metavar="[set|clear] [AGENT]",
-                help="nothing: whether it is stored; set or clear the agent's token "
+                metavar="[set|setup|clear] [AGENT]",
+                help="nothing: whether it is stored; set, set up or clear the "
+                "agent's token "
                 f"(one of {', '.join(AGENTS)}; default claude)",
             )
         elif name == "auth":
@@ -223,7 +226,7 @@ def build_parser() -> argparse.ArgumentParser:
                     action="store_const",
                     const=cfg.SSH_GATEWAY,
                     help="a gateway on this machine swaps the app's login for the "
-                    "placeholder (needs agent.login: host; fetches paramiko once)",
+                    "placeholder (fetches paramiko once)",
                 )
         elif name not in (
             "approve",

@@ -111,6 +111,7 @@ class Upstream:
 
     def __init__(self) -> None:
         self.requests: list[bytes] = []
+        self.hosts: list[str] = []  # where a handler connected, when it says
         self.sock = socket.create_server(("127.0.0.1", 0))
         self.port = self.sock.getsockname()[1]
         threading.Thread(target=self.serve, daemon=True).start()
@@ -477,26 +478,50 @@ def test_a_tunnel_must_ask_tls_for_the_site_it_was_allowed(
     assert [r for r in upstream.requests if r] == ([hello] if passed else [])
 
 
-@pytest.fixture
-def credential_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
+def _credential_port(
+    tmp_path: Path, token: str, header: str
+) -> Iterator[tuple[tuple[str, int], Upstream]]:
     """The proxy's credential port, sending on to a local web server in place
-    of the API."""
+    of the API, which records the hosts it was asked to connect to."""
     upstream = Upstream()
 
     class Handler(sandbox_proxy.CredentialHandler):
-        token = "sk-ant-oat01-real"
         host = "api.anthropic.com"
         paths = ("/v1/messages", "/v1/models")
 
         def open_upstream(self, host: str) -> socket.socket:
+            upstream.hosts.append(host)
             return socket.create_connection(("127.0.0.1", upstream.port))
 
+    Handler.token = token
+    Handler.header = sandbox_proxy.CREDENTIAL_HEADERS[header]
     with mock.patch.object(sandbox_proxy, "BLOCKED_LOG", str(tmp_path / "blocked")):
         server = sandbox_proxy.Server(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         yield server.server_address[:2], upstream
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def credential_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
+    """With a subscription token, sent as a Bearer token."""
+    yield from _credential_port(tmp_path, "sk-ant-oat01-real", "bearer")
+
+
+@pytest.fixture
+def api_key_port(tmp_path: Path) -> Iterator[tuple[tuple[str, int], Upstream]]:
+    """With an API key, sent as x-api-key."""
+    yield from _credential_port(tmp_path, "sk-ant-api03-real", "x-api-key")
+
+
+def test_the_proxy_knows_every_header_form_agents_name() -> None:
+    from agentic_sandboxes.agents import AGENTS
+
+    for agent in AGENTS.values():
+        for kind in agent.credential.kinds if agent.credential else ():
+            assert kind.header in sandbox_proxy.CREDENTIAL_HEADERS
+            assert kind.placeholder.startswith(kind.prefix)
 
 
 def test_the_token_replaces_the_placeholder_on_the_way_to_the_api(
@@ -521,6 +546,42 @@ def test_the_token_replaces_the_placeholder_on_the_way_to_the_api(
     assert "Host: api.anthropic.com" in head
     assert "anthropic-beta: oauth-2025-04-20" in head
     assert sent.endswith(b"\r\n\r\nbody")
+
+
+def test_an_api_key_goes_as_x_api_key_and_nothing_else_the_agent_sent(
+    api_key_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = api_key_port
+    response = exchange(
+        address,
+        b"POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1:3129\r\n"
+        b"x-api-key: sk-ant-api03-placeholder\r\nX-API-KEY: second\r\n"
+        b"Authorization: Bearer sk-ant-oat01-other\r\n"
+        b"Proxy-Authorization: Basic other\r\nContent-Length: 0\r\n\r\n",
+    )
+    assert response.startswith(b"HTTP/1.1 200")
+    [sent] = upstream.requests
+    lines = sent.split(b"\r\n\r\n")[0].decode().split("\r\n")
+    credentials = [
+        line
+        for line in lines
+        if line.lower().startswith(("x-api-key:", "authorization:", "proxy-"))
+    ]
+    assert credentials == ["x-api-key: sk-ant-api03-real"]
+
+
+def test_the_api_host_is_the_only_one_reached(
+    credential_port: tuple[tuple[str, int], Upstream],
+) -> None:
+    address, upstream = credential_port
+    exchange(
+        address,
+        b"GET /v1/models HTTP/1.1\r\nHost: evil.example\r\n\r\n",
+    )
+    [sent] = upstream.requests
+    assert upstream.hosts == ["api.anthropic.com"]
+    assert b"Host: api.anthropic.com\r\n" in sent
+    assert b"Host: evil.example" not in sent
 
 
 def test_a_chunked_body_is_sent_on_whole_and_alone(
@@ -682,6 +743,24 @@ def test_strict_outbound_keeps_a_denied_api_denied(
         response = exchange(address, b"POST /v1/messages HTTP/1.1\r\n\r\n")
         assert response.startswith(b"HTTP/1.1 200")
     assert len(upstream.requests) == 1
+
+
+@pytest.mark.parametrize("header", ["", "basic", "Authorization"])
+def test_the_credential_port_is_served_only_with_a_known_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    token = tmp_path / "credential"
+    token.write_text("sk-ant-oat01-real\n")
+    monkeypatch.setenv("AGBOX_CREDENTIAL_HOST", "api.anthropic.com")
+    monkeypatch.setenv("AGBOX_CREDENTIAL_HEADER", header)
+    with (
+        mock.patch.object(sandbox_proxy, "CREDENTIAL_FILE", str(token)),
+        mock.patch.object(sandbox_proxy, "upstream_dns", return_value="127.0.0.1"),
+        mock.patch.object(sandbox_proxy, "DnsUdpServer"),
+        mock.patch.object(sandbox_proxy, "Server"),
+        pytest.raises(SystemExit, match="no known kind"),
+    ):
+        sandbox_proxy.serve()
 
 
 def test_the_credential_port_is_served_only_with_a_token(

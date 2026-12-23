@@ -17,7 +17,7 @@ from agentic_sandboxes import config as cfg
 from agentic_sandboxes import generate, sshhost
 from agentic_sandboxes.agents import AGENTS
 from agentic_sandboxes.errors import AgboxError
-from tests.helpers import commit, edit_config, project
+from tests.helpers import commit, project
 
 pytestmark = pytest.mark.skipif(
     not shutil.which("ssh-keygen"), reason="needs OpenSSH's ssh-keygen"
@@ -259,7 +259,6 @@ def test_app_login_mounts_your_ssh_key_and_the_gateway_does_not(
     sshhost.client_key().with_suffix(".pub").unlink()
     with pytest.raises(AgboxError, match="enable ssh --app-login"):
         sshhost.client_public_key()
-    edit_config(root, "  login: sandbox", "  login: host")
     sshhost.enable(cfg.find(root), cfg.SSH_GATEWAY)
     text = generate.compose_yaml(cfg.find(root), claude, [], {})
     assert generate.SSH_AUTHORIZED_TARGET not in text
@@ -270,13 +269,21 @@ def test_managed_settings_put_the_placeholder_back_for_ssh_apps(
 ) -> None:
     root = project(tmp_path)
     claude = AGENTS["claude"]
-    edit_config(root, "  login: sandbox", "  login: host")
-    assert "env" not in generate.agent_settings(cfg.find(root), claude)
-    sshhost.enable(cfg.find(root), cfg.SSH_GATEWAY)
-    env = generate.agent_settings(cfg.find(root), claude)["env"]
     assert claude.credential is not None
-    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == claude.credential.placeholder
-    assert env["ANTHROPIC_BASE_URL"] == f"http://127.0.0.1:{generate.CREDENTIAL_PORT}"
+    token, key = claude.credential.kinds
+    assert "env" not in generate.agent_settings(cfg.find(root), claude, token)
+    sshhost.enable(cfg.find(root), cfg.SSH_GATEWAY)
+    env = generate.agent_settings(cfg.find(root), claude, token)["env"]
+    assert env == {
+        "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{generate.CREDENTIAL_PORT}",
+        "CLAUDE_CODE_OAUTH_TOKEN": token.placeholder,
+    }
+    # An API key stored: its variable alone gets a placeholder.
+    env = generate.agent_settings(cfg.find(root), claude, key)["env"]
+    assert env == {
+        "ANTHROPIC_BASE_URL": f"http://127.0.0.1:{generate.CREDENTIAL_PORT}",
+        "ANTHROPIC_API_KEY": key.placeholder,
+    }
 
 
 def test_what_agbox_writes_is_yours_alone(tmp_path: Path) -> None:

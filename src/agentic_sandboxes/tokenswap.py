@@ -6,7 +6,7 @@ remote inside its own protocol. agbox's SSH gateway (`agbox enable ssh
 --gateway`) passes everything the app sends through a `Swapper` before it
 reaches the sandbox: each token is replaced by the agent's placeholder, padded
 to the token's length so length-prefixed framing stays intact. The proxy in
-the sandbox then adds the token stored on this machine (`agent.login: host`).
+the sandbox then adds the token stored on this machine (`agbox token set`).
 
 Nothing is held back, so a protocol waiting for a reply never stalls on a
 byte the swapper kept. A token split across two reads is still caught: the

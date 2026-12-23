@@ -34,7 +34,7 @@ from . import (
     sshagent,
     workspace,
 )
-from .agents import Agent
+from .agents import Agent, CredentialKind
 from .config import (
     CONFIG_NAME,
     SSH_APP_LOGIN,
@@ -49,7 +49,7 @@ HOME = "/home/agent"
 # Private key files of `auth` entries, one per key number.
 SSH_KEYS_TARGET = "/run/agbox/ssh_keys"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "7"
+IMAGE_FORMAT = "8"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
 SSH_AGENT_PY = (Path(__file__).with_name("sandbox_ssh_agent.py")).read_text(
     encoding="utf-8"
@@ -149,8 +149,8 @@ def compose_file(config: Config, agent: Agent) -> Path:
 
 def _home_volumes(config: Config, agent: Agent) -> list[tuple[str, str | None]]:
     """The agent's home volumes: (name in the compose file, fixed Docker name
-    or None). With global settings one login serves every folder, so the
-    volume has a name of its own."""
+    or None). With global settings one home (settings, history) serves every
+    folder, so the volume has a name of its own."""
     found = []
     for index in range(len(agent.home_dirs)):
         volume = f"{agent.name}-home" + (f"-{index}" if index else "")
@@ -160,7 +160,7 @@ def _home_volumes(config: Config, agent: Agent) -> list[tuple[str, str | None]]:
 
 
 def home_volume_names(config: Config, agent: Agent) -> list[str]:
-    """The Docker names of the agent's home volumes (its login, history)."""
+    """The Docker names of the agent's home volumes (its settings, history)."""
     return [
         fixed or f"{project_name(config)}_{volume}"
         for volume, fixed in _home_volumes(config, agent)
@@ -193,13 +193,15 @@ def write_all(
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
-    share of (None: no limit); `token`: the agent's, with `agent.login:
-    host`, to mount for the proxy; `git`: what the folder's remotes get (their
-    tokens, rewrites, host keys); `ssh_client_key`: with `agbox enable ssh
-    --app-login`, the public key your ssh logs in to the sandbox's sshd with;
+    share of (None: no limit); `token`: the agent's, to mount for the proxy
+    (None: a file the sandbox won't start from, such as the build's); `git`:
+    what the folder's remotes get (their tokens, rewrites, host keys);
+    `ssh_client_key`: with `agbox enable ssh --app-login`, the public key
+    your ssh logs in to the sandbox's sshd with;
     `api_tokens`: the "user:token" of each of config.api(agent)'s hosts, in
     its order, to mount for the proxy; `covered`: what `hidden` and `replace`
     cover in the clones (None: worked out for the folders' checkouts)."""
+    kind = _kind(agent, token)
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
     if state.is_symlink():
@@ -231,7 +233,7 @@ def write_all(
         "workspace",
     ]
     _write(state / ".dockerignore", "".join(f"{line}\n" for line in ignored))
-    managed = managed_files(config, agent)
+    managed = managed_files(config, agent, kind)
     if managed is not None:
         folder, _, files = managed
         if folder.is_symlink():
@@ -279,9 +281,23 @@ def write_all(
             memory,
             git,
             covered,
+            kind,
         ),
     )
     return path
+
+
+def _kind(agent: Agent, token: str | None) -> CredentialKind | None:
+    """The kind of the agent's stored token; None without one."""
+    if token is None or agent.credential is None:
+        return None
+    kind = agent.credential.kind_of(token)
+    if kind is None:
+        raise ConfigError(
+            f"{agent.title}'s stored token is not a "
+            f"{agent.credential.accepted()}: {agent.credential.how_to_get}"
+        )
+    return kind
 
 
 def write_workspace_script(config: Config) -> Path:
@@ -430,17 +446,17 @@ def credential_file(config: Config, agent: Agent) -> Path:
 
 
 def managed_files(
-    config: Config, agent: Agent
+    config: Config, agent: Agent, kind: CredentialKind | None = None
 ) -> tuple[Path, str, dict[str, str]] | None:
     """(folder on the host, folder in the sandbox, file name -> text) of what
     the agent reads as an administrator's: its managed settings, and its
     managed MCP servers when agent.mcp names it. None: nothing to write. The
     folder is mounted read-only, so a change applies at the next start
     without a rebuild and the agent can read the files but never change
-    them."""
+    them. `kind`: the stored token's (agent_settings)."""
     files: dict[str, str] = {}
     folders: set[str] = set()
-    settings = agent_settings(config, agent)
+    settings = agent_settings(config, agent, kind)
     if agent.managed_settings and settings:
         path = PurePosixPath(agent.managed_settings)
         files[path.name] = json.dumps(settings, indent=2, sort_keys=True) + "\n"
@@ -463,22 +479,19 @@ def managed_files(
     return config.state_dir / "managed" / agent.name, folders.pop(), files
 
 
-def agent_settings(config: Config, agent: Agent) -> dict:
+def agent_settings(
+    config: Config, agent: Agent, kind: CredentialKind | None = None
+) -> dict:
     """agbox's defaults for the agent, with agbox.yaml's agent.settings on top.
-    With `agbox enable ssh` and `agent.login: host`, the placeholder login and
-    the proxy's address too: an SSH app starts the agent with its own."""
+    With `agbox enable ssh`, the proxy's address and the placeholder of the
+    stored token's `kind` too: an SSH app starts the agent with its own."""
     settings = _merge(agent.default_settings, config.agent_settings.get(agent.name, {}))
     credential = agent.credential
-    if config.ssh and config.login_on_host and credential and agent.settings_env:
-        settings = _merge(
-            settings,
-            {
-                agent.settings_env: {
-                    credential.base_url_variable: f"http://127.0.0.1:{CREDENTIAL_PORT}",
-                    credential.token_variable: credential.placeholder,
-                }
-            },
-        )
+    if config.ssh and credential and agent.settings_env:
+        env = {credential.base_url_variable: f"http://127.0.0.1:{CREDENTIAL_PORT}"}
+        if kind is not None:
+            env[kind.variable] = kind.placeholder
+        settings = _merge(settings, {agent.settings_env: env})
     return settings
 
 
@@ -502,9 +515,11 @@ def compose_yaml(
     memory: int | None = None,
     git: access.Setup | None = None,
     covered: workspace.Covered | None = None,
+    kind: CredentialKind | None = None,
 ) -> str:
     """The compose file. `covered`: what the clones' `hidden` and `replace`
-    cover (None: worked out here, for the folder's checkout)."""
+    cover (None: worked out here, for the folder's checkout); `kind`: the
+    stored token's (None: the sandbox's proxy refuses to start)."""
     root = str(config.root)
     if covered is None:
         covered = workspace.sandbox_covered(config, None)
@@ -549,7 +564,7 @@ def compose_yaml(
             )
     # The whole folder, not the file: a file mount keeps the file it found, so
     # a sandbox still running would hold on to settings since replaced.
-    managed = managed_files(config, agent)
+    managed = managed_files(config, agent, kind)
     if managed is not None:
         source, target, _ = managed
         volumes.append(
@@ -661,14 +676,17 @@ def compose_yaml(
         # unless host_access: the sandbox sees only its default route's.
         "AGBOX_GATEWAYS": " ".join(gateways or []),
     }
-    credential = agent.credential if config.login_on_host else None
+    credential = agent.credential
     if credential is not None:
         # The agent holds a placeholder and calls the proxy; the token stays
-        # with the proxy's user.
+        # with the proxy's user. Without a kind (no token given), the proxy
+        # stops at the start, and so does the sandbox.
         environment[credential.base_url_variable] = (
             f"http://127.0.0.1:{CREDENTIAL_PORT}"
         )
-        environment[credential.token_variable] = credential.placeholder
+        if kind is not None:
+            environment[kind.variable] = kind.placeholder
+            environment["AGBOX_CREDENTIAL_HEADER"] = kind.header
         environment["AGBOX_CREDENTIAL_HOST"] = credential.api_host
         environment["AGBOX_CREDENTIAL_PATHS"] = " ".join(credential.paths)
         environment["AGBOX_STORED_LOGIN"] = f"{HOME}/{credential.stored_login}"

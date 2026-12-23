@@ -2,7 +2,7 @@
 """agbox.yaml: only what is needed to bootstrap the sandbox, shared by
 everyone who works in the folder.
 
-agbox.local.yaml holds your own settings (agent.login, agent.mcp, auth, git),
+agbox.local.yaml holds your own settings (agent.mcp, auth, git),
 which win over agbox.yaml's, and, under `compose:`, plain Docker Compose additions.
 """
 
@@ -31,7 +31,13 @@ OVERRIDE_NAME = "agbox.local.yaml"
 
 # agbox.yaml's groups, and the settings in each.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "agent": ("use", "login", "settings", "mcp", "self_analysis"),
+    "agent": (
+        "use",
+        "login",  # gone: refused with how to move on (GONE)
+        "settings",
+        "mcp",
+        "self_analysis",
+    ),
     "sandbox": (
         "image",
         "install",
@@ -46,11 +52,11 @@ GROUPS: dict[str, tuple[str, ...]] = {
 }
 KEYS = (*GROUPS, "auth", "git")
 # Settings agbox no longer has, still known so that the message says how to
-# move on (_workspace_gone), not "unknown".
-GONE = ("sandbox.workspace",)
+# move on (_workspace_gone, _login_gone), not "unknown".
+GONE = ("sandbox.workspace", "agent.login")
 # What agbox.local.yaml holds besides `compose:`: your own settings, which
 # win over agbox.yaml's.
-OWN = ("agent.login", "agent.mcp", "auth", "git")
+OWN = ("agent.mcp", "auth", "git")
 COMPOSE_KEY = "compose"
 # Docker Compose's own top-level keys: at the top of agbox.local.yaml, they
 # are from before its `compose:`.
@@ -59,7 +65,6 @@ COMPOSE_TOP = ("services", "networks", "volumes", "configs", "secrets", "include
 MOVED = {
     "agents": "agent.use",
     "default_agent": "agent.use",
-    "agent_login": "agent.login",
     "agent_settings": "agent.settings",
     "self_analysis": "agent.self_analysis",
     "image": "sandbox.image",
@@ -76,8 +81,12 @@ MOVED = {
 # Settings agbox no longer has, and what to write instead.
 RENAMED = {
     "agent_credentials": (
-        "`agent_credentials` is now `login` under `agent`: write\n"
-        "  agent:\n    login: host\n(`host` for `proxy`, `sandbox` for empty)"
+        "`agent_credentials` is gone: the agent's login is always kept on this "
+        "machine (`agbox token set`); remove it"
+    ),
+    "agent_login": (
+        "`agent_login` is gone: the agent's login is always kept on this "
+        "machine (`agbox token set`); remove it"
     ),
     "ssh_key": (
         "`ssh_key` is now an `auth` entry that `git.access` uses: write\n"
@@ -122,9 +131,6 @@ API_HOST = re.compile(
 # Where a token of the global settings' `auth` is stored (auth_token_name).
 GLOBAL_SCOPE = "global"
 
-# Where the agent's login is kept (`agent.login`).
-LOGIN_SANDBOX = "sandbox"
-LOGIN_HOST = "host"
 # How apps that work over SSH (the Claude desktop app) reach a folder's
 # sandbox, set with `agbox enable ssh` and kept on this machine, never in the
 # folder: the app's own login goes into the sandbox, or a gateway on this
@@ -146,7 +152,7 @@ agent:
   # starts with `agbox` alone, any of them with `agbox agent NAME`.
   use: {agents}
 
-{login}  # Settings the agent must run with, in its own format (for Claude, Claude
+  # Settings the agent must run with, in its own format (for Claude, Claude
   # Code's settings.json). They win over the folder's own, the agent can't
   # change them, and a change applies at the next start. E.g.:
   #   settings:
@@ -259,7 +265,7 @@ security:
 # settings go. In a folder they are agbox.local.yaml's, kept out of git;
 # your global settings hold them all.
 SHARED_NOTE = """\
-# Shared: commit it. Your own settings (agent.login, auth, git) and plain
+# Shared: commit it. Your own settings (auth, git, your MCP servers) and plain
 # Docker Compose additions (under `compose:`, e.g. a higher mem_limit) go in
 # agbox.local.yaml, kept out of git. Compose settings there that take a
 # protection away (privileged, cap_add, the Docker socket, …) are named when
@@ -270,17 +276,6 @@ GLOBAL_NOTE = """\
 # `compose:` in agbox.local.yaml next to this file; ones that take a
 # protection away (privileged, cap_add, the Docker socket, …) are named when
 # you approve them.
-"""
-
-LOGIN = """\
-  # Where the agent's login is kept:
-  #   sandbox: in the sandbox, where the agent can read it (and send it
-  #     anywhere it may connect).
-  #   host: on this machine only (Keychain, or ~/.config/agbox); agbox adds it
-  #     to the agent's API calls, so the agent can use it but never take it.
-  #     Store it with `agbox token set` (for Claude: `claude setup-token`).
-  login: {agent_login}
-
 """
 
 PERSONAL = """\
@@ -336,7 +331,7 @@ LOCAL_TEMPLATE = """\
 # to you before the next start.
 
 agent:
-{login}{mcp}{personal}
+{mcp}{personal}
 # Plain Docker Compose added to the sandbox's (relative paths resolve from
 # this folder), e.g.:
 #   compose:
@@ -423,7 +418,6 @@ class Config:
     # agbox.local.yaml's, where None switches off a server of agbox.yaml's.
     agent_mcp: dict[str, dict[str, dict]] = field(default_factory=dict)
     local_mcp: dict[str, dict[str, dict | None]] = field(default_factory=dict)
-    agent_login: str = LOGIN_SANDBOX
     install: list[str] = field(default_factory=list)
     copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
     self_analysis: bool = True
@@ -505,11 +499,6 @@ class Config:
         """The hosts the agent's remote MCP servers get a token for, through
         the proxy's API port; no other agent's."""
         return self.mcp_auth.get(agent, {})
-
-    @property
-    def login_on_host(self) -> bool:
-        """The agent's login stays on this machine (`agent.login`)."""
-        return self.agent_login == LOGIN_HOST
 
     @property
     def is_global(self) -> bool:
@@ -833,7 +822,7 @@ _LocalKeys.add_multi_constructor("!", _tagged)
 
 
 def own_settings(text: str | None, path: Path) -> dict[str, Any]:
-    """agbox.local.yaml's own settings (agent.login, agent.mcp, auth, git),
+    """agbox.local.yaml's own settings (agent.mcp, auth, git),
     flattened as agbox.yaml's are; anything else but `compose:` is refused."""
     if text is None:
         return {}
@@ -859,7 +848,9 @@ def own_settings(text: str | None, path: Path) -> dict[str, Any]:
     if unknown:
         raise ConfigError(f"{path}: unknown setting(s): {', '.join(unknown)}")
     flat = flatten(data, path)
-    shared = sorted(k for k in flat if k not in OWN and flat[k] is not None)
+    shared = sorted(
+        k for k in flat if k not in OWN and k not in GONE and flat[k] is not None
+    )
     if shared:
         raise ConfigError(
             f"{path}: {', '.join(shared)} belong(s) in {CONFIG_NAME}, shared with "
@@ -1062,11 +1053,8 @@ def load(
         **_git_identity(git, path),
         **_git_identity(local_git, local_path),
     }
-    login = (
-        _agent_login(local, agents, local_path)
-        if local.get("agent.login") not in (None, "")
-        else _agent_login(data, agents, path)
-    )
+    _login_gone(data, path)
+    _login_gone(local, local_path)
     hidden = _str_list(data, "security.hidden", path)
     services = _str_list(data, "sandbox.services", path)
     _workspace_gone(data, path)
@@ -1095,7 +1083,6 @@ def load(
         agent_settings=_agent_settings(data, path),
         agent_mcp=agent_mcp,
         local_mcp=local_mcp_,
-        agent_login=login,
         install=_str_list(data, "sandbox.install", path),
         copy=_copy(data, path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
@@ -1369,7 +1356,6 @@ def render(
     hidden: list[str] | None = None,
     git_identity: dict[str, str] | None = None,
     outbound: str = "strict",
-    agent_login: str = "sandbox",
     auth: dict[str, dict[str, Any]] | None = None,
     access: dict[str, str] | None = None,
     install: list[str] | None = None,
@@ -1384,14 +1370,13 @@ def render(
     shared: bool = False,
 ) -> str:
     """agbox.yaml with these values and all the explaining comments. shared:
-    a folder's, without your own settings (agent.login, auth, git), which
+    a folder's, without your own settings (auth, git), which
     render_local writes to agbox.local.yaml."""
     hidden = DEFAULT_HIDDEN if hidden is None else hidden
     return (
         TEMPLATE.format(
             local_note=SHARED_NOTE if shared else GLOBAL_NOTE,
             agents="[" + ", ".join(agents) + "]",
-            login="" if shared else LOGIN.format(agent_login=agent_login),
             agent_settings=_block(agent_settings or {}, 4, "{}"),
             agent_mcp=_block(agent_mcp or {}, 4, "{}"),
             self_analysis="true" if self_analysis else "false",
@@ -1417,7 +1402,6 @@ def render(
 
 
 def render_local(
-    agent_login: str = "sandbox",
     auth: dict[str, dict[str, Any]] | None = None,
     access: dict[str, str] | None = None,
     git_identity: dict[str, str] | None = None,
@@ -1433,7 +1417,6 @@ def render_local(
         agent_mcp=f"  mcp:{_block(local_mcp, 4, '{}')}\n" if local_mcp else ""
     )
     text = LOCAL_TEMPLATE.format(
-        login=LOGIN.format(agent_login=agent_login),
         mcp=mcp,
         personal=_personal(git_identity, auth, access),
     )
@@ -1447,19 +1430,13 @@ def render_local(
 
 
 def has_own(text: str | None) -> bool:
-    """Whether agbox.yaml's text sets any of your own settings: a login kept
-    here, a credential, a commit identity or a remote's credential."""
+    """Whether agbox.yaml's text sets any of your own settings: a
+    credential, a commit identity or a remote's credential."""
     data = parse(text or "")
     if not isinstance(data, dict):
         return False
-    agent: dict[str, Any] = data["agent"] if isinstance(data.get("agent"), dict) else {}
     git: dict[str, Any] = data["git"] if isinstance(data.get("git"), dict) else {}
-    return bool(
-        agent.get("login") not in (None, "", LOGIN_SANDBOX)
-        or data.get("auth")
-        or git.get("identity")
-        or git.get("access")
-    )
+    return bool(data.get("auth") or git.get("identity") or git.get("access"))
 
 
 def _personal(
@@ -1505,11 +1482,7 @@ def create(root: Path, agents: str | Sequence[str], **values: Any) -> str:
     Returns the text written."""
     # Shared (your own settings left to agbox.local.yaml) unless given some.
     own = ("auth", "access", "git_identity")
-    values.setdefault(
-        "shared",
-        not any(values.get(k) for k in own)
-        and values.get("agent_login", LOGIN_SANDBOX) == LOGIN_SANDBOX,
-    )
+    values.setdefault("shared", not any(values.get(k) for k in own))
     text = render([agents] if isinstance(agents, str) else list(agents), **values)
     write_in_folder(root / CONFIG_NAME, text)
     return text
@@ -2211,21 +2184,24 @@ def _access(git: dict[str, Any], path: Path, auth: dict[str, Auth]) -> dict[str,
     return access
 
 
-def _agent_login(data: dict[str, Any], agents: list[str], path: Path) -> str:
-    value = data.get("agent.login")
-    if value is None or value == "":
-        return LOGIN_SANDBOX
-    if value not in (LOGIN_SANDBOX, LOGIN_HOST):
+def _login_gone(data: dict[str, Any], path: Path) -> None:
+    """`agent.login`, refused: the agent's login is always kept on this
+    machine, and agbox's proxy adds it."""
+    if "agent.login" not in data:
+        return
+    if data["agent.login"] == "sandbox":
         raise ConfigError(
-            f"{path}: `agent.login` must be `{LOGIN_SANDBOX}` or `{LOGIN_HOST}`"
+            f"{path}: `agent.login: sandbox` is gone: the agent never holds its "
+            "login now; it stays on this machine and agbox's proxy adds it to "
+            "the agent's API calls. Remove the line and store a token: "
+            "`agbox token setup` (runs `claude setup-token` in the sandbox "
+            "image), `claude setup-token` here then `agbox token set`, or "
+            "`agbox token set` with an Anthropic API key"
         )
-    unable = [name for name in agents if AGENTS[name].credential is None]
-    if value == LOGIN_HOST and unable:
-        raise ConfigError(
-            f"{path}: `agent.login: {LOGIN_HOST}` is not available for "
-            + ", ".join(unable)
-        )
-    return str(value)
+    raise ConfigError(
+        f"{path}: `agent.login` is no longer needed: the agent's login is "
+        "always kept on this machine (what `host` was); remove the line"
+    )
 
 
 def _bool(data: dict[str, Any], key: str, path: Path, default: bool = False) -> bool:

@@ -221,7 +221,7 @@ def interactive(root: Path, *answers: object) -> ScriptedUI:
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(wizard, "_can_make_token", return_value=False),
+        mock.patch.object(initialization, "_offer_tokens"),
     ):
         assert initialization.init(root, "claude", interactive=True) == 0
     return ui

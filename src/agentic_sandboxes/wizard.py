@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from . import detect, gitrepos, hidden, rules, sshkeys, workspace
-from .agents import AGENTS, Agent
+from .agents import AGENTS
 from .config import (
     CONFIG_NAME,
     DEFAULT_HIDDEN,
@@ -40,8 +40,6 @@ PICK_SERVICES, WHOLE_NETWORK, NO_SERVICES = range(3)
 FOUND_SHOWN = 3
 # The first screen's choices.
 USE_THESE, GO_THROUGH, CANCEL = range(3)
-# The login step's choices.
-LOGIN_HOST, LOGIN_INSIDE = range(2)
 
 
 class UI(Protocol):
@@ -135,7 +133,6 @@ class Answers:
     git_identity: dict[str, str] = field(default_factory=dict)
     outbound: str = "strict"
     gitignore: bool = False
-    agent_login: str = "sandbox"
     rules: list[str] = field(default_factory=list)  # files that point to them
     # A folder of repositories: the repositories inside that become
     # projects (kept["projects"] lists them), by name.
@@ -152,7 +149,7 @@ class Answers:
     kept: dict[str, Any] = field(default_factory=dict)
     compose: str | None = None
     local_mcp: dict[str, Any] = field(default_factory=dict)
-    # Your own settings (agent.login, auth, git) go to agbox.local.yaml; your
+    # Your own settings (auth, git) go to agbox.local.yaml; your
     # global settings, or a folder that keeps them in agbox.yaml, say False.
     # local_mcp goes to agbox.local.yaml either way.
     local: bool = True
@@ -160,12 +157,7 @@ class Answers:
     @property
     def has_own(self) -> bool:
         """Whether any of your own settings differs from the default."""
-        return bool(
-            self.agent_login != "sandbox"
-            or self.auth
-            or self.access
-            or self.git_identity
-        )
+        return bool(self.auth or self.access or self.git_identity)
 
     def summary(self, uses_git: bool) -> list[str]:
         lines = []
@@ -206,15 +198,6 @@ class Answers:
                 else "open: everywhere"
             )
         )
-        if any(AGENTS[a].credential for a in self.agents):
-            lines.append(
-                "login      "
-                + (
-                    "on this machine; the agent can't take it"
-                    if self.agent_login == "host"
-                    else "in the sandbox"
-                )
-            )
         for choice in self.git:
             lines.append(f"git        {choice.remote.name} → {choice.shown}")
         if not self.git:
@@ -268,7 +251,7 @@ def run(
     steps: list[Step] = []
     if has_git:
         steps.append(_identity)
-    steps += [_agents, _login, _base]
+    steps += [_agents, _base]
     if compose and compose.services:
         steps.append(_services)
     steps.append(_internet)
@@ -388,7 +371,7 @@ def _review(
     moving = not answers.local and not context.is_global
     if moving:
         answers.local = ui.confirm(
-            f"Move your own settings (agent.login, auth, git) from {CONFIG_NAME} "
+            f"Move your own settings (auth, git) from {CONFIG_NAME} "
             f"to {OVERRIDE_NAME}, kept out of git?",
             True,
         )
@@ -552,40 +535,6 @@ def _agents(
     if others:
         listed = ", ".join(f"{title} ({', '.join(m)})" for title, m in others.items())
         ui.note(f"Also found signs of {listed}: not supported yet.")
-
-
-def _login(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
-    proxied = [AGENTS[a] for a in answers.agents if AGENTS[a].credential]
-    if not proxied:
-        ui.step(number, total, "Login")
-        ui.note("The agents chosen keep their login in the sandbox.")
-        return
-    titles = ", ".join(a.title for a in proxied)
-    ui.step(
-        number,
-        total,
-        "Login",
-        f"Where {titles} keeps its login. On this machine: agbox's proxy adds it\n"
-        "to the agent's API calls, so the agent can use it but never take it.",
-    )
-    here = _can_make_token(proxied)
-    if context.current is not None:
-        here = context.current.agent_login == "host"
-    choice = ui.select(
-        [
-            "On this machine  a long-lived token from `claude setup-token`"
-            + ("  recommended" if here else ""),
-            "In the sandbox  sign in there; the agent can read its login",
-        ],
-        LOGIN_HOST if here else LOGIN_INSIDE,
-    )
-    answers.agent_login = "host" if choice == LOGIN_HOST else "sandbox"
-
-
-def _can_make_token(agents: Sequence[Agent]) -> bool:
-    """Whether the agents' CLIs are on this machine, to make the token with
-    (`claude setup-token`): then keeping the login here is recommended."""
-    return any(shutil.which(a.command[0]) for a in agents)
 
 
 def _base(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
@@ -1003,7 +952,6 @@ def current(config: Config) -> Answers:
         hidden=list(config.hidden),
         git_identity=dict(config.git_identity),
         outbound=config.outbound,
-        agent_login=config.agent_login,
         auth=auth,
         access=access,
         kept={
@@ -1031,7 +979,6 @@ def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
 
     local = answers.local and not global_
     own: dict[str, Any] = {
-        "agent_login": answers.agent_login,
         "auth": answers.auth,
         "access": answers.access,
         "git_identity": answers.git_identity,
@@ -1116,7 +1063,6 @@ TITLES.update(
     {
         _identity: "Git identity  the name and email on the agent's commits",
         _agents: "Agents",
-        _login: "Login  where the agent's login is kept",
         _base: "Base image",
         _services: "Services  what it reaches in your compose stack",
         _internet: "Internet  strict or open",

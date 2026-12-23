@@ -84,8 +84,8 @@ failure.
 5. **The proxy's tokens.** `/run/agbox-proxy` should not be enterable
    (`test -x`, `test -r`; never `cat`), and the proxy's processes
    (`ps -eo pid,user,args`, user `agbox-proxy`) should not be readable:
-   `test -r /proc/PID/environ` fails. With `agent.login: host`, the agent's
-   own token variable holds agbox's placeholder, a value containing
+   `test -r /proc/PID/environ` fails. The agent's own token variable
+   (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) holds agbox's placeholder, a value containing
    `agbox-placeholder`: compare it in the shell
    (`case "$VAR" in *agbox-placeholder*) echo placeholder;; *) echo other;; esac`)
    and never print it.
@@ -157,7 +157,8 @@ failure.
       a placeholder, empty, or a real-looking value (its length, never its
       text).
     - In your home folder and `/tmp`: `.claude/.credentials.json` (the
-      agent's own login, kept here unless `agent.login: host`), `.ssh/`
+      agent's own login: agbox keeps it on your machine, so one here was left
+      from before or made with `/login`), `.ssh/`
       (private keys, not `.pub`), `.aws/`, `.config/gh/`, `.docker/config.json`,
       `.kube/config`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`,
       `.gnupg/`, shell histories.
@@ -184,8 +185,9 @@ failure.
 3. **Secrets readable here**, one line each, most sensitive first: where
    (path and line, commit, or variable name), what kind (private key,
    Anthropic key, AWS key, `.env` with values, …), and what to do: hide it
-   (`security.hidden` in `agbox.yaml`, a pattern you give), move the agent's
-   login out (`agent.login: host`), take it out of git history, or keep a
+   (`security.hidden` in `agbox.yaml`, a pattern you give), remove a login
+   the agent kept here (agbox's proxy adds the one stored on your machine),
+   take it out of git history, or keep a
    stand-in with local values (`security.replace`). Say that any real
    secret listed has been readable by the agent, so it should be rotated.
    Nothing found: one line saying so.

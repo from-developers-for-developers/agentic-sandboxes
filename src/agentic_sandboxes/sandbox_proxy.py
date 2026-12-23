@@ -22,10 +22,12 @@ lookup of any other name could carry data to whoever runs that name's DNS
 server, without a connection ever being made; the proxy resolves the domains
 it connects to itself.
 
-With `agent.login: host` it also listens on a port of its own for the
-agent's API calls, in plain HTTP: it sends each one on to the agent's API
-over HTTPS with the agent's token, which only the proxy's user can read, in
-place of the placeholder the agent holds.
+It also listens on a port of its own for the agent's API calls, in plain
+HTTP: it sends each one on to the agent's API host, for its paths only, over
+HTTPS with the agent's token, which only the proxy's user can read, in the
+header of the token's kind (AGBOX_CREDENTIAL_HEADER: `Authorization: Bearer`
+or `x-api-key`), in place of the placeholder the agent holds; any other
+credential header the agent sends is dropped.
 
 With remote MCP servers given a token (`auth:` on an agent.mcp entry) it
 listens on another port for their calls, in plain HTTP as /HOST/PATH: it sends
@@ -88,6 +90,11 @@ DNS_LISTEN = ("127.0.0.1", 3053)
 # put there by the entrypoint for the proxy's user alone.
 CREDENTIAL_LISTEN = ("127.0.0.1", 3129)
 CREDENTIAL_FILE = "/run/agbox-proxy/credential"
+# How the agent's secret is sent, by its kind's header (AGBOX_CREDENTIAL_HEADER,
+# agents.HEADER_BEARER and agents.HEADER_API_KEY).
+CREDENTIAL_HEADERS = {"bearer": "Authorization: Bearer ", "x-api-key": "x-api-key: "}
+# What the agent may not send on itself: the proxy adds the one credential.
+CREDENTIAL_FIELDS = ("authorization:", "x-api-key:", "proxy-authorization:")
 # The folder's remotes with a stored token (gitrepos.GIT_PORT): their git
 # requests, and each repository's token ("user:token") in GIT_TOKENS/<n>.
 GIT_LISTEN = ("127.0.0.1", 3130)
@@ -724,8 +731,8 @@ class TokenHandler(Handler):
     methods = ("GET", "POST")  # type: tuple[str, ...]
 
     def route(self, method: str, path: str) -> tuple[str, str] | None:
-        """(host, Authorization value) for this request, or None after
-        replying with the refusal."""
+        """(host, the credential's header line) for this request, or None
+        after replying with the refusal."""
         raise NotImplementedError
 
     def handle(self) -> None:
@@ -759,7 +766,7 @@ class TokenHandler(Handler):
         routed = self.route(method, path)
         if routed is None:
             return
-        host, authorization = routed
+        host, credential = routed
         if self.strict and self.rules.address(host) is None:
             self.log_blocked(host)
             self.reply(403, host + " is not on the outbound list")
@@ -780,18 +787,15 @@ class TokenHandler(Handler):
             self.reply(400, "bad Content-Length")
             return
         length = int(content_length)
+        # Whatever credential the client sent goes: only the proxy's is sent.
         headers = [
             h
             for h in lines[1:]
             if not h.lower().startswith(
-                HOP_HEADERS + ("host:", "authorization:", "x-api-key:", "expect:")
+                HOP_HEADERS + CREDENTIAL_FIELDS + ("host:", "expect:")
             )
         ]
-        headers += [
-            "Host: " + host,
-            "Authorization: " + authorization,
-            "Connection: close",
-        ]
+        headers += ["Host: " + host, credential, "Connection: close"]
         try:
             upstream = self.open_upstream(host)
         except (OSError, ssl.SSLError) as error:
@@ -835,9 +839,11 @@ class TokenHandler(Handler):
 
 
 class CredentialHandler(TokenHandler):
-    """One API call of the agent, sent on with the agent's token."""
+    """One API call of the agent, sent on to its API host alone, for its
+    paths alone, with the agent's secret in its kind's header."""
 
     token = ""  # set by serve()
+    header = ""  # a value of CREDENTIAL_HEADERS
     host = ""
     paths = ()  # type: tuple[str, ...]
 
@@ -851,7 +857,7 @@ class CredentialHandler(TokenHandler):
                 ),
             )
             return None
-        return self.host, "Bearer " + self.token
+        return self.host, self.header + self.token
 
 
 # Git's smart HTTP requests: the refs (GET), then fetching or pushing (POST).
@@ -915,7 +921,7 @@ class GitHandler(TokenHandler):
                     if best is None or rank > best[0]:
                         best = (rank, entry)
             if best is not None:
-                return host, self.tokens[best[1]]
+                return host, "Authorization: " + self.tokens[best[1]]
         self.log_blocked(f"{host}/{rest} (git port)")
         self.reply(
             403,
@@ -950,7 +956,7 @@ class ApiHandler(TokenHandler):
         host = path.lstrip("/").partition("/")[0].lower()
         api = self.apis.get(host)
         if api is not None and method in api[1]:
-            return host, api[0]
+            return host, "Authorization: " + api[0]
         self.log_blocked(f"{host} {method} (API port)")
         if api is None:
             self.reply(
@@ -1097,6 +1103,10 @@ def serve() -> None:
         CredentialHandler.token = Path(CREDENTIAL_FILE).read_text().strip()
         if not CredentialHandler.token:
             sys.exit("agbox: the agent's token is empty")
+        header = os.environ.get("AGBOX_CREDENTIAL_HEADER", "")
+        if header not in CREDENTIAL_HEADERS:
+            sys.exit("agbox: the agent's token has no known kind")
+        CredentialHandler.header = CREDENTIAL_HEADERS[header]
         CredentialHandler.host = host
         CredentialHandler.paths = tuple(
             os.environ.get("AGBOX_CREDENTIAL_PATHS", "").split()

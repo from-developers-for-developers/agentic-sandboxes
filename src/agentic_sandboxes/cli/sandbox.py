@@ -56,7 +56,7 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
     sandbox's from them: never shown or written as they are). A 1Password
     token counts by its reference, not read: reading asks for an approval
     each time, and a value changed in 1Password is the next start's."""
-    given: dict[str, str | None] = {"agent": _token(config, agent)}
+    given: dict[str, str | None] = {"agent": credentials.load(agent.name)}
     for entry in access.used(config):
         if entry.op is not None:
             given[f"auth.{entry.name}"] = f"{entry.op} {entry.op_user}"
@@ -204,15 +204,22 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     return compose
 
 
-def _token(config: cfg.Config, agent: Agent) -> str | None:
-    """The agent's stored token, with `agent.login: host`."""
-    if not config.login_on_host or agent.credential is None:
-        return None
+def _token(config: cfg.Config, agent: Agent) -> str:
+    """The agent's stored token, of a kind its API takes; the sandbox never
+    starts without one."""
+    if agent.credential is None:
+        raise AgboxError(f"{agent.title}'s login can't be kept on this machine")
     token = credentials.load(agent.name)
     if token is None:
         raise AgboxError(
-            f"`agent.login: host` needs {agent.title}'s token, and none is "
-            f"stored: {agent.credential.how_to_get}"
+            f"{agent.title} needs its token stored on this machine, and none "
+            f"is: {agent.credential.how_to_get}"
+        )
+    if agent.credential.kind_of(token) is None:
+        raise AgboxError(
+            f"{agent.title}'s stored token is not a "
+            f"{agent.credential.accepted()}; store one: "
+            f"{agent.credential.how_to_get}"
         )
     return token
 
@@ -497,7 +504,7 @@ LEGACY_DIR = ".agbox"
 
 def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     """Stop the folder's sandboxes and remove what agbox made for it, so the
-    next start builds afresh; with `everything`, the agents' homes (login,
+    next start builds afresh; with `everything`, the agents' homes (settings,
     history) and the approvals too, as at a first start."""
     docker.require_docker()
     project = generate.project_name(config)
@@ -539,7 +546,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         lines.append(f"{legacy}: agbox's old generated files, no longer used")
     if everything:
         lines += [
-            f"the agents' homes, with their login and history: {', '.join(volumes)}",
+            f"the agents' homes, with their settings and history: {', '.join(volumes)}",
             f"the approved settings ({approval.store(config)}): asked again",
             f"the sandbox's own clone(s) ({', '.join(clones)}), with their "
             "uncommitted work and the branches neither fetched nor pushed, and "

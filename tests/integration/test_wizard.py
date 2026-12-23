@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -18,7 +17,6 @@ from tests.helpers import SAIL_COMPOSE, ScriptedUI, public_key, touch
 ALL_STEPS = [
     "Git identity",
     "Agents",
-    "Login",
     "Base image",
     "Services",
     "Internet",
@@ -27,13 +25,6 @@ ALL_STEPS = [
     ".gitignore",
 ]
 KEY = sshkeys.parse_lines(public_key(b"k", "work@laptop"))[0]
-
-
-@pytest.fixture(autouse=True)
-def no_agent_cli() -> Iterator[None]:
-    """The agent's CLI is not on this machine, unless a test says so."""
-    with mock.patch.object(wizard, "_can_make_token", return_value=False):
-        yield
 
 
 @pytest.fixture
@@ -60,7 +51,6 @@ def test_the_proposals_take_one_answer(root: Path) -> None:
     assert answers.services == ["mysql"]
     assert ".env" in answers.hidden
     assert answers.gitignore
-    assert answers.agent_login == "sandbox"
     assert answers.git == []  # no remotes, no git step
 
 
@@ -87,7 +77,6 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
         "Claude (sandbox)",
         "bot@example.com",  # name, email
         None,  # agents
-        wizard.LOGIN_HOST,
         lambda options: len(options) - 2,  # base: custom
         "python:3.12-slim",
         wizard.WHOLE_NETWORK,
@@ -102,7 +91,6 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
     assert answers is not None
     wizard.write(root, answers)
     config = cfg.load(root)
-    assert config.login_on_host
     assert config.image == "python:3.12-slim"
     assert config.network == "sail"
     assert config.services == []
@@ -123,7 +111,7 @@ def test_custom_choices_end_up_in_agbox_yaml(root: Path) -> None:
 
 def test_declining_writes_nothing(root: Path) -> None:
     assert wizard.run(root, ScriptedUI(wizard.CANCEL)) is None
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 11, False)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 10, False)
     assert wizard.run(root, ui) is None
     assert not (root / cfg.CONFIG_NAME).exists()
 
@@ -135,7 +123,6 @@ def test_without_compose_or_git_fewer_steps(tmp_path: Path) -> None:
     assert answers is not None
     assert ui.steps == [
         "Agents",
-        "Login",
         "Base image",
         "Internet",
         "Hidden files",
@@ -152,13 +139,11 @@ def test_docker_checks_come_first(root: Path) -> None:
     assert shown[0] == "⚠ Docker is not running: start it"
 
 
-def test_keeping_the_login_here_is_proposed_when_the_cli_is_here(root: Path) -> None:
-    with mock.patch.object(wizard, "_can_make_token", return_value=True):
-        ui = ScriptedUI(None)
-        answers = wizard.run(root, ui)
-    assert answers is not None
-    assert answers.agent_login == "host"
-    assert "login      on this machine; the agent can't take it" in ui.summary
+def test_no_login_is_asked(root: Path) -> None:
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 13)
+    wizard.run(root, ui)
+    assert "Login" not in ui.steps
+    assert not any(line.startswith("login") for line in ui.summary)
 
 
 def test_ssh_offers_new_keys_agent_keys_and_key_files(
@@ -201,11 +186,11 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
         ),
     ):
         notes: list[str] = []
-        # identity, agents, login, base, services (how, which), internet;
+        # identity, agents, base, services (how, which), internet;
         # git: change one, origin, an SSH key, which, then use these
         ui = ScriptedUI(
             wizard.GO_THROUGH,
-            *[None] * 7,
+            *[None] * 6,
             wizard.CHANGE_ONE,
             None,
             wizard.SSH_KEY,
@@ -289,7 +274,7 @@ def test_no_git_access_is_one_answer(root: Path) -> None:
         ["git", "-C", str(root), "remote", "add", "o", "https://example.com/a/b"],
         check=True,
     )
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 7, wizard.NO_GIT, *[None] * 5)
+    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 6, wizard.NO_GIT, *[None] * 5)
     answers = wizard.run(root, ui)
     assert answers is not None
     assert "Git remotes" in ui.steps

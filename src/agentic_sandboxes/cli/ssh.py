@@ -20,7 +20,7 @@ How should SSH apps (the Claude desktop app) reach this folder's sandbox?
   1. {cfg.SSH_APP_LOGIN}: the app's own Claude login goes into the sandbox, where
      the agent can read it until it expires. Nothing extra to install.
   2. {cfg.SSH_GATEWAY}: agbox speaks SSH on this machine and swaps the app's login
-     for the placeholder; the sandbox uses your stored token (agent.login: host).
+     for the placeholder; the sandbox uses your stored token (agbox token set).
      Fetches paramiko and its libraries the first time (asks first)."""
 
 
@@ -34,11 +34,10 @@ def enable(config: cfg.Config, mode: str | None, interactive: bool) -> int:
         mode = _ask_mode()
     agent = sandbox.agent_for(config, None)
     if mode == cfg.SSH_GATEWAY:
-        if not config.login_on_host or agent.credential is None:
+        if agent.credential is None:
             raise AgboxError(
-                f"--{cfg.SSH_GATEWAY} keeps the app's login out of the sandbox, so "
-                "the sandbox needs yours: set `agent.login: host` in "
-                f"{cfg.CONFIG_NAME} (and `agbox token set`), then enable again"
+                f"--{cfg.SSH_GATEWAY} keeps the app's login out of the sandbox, "
+                f"which {agent.title} can't do without"
             )
         sshlibs.ensure(interactive)
     before = config.ssh

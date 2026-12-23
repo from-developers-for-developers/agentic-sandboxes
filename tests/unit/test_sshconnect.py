@@ -59,6 +59,9 @@ def docker(tmp_path: Path) -> Iterator[Docker]:
     with (
         mock.patch.object(sshconnect.sandbox, "prepare", return_value=compose) as p,
         mock.patch.object(sshconnect.sandbox, "drop_token") as d,
+        mock.patch.object(
+            sshconnect.sandbox, "_token", return_value="sk-ant-oat01-test"
+        ),
         mock.patch.object(sshconnect.sandbox, "_outdated", return_value=None) as o,
         mock.patch.object(sshconnect, "running") as r,
         mock.patch.object(sshconnect, "_ready", return_value=True) as ready,
@@ -317,10 +320,6 @@ def test_switching_modes_stops_the_sandbox(config: cfg.Config, tmp_path: Path) -
         stop.reset_mock()
         ssh.enable(cfg.find(config.root), cfg.SSH_APP_LOGIN, interactive=False)
         stop.assert_not_called()
-        edited = config.root / cfg.CONFIG_NAME
-        edited.write_text(
-            edited.read_text().replace("  login: sandbox", "  login: host")
-        )
         with mock.patch.object(ssh.sshlibs, "ensure"):
             ssh.enable(cfg.find(config.root), cfg.SSH_GATEWAY, interactive=False)
         stop.assert_called_once()
@@ -370,11 +369,6 @@ def test_the_gateway_s_libraries_are_checked_before_a_start(
     tmp_path: Path,
 ) -> None:
     root = project(tmp_path)
-    (root / cfg.CONFIG_NAME).write_text(
-        (root / cfg.CONFIG_NAME)
-        .read_text()
-        .replace("  login: sandbox", "  login: host")
-    )
     config = dataclasses.replace(cfg.find(root), ssh=cfg.SSH_GATEWAY)
     with (
         mock.patch.object(sshconnect.docker, "require_docker"),

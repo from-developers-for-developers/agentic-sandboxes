@@ -24,7 +24,7 @@ from agentic_sandboxes import cli, sshhost, sshlibs
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import AGENTS
 from agentic_sandboxes.cli import sshconnect
-from tests.helpers import edit_config, project
+from tests.helpers import project
 
 SRC = Path(__file__).resolve().parents[2] / "src"
 SESSION = SRC / "agentic_sandboxes" / "sandbox_ssh_session.py"
@@ -56,20 +56,10 @@ def test_enable_without_a_terminal_needs_the_mode(
     assert cfg.find(root).ssh is None
 
 
-def test_the_gateway_needs_the_login_on_this_machine(
-    tmp_path: Path, home: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    root = project(tmp_path)
-    assert agbox(root, "enable", "ssh", "--gateway") == 1
-    assert "agent.login: host" in capsys.readouterr().err
-    assert cfg.find(root).ssh is None
-
-
 def test_the_gateway_never_fetches_without_a_terminal(
     tmp_path: Path, home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = project(tmp_path)
-    edit_config(root, "  login: sandbox", "  login: host")
     with mock.patch.object(sshlibs, "install") as install:
         assert agbox(root, "enable", "ssh", "--gateway") == 1
     install.assert_not_called()
@@ -136,7 +126,6 @@ def gateway(tmp_path: Path, home: Path) -> Iterator[tuple[Path, str, dict[str, s
     checked; the environment ssh runs in."""
     pytest.importorskip("paramiko")
     root = project(tmp_path)
-    edit_config(root, "  login: sandbox", "  login: host")
     # The libraries as `agbox enable ssh --gateway` would have fetched them
     # (here, paramiko comes with the development environment).
     sshlibs.folder().mkdir(parents=True)

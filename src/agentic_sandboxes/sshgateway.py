@@ -7,7 +7,7 @@ ends the app's SSH connection here, so it sees what the app sends in the
 clear, and passes each session into the sandbox with `docker exec`, after a
 tokenswap.Swapper has replaced the app's own login with the agent's
 placeholder. The app's login never enters the sandbox; agbox's proxy there
-adds your stored token (`agent.login: host`).
+adds your stored token (`agbox token set`).
 
 Only sessions are served: a command, the SFTP server, or a shell (no
 terminal: use `agbox bash` for one). Port, agent and X11 forwarding are
@@ -53,7 +53,10 @@ def rules(agent: Agent) -> list[Rule]:
     credential = agent.credential
     if credential is None or not credential.token_prefix:
         return []
-    return [Rule(credential.token_prefix.encode(), credential.placeholder.encode())]
+    # Any of the kinds' placeholders would do: the proxy drops what the agent
+    # sends and adds the stored secret.
+    placeholder = credential.kinds[0].placeholder
+    return [Rule(credential.token_prefix.encode(), placeholder.encode())]
 
 
 def serve(config: Config, agent: Agent, container: str) -> int:

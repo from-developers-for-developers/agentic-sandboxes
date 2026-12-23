@@ -125,7 +125,7 @@ setting does:
 - Anything else Docker Compose can do (environment variables, extra mounts)
   goes under `compose:` in `agbox.local.yaml` (e.g. `compose: {services:
   {claude: …}}`), the file that also holds the user's own settings (`auth`,
-  `git`, `agent.login`).
+  `git`, `agent.mcp`).
 
 @PROPOSAL_FORMAT@
 
