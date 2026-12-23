@@ -105,7 +105,7 @@ def test_a_name_two_services_would_answer_is_refused(
 @pytest.mark.parametrize(
     ("entries", "message"),
     [
-        ("    - path: ./inside\n", "is, holds or is inside this project"),
+        ("    - path: ./inside\n", "is inside this project's repository"),
         # The folder holding this one (here also your home, in the tests).
         ("    - path: ..\n", "holds or is inside this project|far more than"),
         ("    - path: ../billing\n    - path: ../billing\n", "is, holds or is inside"),
@@ -122,6 +122,7 @@ def test_projects_that_aren_t_beside_the_others_are_refused(
     tmp_path: Path, entries: str, message: str
 ) -> None:
     root = project(tmp_path)
+    git(root, "init", "-q")
     (root / "inside").mkdir()
     repository(tmp_path, "billing")
     repository(tmp_path, "other")
@@ -162,6 +163,7 @@ def test_a_clone_belongs_to_its_folders_not_their_names(tmp_path: Path) -> None:
     """The name billing pointed at another folder starts a clone of its own,
     and two main folders of one name never share a prefix in billing."""
     root = project(tmp_path, "shop")
+    git(root, "init", "-q")
     repository(tmp_path, "billing")
     repository(tmp_path, "payments")
     first = workspace.clones(add(root, "    - path: ../billing\n"))[1]
@@ -177,12 +179,14 @@ def test_a_clone_belongs_to_its_folders_not_their_names(tmp_path: Path) -> None:
     other = tmp_path / "elsewhere"
     other.mkdir()
     twin = project(other, "shop")
+    git(twin, "init", "-q")
     third = workspace.clones(add(twin, f"    - path: {tmp_path / 'billing'}\n"))[1]
     assert third.namespace != first.namespace
 
 
 def test_one_clone_that_fails_to_fetch_leaves_the_others(tmp_path: Path) -> None:
     root = project(tmp_path, "shop")
+    git(root, "init", "-q")
     repository(tmp_path, "billing")
     config = add(root, "    - path: ../billing\n")
     tried: list[str | None] = []

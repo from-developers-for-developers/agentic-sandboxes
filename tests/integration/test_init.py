@@ -509,6 +509,7 @@ def _init(root: Path, how: str) -> None:
         with mock.patch("sys.stdout"):
             assert initialization.init(root, "claude") == 0
         return
+    _repository(root)
     if how == "start over":
         answers: list[object] = [1, None]  # start over; use the proposals
     elif (root / cfg.CONFIG_NAME).exists():
@@ -549,6 +550,7 @@ def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) 
 
     root = (tmp_path / "app").resolve()
     root.mkdir()
+    _repository(root)
     (root / cfg.OVERRIDE_NAME).write_text(RISKY_LOCAL)
     with (
         mock.patch("sys.stdin.isatty", return_value=True),
@@ -599,12 +601,19 @@ def test_approve_written_approves_exactly_what_is_on_disk(tmp_path: Path) -> Non
     assert (approval.store(config) / cfg.CONFIG_NAME).read_text() == text
 
 
+def _repository(root: Path) -> None:
+    """A repository already: init offers no `git init` there."""
+    if not (root / ".git").exists():
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+
+
 def _again(root: Path, *answers: object) -> ScriptedUI:
     """`agbox init` run again in a folder with settings, answering `answers`
     (the first: change some, start over or keep)."""
     from agentic_sandboxes import docker, tui
 
-    ui = ScriptedUI(*answers)
+    # The last: no `git init` (the folder is no repository).
+    ui = ScriptedUI(*answers, False)
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),

@@ -520,7 +520,8 @@ def compose_yaml(
 
     # The clone, at the folder's own path; this machine's folder is not
     # mounted at all. Added projects, each its own clone at its own path,
-    # under the same covers below.
+    # under the same covers below. A folder of repositories has no clone of
+    # its own: only its projects' (inside it) and its rules file are there.
     volumes: list[dict] = [
         {"type": "volume", "source": c.compose_key, "target": str(c.root)}
         for c in workspace.clones(config)

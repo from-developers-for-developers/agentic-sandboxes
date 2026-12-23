@@ -51,8 +51,19 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
         added = cfg.add_agent(root, agent.name)
         print(f"agbox: {'added ' + agent.name + ' to' if added else 'kept'} {file}")
     else:
-        written = cfg.create(root, agent.name)
+        from .. import wizard  # what a folder of repositories holds
+
+        found = [] if cfg.is_repository(root) else wizard.repositories(root)
+        written = cfg.create(
+            root, agent.name, projects=wizard.project_entries(root, found)
+        )
         print(f"agbox: created {cfg.CONFIG_NAME}")
+        if found:
+            print(
+                "agbox: a folder of repositories: "
+                f"{', '.join(found)} are its projects, each cloned at its own path; "
+                "the folder itself is not cloned"
+            )
     # Only what init wrote whole is approved: a kept file (the agent may have
     # changed it) is asked about at the next start, as any change is.
     state = _write_generated(root, written)
@@ -140,6 +151,11 @@ def _init_interactive(
         print("agbox: nothing was written")
         return 0
     written = wizard.write(root, answers, global_)
+    if not global_:
+        try:
+            _offer_git_init(ui, root, answers)
+        except (tui.AbortedError, KeyboardInterrupt):
+            ui.write()
     # Approved: what init wrote from what you chose or had approved; a kept
     # part nobody approved (the agent may have written it) is asked about at
     # the next start, as any change is.
@@ -210,6 +226,47 @@ def _init_interactive(
         f" {cfg.CONFIG_NAME} for the rest."
     )
     return 0
+
+
+def _offer_git_init(ui: tui.Terminal, root: Path, answers: wizard.Answers) -> None:
+    """A folder that is no repository, holds none and is in none: the
+    sandbox clones a repository, so offer to make it one and commit what is
+    here, never a file `hidden` matches."""
+    if (
+        shutil.which("git") is None
+        or cfg.is_repository(root)
+        or answers.kept.get("projects")
+        or workspace.git_repositories(root)
+        or subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            check=False,
+        ).returncode
+        == 0
+    ):
+        return
+    ui.write(f"   {root} is not a git repository; the sandbox works in a clone of one.")
+    ui.note(
+        "What `security.hidden` matches is never committed: those files go into "
+        ".gitignore first, and so does "
+        f"{cfg.settings_names(root)[1]}."
+    )
+    if not ui.confirm("Make it a repository (git init) and commit what is here?"):
+        ui.note(
+            "Before the first start: `git init` and commit here, with what "
+            "`security.hidden` matches kept out (.gitignore)."
+        )
+        return
+    try:
+        ignored = workspace.first_commit(
+            root, answers.hidden, [cfg.settings_names(root)[1]]
+        )
+    except AgboxError as error:
+        ui.note(f"⚠ {approval.shown(str(error))}")
+        return
+    if ignored:
+        ui.note(f"kept out, in .gitignore: {', '.join(ignored)}")
+    ui.done("made a git repository here and committed what it holds")
 
 
 # What to do with settings already there.

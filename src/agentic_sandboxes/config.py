@@ -24,6 +24,7 @@ import yaml
 
 from .agents import AGENTS
 from .errors import ConfigError
+from .hidden import match as hidden_match
 
 CONFIG_NAME = "agbox.yaml"
 OVERRIDE_NAME = "agbox.local.yaml"
@@ -215,6 +216,8 @@ sandbox:
   # agbox.yaml, if any, adds its hidden, replace and copy, and the auth and
   # git.access of its remotes; nothing else of it is used. Their compose
   # services the sandbox reaches as NAME-SERVICE, or by the names you give.
+  # Beside this folder when it is a repository; inside it (./billing) when
+  # it is a folder of repositories, which is then not cloned itself.
   # `agbox add-project PATH` adds one. E.g.:
   #   projects:
   #     - path: ../billing
@@ -452,6 +455,14 @@ class Config:
     @property
     def config_dir(self) -> Path:
         return self.settings or self.root
+
+    @property
+    def cloned(self) -> bool:
+        """Whether the sandbox clones this folder: always, but for a folder
+        of repositories (one that is not a repository itself and lists
+        projects), which holds the settings and is cloned project by project
+        (see is_repository)."""
+        return not self.projects or is_repository(self.root)
 
     @property
     def folders(self) -> list[Config]:
@@ -1094,6 +1105,8 @@ def load(
         local_name=local_name,
         projects=projects,
     )
+    if not config.cloned:
+        _folder_of_repositories(config, path)
     mounted = [folder.root for folder in config.folders]
     for folder in config.folders:
         folder.beside = [other for other in mounted if other != folder.root]
@@ -1149,11 +1162,31 @@ def _projects(
                 f"it holds {', '.join(PROJECT_KEYS)}"
             )
         folder = project_folder(entry["path"], root, at)
-        for other in roots:
+        main = roots[0]
+        if main in folder.parents and not is_repository(main):
+            # A folder of repositories: nothing of it is cloned, so a
+            # repository inside it is a project like any other; but not one
+            # its `hidden` covers.
+            rel = folder.relative_to(main).as_posix()
+            if hidden_match([], hidden, [rel])[1]:
+                raise ConfigError(
+                    f"{at}: {rel} is hidden from the agent (security.hidden); a "
+                    "hidden folder can't be a project"
+                )
+            others = roots[1:]
+        elif main in folder.parents:
+            raise ConfigError(
+                f"{at}: {folder} is inside this project's repository; a project "
+                "is added beside it, or in a folder of repositories that is not "
+                "one itself"
+            )
+        else:
+            others = roots
+        for other in others:
             if folder == other or other in folder.parents or folder in other.parents:
                 raise ConfigError(
                     f"{at}: {folder} is, holds or is inside "
-                    f"{'this project' if other == roots[0] else other}; a project "
+                    f"{'this project' if other == main else other}; a project "
                     "is added once, beside the others"
                 )
         roots.append(folder)
@@ -1178,6 +1211,32 @@ def _projects(
             taken[shown_as.lower()] = f"{name}'s `{service}`"
         found.append(Project(name, project_settings(folder, hidden), mapping))
     return found
+
+
+def is_repository(folder: Path) -> bool:
+    """Whether `folder` is a repository of its own: it has a `.git` (a
+    folder, or a file as a worktree's; a link counts too, and is refused
+    when it is cloned). The one test of whether the main folder is cloned
+    (Config.cloned) and of what `agbox init` finds."""
+    return os.path.lexists(folder / ".git")
+
+
+def _folder_of_repositories(config: Config, path: Path) -> None:
+    """A folder of repositories holds no clone: what would go into one is
+    refused rather than left out. Its `hidden` patterns apply in every
+    project, matched from each project's folder and from this one."""
+    if config.copy:
+        raise ConfigError(
+            f"{path}: `sandbox.copy` copies into this folder's clone, and a folder "
+            "of repositories has none: name the files in each project's own "
+            f"{CONFIG_NAME}"
+        )
+    if config.replace:
+        raise ConfigError(
+            f"{path}: `security.replace` shows stand-ins in this folder's clone, "
+            "and a folder of repositories has none: give it in each project's "
+            f"own {CONFIG_NAME}"
+        )
 
 
 def project_folder(text: str, root: Path, at: str) -> Path:

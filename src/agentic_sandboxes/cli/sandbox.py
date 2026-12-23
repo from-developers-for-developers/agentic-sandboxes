@@ -519,7 +519,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         found = docker.volumes_starting(f"{main}-")
         if found is None:
             # The projects listed now, at least.
-            found = [c.volume for c in workspace.clones(config)[1:]]
+            found = [c.volume for c in workspace.clones(config) if c.name]
             print(
                 "agbox: warning: Docker didn't list the volumes: the clone of a "
                 "project taken out since may be left",

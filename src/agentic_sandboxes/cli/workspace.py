@@ -205,9 +205,10 @@ def _ready(config: cfg.Config, agent: Agent | None = None) -> str:
     from .sandbox import agent_for  # sandbox imports this module
 
     image = generate.image_name(config, agent or agent_for(config, None))
-    if not docker.image_exists(image) or not docker.volume_exists(
-        workspace.volume_name(config)
-    ):
+    # The first clone: the main folder's, or a folder of repositories' first
+    # project's.
+    first = workspace.clones(config)[0]
+    if not docker.image_exists(image) or not docker.volume_exists(first.volume):
         raise AgboxError("the sandbox has no clone yet: start it once with `agbox`")
     return image
 

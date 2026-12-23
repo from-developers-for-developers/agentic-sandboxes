@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import detect, gitrepos, rules, sshkeys
+from . import detect, gitrepos, hidden, rules, sshkeys, workspace
 from .agents import AGENTS, Agent
 from .config import (
     CONFIG_NAME,
@@ -27,7 +27,9 @@ from .config import (
     GLOBAL_SCOPE,
     OVERRIDE_NAME,
     Config,
+    is_repository,
     mcp_auth_names,
+    project_name,
     settings_names,
 )
 from .docker import DEFAULT_IMAGE, Check
@@ -74,6 +76,8 @@ class Context:
     remotes: Sequence[gitrepos.Remote] = ()
     # Run again: the settings there are now, each step's proposal.
     current: Answers | None = None
+    # A folder of repositories: those it holds that become projects.
+    repositories: Sequence[str] = ()
 
 
 Step = Callable[[UI, int, int, "Answers", Context], None]
@@ -133,6 +137,9 @@ class Answers:
     gitignore: bool = False
     agent_login: str = "sandbox"
     rules: list[str] = field(default_factory=list)  # files that point to them
+    # A folder of repositories: the repositories inside that become
+    # projects (kept["projects"] lists them), by name.
+    repositories: list[str] = field(default_factory=list)
     git: list[GitChoice] = field(default_factory=list)
     # What agbox.yaml gets, once the keys are ready (a new key made, a key
     # file added to the agent): see cli/initialization.py.
@@ -161,7 +168,13 @@ class Answers:
         )
 
     def summary(self, uses_git: bool) -> list[str]:
-        lines = [
+        lines = []
+        if self.repositories:
+            lines.append(
+                f"projects   {', '.join(self.repositories)}: each its own clone; "
+                "this folder is not cloned"
+            )
+        lines += [
             f"agents     {', '.join(AGENTS[a].title for a in self.agents)}",
             f"base       {self.image or 'agbox default (' + DEFAULT_IMAGE + ')'}",
         ]
@@ -238,8 +251,16 @@ def run(
     agent.mcp and the `auth` entries its servers use, kept when starting
     over."""
     has_git = shutil.which("git") is not None
+    # A folder of repositories, set up for the first time: those it holds,
+    # asked about first; the folder's own git (none) is not used.
+    found = (
+        repositories(root)
+        if not global_ and current is None and not is_repository(root)
+        else []
+    )
     in_repo = (
         not global_
+        and not found
         and has_git
         and _git(root, "rev-parse", "--is-inside-work-tree") == "true"
     )
@@ -277,6 +298,17 @@ def run(
             ui.done(check.text)
         else:
             ui.note(f"⚠ {check.text}")
+    picked: list[str] = []
+    if found:
+        ui.write(
+            "   This folder is not a git repository, and holds these: each one you "
+            "keep\n"
+            "   is a project of the sandbox (`sandbox.projects`), cloned at its own "
+            "path.\n"
+            "   Nothing else of the folder goes in; it keeps the settings."
+        )
+        chosen = ui.checkbox(found, [True] * len(found), need_one=True)
+        picked = [found[i] for i in chosen]
     # Global: no folder to look at; agents are recognized by their home files.
     context = Context(
         root=Path.home() if global_ else root,
@@ -286,6 +318,7 @@ def run(
         ssh_agents=ssh_agents,
         remotes=remotes,
         current=current,
+        repositories=picked,
     )
     if current is not None:
         return _review(steps, ui, context, current, has_git)
@@ -367,10 +400,40 @@ def _review(
 
 
 def _answer(steps: Sequence[Step], ui: UI, context: Context) -> Answers:
-    answers = Answers(agents=[])
+    answers = Answers(agents=[], repositories=list(context.repositories))
+    if context.repositories:
+        answers.kept["projects"] = project_entries(context.root, context.repositories)
     for number, step in enumerate(steps, 1):
         step(ui, number, len(steps), answers, context)
     return answers
+
+
+def repositories(root: Path) -> list[str]:
+    """The repositories right inside a folder that is not one (see
+    workspace.git_repositories), less those the default `hidden` covers: a
+    hidden folder can't be a project."""
+    found = workspace.git_repositories(root)
+    return [name for name in found if not hidden.match([], DEFAULT_HIDDEN, [name])[1]]
+
+
+def project_entries(root: Path, names: Sequence[str]) -> list[dict[str, str]]:
+    """`sandbox.projects` for repositories inside the folder (`./NAME`), each
+    named after its folder; one whose name another has already gets a
+    number."""
+    entries: list[dict[str, str]] = []
+    taken: set[str] = set()
+    for name in names:
+        entry = {"path": f"./{name}"}
+        base = project_name(root / name)
+        given, number = base, 2
+        while given in taken:
+            suffix = f"-{number}"
+            given, number = base[: 32 - len(suffix)] + suffix, number + 1
+        if given != base:
+            entry["name"] = given
+        taken.add(given)
+        entries.append(entry)
+    return entries
 
 
 class _Proposals:
@@ -870,6 +933,22 @@ def _rules(ui: UI, number: int, total: int, answers: Answers, context: Context) 
         "secrets, asking before what is hard to undo). Yours to edit; read-only\n"
         "in the sandbox. Guidance only: the sandbox's limits hold without it.",
     )
+    if context.repositories:
+        # The folder's own instruction files are not in the sandbox: each
+        # repository gets the rules, pointed to from its own.
+        found = [
+            f"{name}/{target}"
+            for name in context.repositories
+            for target in rules.targets(context.root / name, answers.agents)
+        ]
+        if not found:
+            ui.note("None of the chosen agents reads an instruction file agbox knows.")
+            return
+        if ui.confirm(
+            f"Add it to each repository, pointed to from {', '.join(found)}?", True
+        ):
+            answers.rules = found
+        return
     targets = rules.targets(context.root, answers.agents)
     if not targets:
         ui.note("None of the chosen agents reads an instruction file agbox knows.")
@@ -1000,7 +1079,10 @@ def write(root: Path, answers: Answers, global_: bool = False) -> dict[str, str]
     if answers.gitignore:
         add_to_gitignore(root)
     if answers.rules:
-        rules.add(root, answers.agents)
+        folders = [root / name for name in answers.repositories] or [root]
+        for folder in folders:
+            if not folder.is_symlink():  # found as a folder; never through a link
+                rules.add(folder, answers.agents)
     return written
 
 

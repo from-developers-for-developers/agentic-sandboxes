@@ -41,7 +41,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import gitrepos, hidden
-from .config import Config, ConfigError, data_dir, replacements
+from .config import Config, ConfigError, data_dir, replacements, write_in_folder
 from .errors import AgboxError
 from .rules import RULES_NAME
 
@@ -160,10 +160,10 @@ class Clone:
 
 
 def clones(config: Config) -> list[Clone]:
-    """Every repository the sandbox clones: the main folder's, then each
-    added project's."""
+    """Every repository the sandbox clones: the main folder's (but for a
+    folder of repositories, Config.cloned), then each added project's."""
     return [
-        Clone.of(config),
+        *([Clone.of(config)] if config.cloned else []),
         *(Clone(config, p.config, p.name) for p in config.projects),
     ]
 
@@ -181,8 +181,9 @@ def transfer_dir(config: Config) -> Path:
 
 
 def ww_used(config: Config) -> bool:
-    """Whether the project runs ww: it commits ww's settings."""
-    return any((config.root / name).is_file() for name in WW_FILES)
+    """Whether the project runs ww: it commits ww's settings. A folder of
+    repositories commits nothing."""
+    return config.cloned and any((config.root / name).is_file() for name in WW_FILES)
 
 
 def ww_side(config: Config) -> str:
@@ -258,7 +259,15 @@ def check_repository(clone: Clone) -> None:
     if top is None:
         raise AgboxError(
             f"the sandbox works in a clone of a git repository, and {whose} is "
-            "not one: run `git init` there and commit, then start again"
+            "not one: run `git init` there and commit (keeping what "
+            "`security.hidden` matches out of it, in .gitignore), then start "
+            "again"
+            + (
+                ""
+                if clone.name or not git_repositories(config.root)
+                else "; or, for a folder of repositories, list them in "
+                "`sandbox.projects` (`agbox init` there proposes it)"
+            )
         )
     if Path(top).resolve() != config.root.resolve():
         raise AgboxError(
@@ -273,9 +282,107 @@ def check_repository(clone: Clone) -> None:
 
 
 def check_repositories(config: Config) -> None:
-    """check_repository() of every folder the sandbox clones."""
-    for clone in clones(config):
+    """check_repository() of every folder the sandbox clones: the main
+    folder, unless it is a folder of repositories (Config.cloned: then it
+    has projects, and none of it is cloned)."""
+    found = clones(config)
+    assert found, "a folder that is not cloned has projects"
+    for clone in found:
         check_repository(clone)
+
+
+def first_commit(root: Path, patterns: list[str], ignored: list[str]) -> list[str]:
+    """`git init` in `root` and a first commit of what it holds, never of a
+    file `patterns` (`security.hidden`) match: their paths, and `ignored`
+    (agbox.local.yaml), go into .gitignore first; one still listed after that
+    stops it before anything is added. Repositories inside are left out.
+    Returns the paths added to .gitignore."""
+    _checked(root, ["init", "-q"], "git init")
+    found = _untracked(root)
+    files, dirs = hidden.match(found, patterns)
+    lines = [
+        *(_ignore_line(f) for f in files),
+        *(_ignore_line(d) + "/" for d in dirs),
+        *(
+            _ignore_line(name)
+            for name in ignored
+            if _git(root, "check-ignore", "-q", name) is None
+        ),
+    ]
+    if lines:
+        gitignore = root / ".gitignore"
+        text = gitignore.read_text(encoding="utf-8") if gitignore.is_file() else ""
+        lead = "\n" if text and not text.endswith("\n") else ""
+        write_in_folder(
+            gitignore,
+            lead
+            + ("\n" if text else "")
+            + "# agbox: hidden from the agent, or yours alone\n"
+            + "".join(f"{line}\n" for line in lines),
+            append=True,
+        )
+    found = _untracked(root)
+    left = hidden.match(found, patterns)
+    if left[0] or left[1]:
+        raise AgboxError(
+            f"{', '.join([*left[0], *left[1]][:3])} in {root} would be committed, and "
+            "`security.hidden` matches it: nothing was committed; keep it out "
+            "(.gitignore), then commit yourself"
+        )
+    _checked(
+        root,
+        ["--literal-pathspecs", "add", "--pathspec-from-file=-", "--pathspec-file-nul"],
+        "git add",
+        "".join(f"{p}\0" for p in found),
+    )
+    _checked(root, ["commit", "-q", "-m", "First commit"], "git commit")
+    return [*files, *dirs]
+
+
+def _untracked(root: Path) -> list[str]:
+    """The files git would add, but for repositories inside ("name/")."""
+    return [
+        p
+        for p in _listed(root, ["ls-files", "-o", "--exclude-standard", "-z"])
+        if not p.endswith("/")
+    ]
+
+
+def _ignore_line(rel: str) -> str:
+    """A .gitignore line for exactly this path from the top."""
+    if "\n" in rel or "\r" in rel:
+        raise AgboxError(f"{rel!r}: a file name with a line break; commit yourself")
+    escaped = re.sub(r"([\\*?\[])", r"\\\1", rel)
+    if escaped.endswith(" "):
+        escaped = escaped[:-1] + "\\ "
+    return f"/{escaped}"
+
+
+def _checked(root: Path, args: list[str], what: str, stdin: str | None = None) -> None:
+    result = _run_git(root, args, stdin)
+    if result.returncode != 0:
+        raise AgboxError(
+            f"{what} in {root} failed: {result.stderr.strip() or result.returncode}"
+        )
+
+
+def git_repositories(folder: Path) -> list[str]:
+    """The repositories right inside `folder` (`NAME/.git`, a folder or a
+    worktree's file), by name, sorted: what a folder of repositories holds.
+    Hidden folders and links are left out; so is a `.git` that is a link."""
+    try:
+        entries = sorted(os.scandir(folder), key=lambda e: e.name)
+    except OSError:
+        return []
+    found = []
+    for entry in entries:
+        if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+            continue
+        dot_git = Path(entry.path) / ".git"
+        if dot_git.is_symlink() or not (dot_git.is_dir() or dot_git.is_file()):
+            continue
+        found.append(entry.name)
+    return found
 
 
 def start_of(clone: Clone, started_in: Path | None) -> Path:
@@ -345,7 +452,7 @@ def prepare_inbound(clone: Clone, start: Path, git: bool, files: bool) -> Inboun
         left_out = uncommitted(clone, start, inbound / UNCOMMITTED_PATCH)
     copied: list[str] = []
     if files:
-        copied = _copy_in(config, inbound / COPY_DIR)
+        copied = _copy_in(clone, inbound / COPY_DIR)
         _write(inbound / COPY_LIST, "".join(f"{entry}\n" for entry in copied))
     return Inbound(branch, sent, head, remotes, skipped, copied, left_out)
 
@@ -469,7 +576,7 @@ def covered(clone: Clone, start: Path) -> Covered:
     out itself)."""
     config = clone.folder
     _, head = checked_out(config, start)
-    files, dirs = hidden.match(tracked(config.root, head), config.hidden)
+    files, dirs = hidden_in(clone, tracked(config.root, head))
     replaced = replacements(config)
     return Covered(
         [config.root / f for f in files if config.root / f not in replaced],
@@ -533,7 +640,7 @@ def uncommitted(clone: Clone, start: Path, patch: Path) -> list[str]:
     candidates = sorted({*changed, *untracked})
     if not candidates:
         return left_out
-    hidden_files, hidden_dirs = hidden.match(candidates, config.hidden)
+    hidden_files, hidden_dirs = hidden_in(clone, candidates)
     replaced = {
         path.relative_to(config.root).as_posix().casefold()
         for path in replacements(config)
@@ -654,6 +761,43 @@ def _git_bytes(
     return result.stdout
 
 
+def _outer(clone: Clone) -> str | None:
+    """Where an added project is inside a folder of repositories, relative
+    to it ("api", "team/api"); None for any other clone."""
+    main = clone.sandbox.root
+    if clone.name is None or clone.sandbox.cloned or main not in clone.root.parents:
+        return None
+    return clone.root.relative_to(main).as_posix()
+
+
+def hidden_in(
+    clone: Clone, files: Iterable[str], folders: Iterable[str] = ()
+) -> tuple[list[str], list[str]]:
+    """hidden.match() of a clone's paths (relative to its folder) by its own
+    `hidden`, and, for a project inside a folder of repositories, by that
+    folder's `hidden` too, matched from there: `api/config/key.json` there
+    covers `config/key.json` in the clone of `api`."""
+    files, folders = list(files), list(folders)
+    found_files, found_dirs = hidden.match(files, clone.folder.hidden, folders)
+    outer = _outer(clone)
+    if outer is None:
+        return found_files, found_dirs
+    outer_files, outer_dirs = hidden.match(
+        [f"{outer}/{f}" for f in files],
+        clone.sandbox.hidden,
+        [outer, *(f"{outer}/{d}" for d in folders)],
+    )
+    for found in outer_dirs:
+        if not found.startswith(f"{outer}/"):
+            # Refused when the settings were read (config._projects).
+            raise ConfigError(f"{clone.root} is hidden from the agent; not cloning it")
+    prefix = len(outer) + 1
+    return (
+        sorted({*found_files, *(f[prefix:] for f in outer_files)}),
+        sorted({*found_dirs, *(d[prefix:] for d in outer_dirs)}),
+    )
+
+
 def mountpoints(config: Config, found: Covered) -> list[str]:
     """The paths the sandbox mounts over in the clone (hidden and replaced
     ones, the rules file), relative: Docker makes those it doesn't find there
@@ -669,11 +813,12 @@ def mountpoints(config: Config, found: Covered) -> list[str]:
     return sorted(p for p in found_paths if "\n" not in p)
 
 
-def _copy_in(config: Config, target: Path) -> list[str]:
+def _copy_in(clone: Clone, target: Path) -> list[str]:
     """Copy sandbox.copy's files and folders under `target`: regular files
     only (no links), nothing `hidden` matches, nothing `replace` shows a
     stand-in for. Only the entries are searched, never the whole folder.
     Returns the entries found."""
+    config = clone.folder
     if not config.copy:
         return []
     replaced = {
@@ -688,7 +833,7 @@ def _copy_in(config: Config, target: Path) -> list[str]:
             continue
         _no_link_on_the_way(config.root, source, entry)
         files, folders = _listing(config.root, source)
-        hidden_files, hidden_dirs = hidden.match(files, config.hidden, folders)
+        hidden_files, hidden_dirs = hidden_in(clone, files, folders)
         hiding = (set(hidden_files) | replaced, hidden_dirs)
         if _is_covered(Path(entry).as_posix(), *hiding):
             raise ConfigError(
