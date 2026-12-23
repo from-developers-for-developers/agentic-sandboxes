@@ -27,6 +27,3 @@ useradd -o -m -u "$uid" -g "$gid" -d @HOME@ -s /bin/bash agent
 useradd -r -U -M -d /nonexistent -s /bin/false agbox-proxy
 # The mounted folder is owned by another uid as far as git can tell.
 git config --system --add safe.directory '*'
-mkdir -p /etc/ssh
-ssh-keyscan -t rsa,ecdsa,ed25519 github.com gitlab.com bitbucket.org \
-  >> /etc/ssh/ssh_known_hosts 2>/dev/null || true

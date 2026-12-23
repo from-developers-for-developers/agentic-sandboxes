@@ -32,7 +32,6 @@ from . import (
     proposal,
     sandbox_fetch,
     sessionrequests,
-    sshagent,
     workspace,
 )
 from .agents import Agent, CredentialKind
@@ -47,14 +46,9 @@ from .config import (
 from .rules import RULES_NAME
 
 HOME = "/home/agent"
-# Private key files of `auth` entries, one per key number.
-SSH_KEYS_TARGET = "/run/agbox/ssh_keys"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "9"
+IMAGE_FORMAT = "10"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
-SSH_AGENT_PY = (Path(__file__).with_name("sandbox_ssh_agent.py")).read_text(
-    encoding="utf-8"
-)
 FETCH_PY = (Path(__file__).with_name("sandbox_fetch.py")).read_text(encoding="utf-8")
 # agbox's own skills, mounted read-only here; the entrypoint copies them where
 # the agent reads skills.
@@ -100,9 +94,8 @@ MEMORY_SHARE = 0.75
 START_CAPABILITIES = ("SETUID", "SETGID", "SETPCAP")
 # The firewall (iptables: NET_RAW for its legacy variant).
 FIREWALL_CAPABILITIES = ("NET_ADMIN", "NET_RAW")
-# The session socket's relay (agbox-fetch), the proxy's and the ssh-agent
-# filter's folders, and the filter's reading of a socket owned by the host
-# user.
+# The session socket's relay (agbox-fetch) and the proxy's folders, and the
+# relay's reading of a socket owned by the host user.
 FILE_CAPABILITIES = ("CHOWN", "DAC_OVERRIDE")
 # What tells the agent's CLI which terminal it runs in (Shift+Enter, colours):
 # passed on from this machine when set. None of them holds a secret.
@@ -122,9 +115,6 @@ def _asset(name: str) -> str:
     text = (files("agentic_sandboxes") / "assets" / name).read_text(encoding="utf-8")
     return (
         text.replace("@HEADER@", HEADER)
-        .replace("@SSH_KEYS_TARGET@", SSH_KEYS_TARGET)
-        .replace("@SSH_AGENT_SOCKET@", sshagent.SOCKET_TARGET)
-        .replace("@SSH_AGENT_UPSTREAM@", sshagent.UPSTREAM_TARGET)
         .replace("@REQUESTS_UPSTREAM@", sessionrequests.TARGET)
         .replace("@REQUESTS_SOCKET@", sandbox_fetch.SOCKET)
         .replace("@HOME@", HOME)
@@ -213,7 +203,6 @@ def write_all(
     _write(state / "setup.sh", SETUP_SH)
     _write(state / "entrypoint.sh", ENTRYPOINT_SH)
     _write(state / "proxy.py", PROXY_PY)
-    _write(state / "ssh_agent.py", SSH_AGENT_PY)
     _write(state / "fetch.py", FETCH_PY)
     _write(state / "ssh_session.py", SSH_SESSION_PY)
     _write(state / "workspace.sh", WORKSPACE_SH)
@@ -332,10 +321,9 @@ def dockerfile(
         "RUN sh /tmp/agbox-setup.sh && rm /tmp/agbox-setup.sh",
         "COPY entrypoint.sh /usr/local/bin/agbox-entrypoint",
         "COPY proxy.py /usr/local/bin/agbox-proxy",
-        "COPY ssh_agent.py /usr/local/bin/agbox-ssh-agent",
         "COPY fetch.py /usr/local/bin/agbox-fetch",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
-        "/usr/local/bin/agbox-ssh-agent /usr/local/bin/agbox-fetch",
+        "/usr/local/bin/agbox-fetch",
         "",
         f"# {agent.title}",
         "RUN set -e; " + " && ".join(agent.install),
@@ -377,7 +365,7 @@ def dockerfile(
         "CMD " + json.dumps(agent.command),
     ]
     body = "\n".join(lines) + "\n"
-    recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + SSH_AGENT_PY + FETCH_PY
+    recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + FETCH_PY
     if config.ssh:
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
@@ -582,28 +570,6 @@ def compose_yaml(
                 "read_only": True,
             }
         )
-    ssh_keys = git.ssh_keys if git is not None else []
-    for number, key in enumerate(ssh_keys, 1):
-        if key.private_file is not None:
-            volumes.append(
-                {
-                    "type": "bind",
-                    "source": str(key.private_file),
-                    "target": f"{SSH_KEYS_TARGET}/{number}",
-                    "read_only": True,
-                }
-            )
-    agent_socket = git.agent_socket if git is not None else None
-    if agent_socket is not None:
-        # Not read-only: connecting to a socket writes to it. Only root can
-        # enter its folder in the sandbox (see entrypoint.sh).
-        volumes.append(
-            {
-                "type": "bind",
-                "source": str(agent_socket),
-                "target": sshagent.UPSTREAM_TARGET,
-            }
-        )
     if agent.skills_dir:
         volumes.append(
             {
@@ -725,8 +691,6 @@ def compose_yaml(
         environment["AGBOX_GIT_REWRITES"] = "\n".join(
             f"{target} {prefix}" for target, prefix in git.rewrites
         )
-    if git is not None and git.known_hosts:
-        environment["AGBOX_SSH_KNOWN_HOSTS"] = "\n".join(git.known_hosts)
     if git is not None and git.tokens:
         # The proxy's git port passes these repositories' requests only.
         environment["AGBOX_GIT_REPOS"] = " ".join(r.text for r in git.tokens)
@@ -753,22 +717,6 @@ def compose_yaml(
                 "target": API_TOKENS_TARGET,
                 "read_only": True,
             }
-        )
-    if ssh_keys:
-        # Each key by number: a public key (signed with through your agent)
-        # or a private key file (mounted above).
-        environment["AGBOX_SSH_KEYS"] = "\n".join(
-            f"{n} public {k.public}" if k.public else f"{n} file"
-            for n, k in enumerate(ssh_keys, 1)
-        )
-    if git is not None and git.hosts:
-        environment["AGBOX_SSH_HOSTS"] = "\n".join(
-            f"{h.alias} {h.hostname} {h.user} {h.port} {h.key}" for h in git.hosts
-        )
-    if agent_socket is not None:
-        environment["SSH_AUTH_SOCK"] = sshagent.SOCKET_TARGET
-        environment["AGBOX_SSH_AGENT_KEYS"] = " ".join(
-            k.fingerprint for k in ssh_keys if k.fingerprint
         )
     service = {
         "build": {
@@ -857,21 +805,6 @@ def terminal_environment() -> dict[str, str]:
     return {
         name: os.environ[name] for name in TERMINAL_VARIABLES if os.environ.get(name)
     }
-
-
-def warnings(config: Config, git: access.Setup | None = None) -> list[str]:
-    """Settings that work but expose more than they should."""
-    found = []
-    for key in git.ssh_keys if git is not None else []:
-        if key.private_file is not None:
-            found.append(
-                f"auth: `{key.auth}` is a private key file ({key.private_file}), "
-                "copied into the sandbox, where the agent can read it; a key kept "
-                "in your SSH agent (its .pub file in auth) stays out"
-            )
-    if git is not None:
-        found += git.warnings
-    return found
 
 
 def commit_identity(config: Config) -> dict[str, str]:

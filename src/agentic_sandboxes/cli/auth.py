@@ -2,8 +2,7 @@
 """`agbox auth`: the credentials of `auth:` in agbox.yaml (and your global
 settings), as they are on this machine.
 
-  agbox auth                each entry: which SSH agent holds its key, or
-                            whether its token is stored
+  agbox auth                each entry: whether its token is stored
   agbox auth set NAME       store a `token: stored` entry's token
   agbox auth clear NAME     remove it
   agbox auth 1password [set|clear]
@@ -18,7 +17,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import auth, credentials, gitrepos, onepassword, sshkeys
+from .. import auth, credentials, gitrepos, onepassword
 from .. import config as cfg
 from ..errors import AgboxError
 
@@ -40,11 +39,6 @@ def command(words: list[str], start: Path) -> int:
     if entry is None:
         raise AgboxError(
             f"`{names[0]}` is not in auth ({', '.join(config.auth) or 'none'})"
-        )
-    if not entry.token:
-        raise AgboxError(
-            f"`{entry.name}` is an SSH key: its secret stays in your SSH agent; "
-            "nothing to store"
         )
     if entry.op is not None:
         raise AgboxError(
@@ -131,37 +125,19 @@ def _status(config: cfg.Config) -> int:
         a.auth for hosts in config.mcp_auth.values() for a in hosts.values()
     }
     code = 0
-    agents = [
-        (a, {k.fingerprint for k in sshkeys.agent_keys(a)}) for a in sshkeys.agents()
-    ]
     for name, entry in config.auth.items():
         note = "" if name in used else "; neither git.access nor an MCP server uses it"
         if entry.op is not None:
             # Not read here: that would ask 1Password for it.
             print(f"agbox: {name}: token, read from 1Password ({entry.op}){note}")
             continue
-        if entry.token:
-            stored = auth.token(entry) is not None
-            code = code if stored else 1
-            print(
-                f"agbox: {name}: token, "
-                + ("stored" if stored else f"not stored (`agbox auth set {name}`)")
-                + note
-            )
-            continue
-        try:
-            key = auth.ssh_key(entry, config)
-        except AgboxError as error:
-            print(f"agbox: {name}: SSH key: {error}")
-            code = 1
-            continue
-        if key.private_file is not None:
-            where = f"key file {key.private_file}, copied into the sandbox"
-        else:
-            holders = [a.name for a, prints in agents if key.fingerprint in prints]
-            where = f"in {', '.join(holders)}" if holders else "in no SSH agent"
-            code = code if holders else 1
-        print(f"agbox: {name}: SSH key, {where}{note}")
+        stored = auth.token(entry) is not None
+        code = code if stored else 1
+        print(
+            f"agbox: {name}: token, "
+            + ("stored" if stored else f"not stored (`agbox auth set {name}`)")
+            + note
+        )
     if any(entry.op is not None for entry in config.auth.values()):
         print(f"agbox: {_read_through()}")
     return code

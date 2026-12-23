@@ -5,8 +5,6 @@ from __future__ import annotations
 
 import difflib
 import getpass
-import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -20,9 +18,7 @@ from .. import (
     docker,
     generate,
     gitrepos,
-    onepassword,
     outbound,
-    sshkeys,
     workspace,
 )
 from .. import config as cfg
@@ -148,7 +144,7 @@ def _init_interactive(
             # Nothing picked to change: the migrated file is still written.
             answers = current
         if answers is not None:
-            _set_up_git(ui, answers, root.name)
+            _set_up_git(answers)
             if current is not None and not _confirm_changes(
                 ui, root, wizard.texts(answers, global_)
             ):
@@ -368,174 +364,16 @@ def _confirm_changes(
     return ui.confirm("Write these changes?", True)
 
 
-def _set_up_git(ui: tui.Terminal, answers: wizard.Answers, name: str) -> None:
-    """`auth` and `git.access` from the git step's choices, each SSH key made
-    ready in its agent first (a new one made, a key file added)."""
+def _set_up_git(answers: wizard.Answers) -> None:
+    """`auth` and `git.access` from the git step's choices: a stored token
+    per remote that gets one."""
     from .. import wizard
 
-    made: dict[wizard.SshChoice, str | None] = {}  # each key set up once
     for choice in answers.git:
-        remote = choice.remote.name
         if choice.token:
             auth_name = wizard.token_name(choice.remote)
             answers.auth[auth_name] = {"token": cfg.TOKEN_STORED}
-            answers.access[remote] = auth_name
-            continue
-        assert choice.ssh is not None
-        if choice.ssh not in made:
-            key = _set_up_ssh(ui, choice.ssh, name)
-            made[choice.ssh] = None
-            if key is not None:
-                same = next(
-                    (n for n, e in answers.auth.items() if e.get("ssh") == key.line),
-                    None,
-                )
-                made[choice.ssh] = same or _auth_name(key, answers.auth)
-                answers.auth[made[choice.ssh] or ""] = {"ssh": key.line}
-        if made[choice.ssh] is not None:
-            answers.access[remote] = made[choice.ssh] or ""
-
-
-def _auth_name(key: sshkeys.PublicKey, taken: dict[str, dict[str, str]]) -> str:
-    """An `auth` name for a key: its comment, made a name, unused."""
-    base = re.sub(r"[^A-Za-z0-9_-]+", "-", key.comment.split("@")[0]).strip("-")
-    base = base or "ssh-key"
-    name, number = base, 2
-    while name in taken:
-        name, number = f"{base}-{number}", number + 1
-    return name
-
-
-def _set_up_ssh(
-    ui: tui.Terminal, choice: wizard.SshChoice, name: str
-) -> sshkeys.PublicKey | None:
-    """Make the chosen key ready in its SSH agent: a new one made, a key
-    file added. A failure leaves this key out and says so."""
-    agent = choice.agent
-    try:
-        if choice.key is not None:
-            key = choice.key
-            if choice.key_file is not None and not sshkeys.add_to_agent(
-                choice.key_file, agent
-            ):
-                raise AgboxError(f"ssh-add could not add {choice.key_file}")
-        elif choice.new_file is None:
-            title = f"agbox: {name}" + (
-                f" ({choice.for_remote})" if choice.for_remote else ""
-            )
-            vault = _choose_vault(ui)
-            key, where = sshkeys.create_in_onepassword(
-                title, vault.id if vault else None
-            )
-            ui.done(
-                f"made a new SSH key in 1Password, in the vault {where}"
-                if where
-                else "made a new SSH key in 1Password (your default vault)"
-            )
-            _check_served(ui, agent, key, where or (vault.name if vault else ""))
-        else:
-            path = choice.new_file
-            ui.write(f"   Making {path}; a passphrase is asked for (recommended).")
-            key = sshkeys.create_file(path, f"agbox {name}")
-            try:
-                added = sshkeys.add_to_agent(path, agent)
-            except KeyboardInterrupt:
-                ui.note(f"stopped; the new key {path} is kept, nothing else written")
-                raise
-            if not added:
-                raise AgboxError(f"made {path}, but ssh-add could not add it")
-            ui.done(f"made {path} and added it to your SSH agent")
-    except AgboxError as error:
-        ui.note(f"⚠ {error}; agbox.yaml gets no SSH key for it (add one to auth later)")
-        return None
-    if choice.key is None:
-        ui.write(
-            "   Its public key; add it on the host as a deploy key"
-            + (f" of {choice.for_remote}" if choice.for_remote else "")
-            + ", with write access:"
-        )
-        ui.write(f"   {ui.accent(key.line)} {key.comment}".rstrip())
-    return key
-
-
-def _choose_vault(ui: tui.Terminal) -> onepassword.Vault | None:
-    """The vault a new SSH key goes to, those 1Password's SSH agent serves
-    marked, the first of them proposed; None (your default vault) when
-    1Password doesn't list them."""
-    vaults = onepassword.vaults()
-    if not vaults:
-        ui.note("1Password didn't list your vaults; the key goes to your default vault")
-        return None
-    toml = sshkeys.agent_toml()
-    served = [toml.serves(vault) for vault in vaults]
-    try:
-        readable = onepassword.service_account_vaults() or set()
-    except AgboxError as error:
-        ui.note(f"⚠ {error}; whether it can read the new key is not checked")
-        readable = set()
-    labels = []
-    for vault, serves in zip(vaults, served, strict=True):
-        marks = ["1Password's SSH agent serves it"] if serves else []
-        if vault.id in readable:
-            marks.append("agbox's service account reads it")
-        labels.append("  ".join([vault.name, "; ".join(marks)]).rstrip())
-    default = next((i for i, serves in enumerate(served) if serves), None)
-    if default is None:
-        default = next(
-            (i for i, vault in enumerate(vaults) if sshkeys.is_built_in(vault)), 0
-        )
-    ui.write("   Which 1Password vault gets the new key?")
-    if toml.problem:
-        ui.note(
-            f"{toml.path} {toml.problem}: which vaults 1Password's SSH agent "
-            "serves is checked once the key is made"
-        )
-    elif toml.partial:
-        ui.note(
-            f"{toml.path} also lists single keys or whole accounts; only the "
-            "vaults it lists whole are marked"
-        )
-    chosen = vaults[ui.select(labels, default)]
-    if chosen.id in readable:
-        ui.note(
-            f"⚠ the 1Password service account agbox reads op:// tokens with can "
-            f"read the vault {chosen.name}, so it could read the new private "
-            "key: a vault it can't read is safer"
-        )
-    return chosen
-
-
-def _check_served(
-    ui: tui.Terminal, agent: sshkeys.Agent, key: sshkeys.PublicKey, vault: str
-) -> None:
-    """Say whether 1Password's SSH agent serves the new key, which a start
-    needs, and if not, what to add to its agent.toml (never written here)."""
-    ui.write("   Checking that 1Password's SSH agent serves it…")
-    served = sshkeys.serves_key(agent, key.fingerprint)
-    if served:
-        ui.done("1Password's SSH agent serves it")
-        return
-    toml = sshkeys.agent_toml()
-    ui.note(
-        (
-            "⚠ 1Password's SSH agent doesn't serve the new key"
-            if served is False
-            else "⚠ 1Password's SSH agent listed no keys (is 1Password locked?), "
-            "so agbox couldn't check that it serves the new key"
-        )
-        + f"; a start needs it to. 1Password serves only the vaults {toml.path} "
-        "lists (with no such file, the Private/Personal vault). Add:"
-    )
-    # json.dumps writes a TOML basic string (quotes, backslashes and control
-    # characters escaped), but for DEL, which TOML wants escaped too.
-    quoted = json.dumps(vault or "VAULT", ensure_ascii=False).replace("\x7f", "\\u007f")
-    ui.write("   [[ssh-keys]]")
-    ui.write(f"   vault = {quoted}")
-    ui.note(
-        "Once agent.toml lists any [[ssh-keys]], 1Password serves only what it "
-        "lists: to keep the keys of your Private/Personal vault served, list "
-        "that vault too. agbox never changes agent.toml."
-    )
+            answers.access[choice.remote.name] = auth_name
 
 
 def _offer_tokens(ui: tui.Terminal, answers: wizard.Answers, root: Path | None) -> None:

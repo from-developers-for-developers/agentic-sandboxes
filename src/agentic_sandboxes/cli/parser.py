@@ -109,8 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         (
             "auth",
-            "the credentials of auth: in your settings: which SSH agent holds each "
-            "key, whether each token is stored; `set NAME` stores a token; "
+            "the tokens of auth: in your settings: whether each is stored; "
+            "`set NAME` stores one; "
             "`1password set` a 1Password service account to read op:// with",
         ),
         (

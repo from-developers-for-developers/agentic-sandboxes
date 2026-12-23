@@ -80,9 +80,10 @@ is proposed and applied.
    agbox: name the ones the project needs, never try to get around it. A
    stand-in with local values (`security.replace`) is the usual answer.
 7. **Git remotes.** `git remote -v`, then one `git ls-remote --heads
-   <remote>` per remote (with a timeout): read-only, never push. An SSH
-   remote needs port 22 to its host and the host on the outbound list; an
-   HTTPS one needs port 443. Name what is missing (domain, key, agent).
+   <remote>` per remote (with a timeout): read-only, never push. Every
+   remote goes over HTTPS, an SSH one too (agbox rewrites it), and needs its
+   host on the outbound list; a private one needs a token in `git.access`.
+   Name what is missing (domain, token).
 8. **Scripts that assume the host**: `docker`, `docker compose exec`, `sudo`,
    absolute paths of the user's machine, `~`. They need a branch on `AGBOX=1`.
 9. **How the work is actually done.** Read the scripts and workflows that

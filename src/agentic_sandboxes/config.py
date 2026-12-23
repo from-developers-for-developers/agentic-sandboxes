@@ -108,19 +108,22 @@ RENAMED = {
         "machine (`agbox token set`); remove it"
     ),
     "ssh_key": (
-        "`ssh_key` is now an `auth` entry that `git.access` uses: write\n"
-        "  auth:\n    deploy:\n      ssh: {value}\n"
-        "  git:\n    access:\n      origin: deploy"
+        "`ssh_key` is gone: the sandbox reaches every remote over HTTPS, with a "
+        "token kept on this machine. Remove it and write\n"
+        "  auth:\n    deploy:\n      token: stored\n"
+        "  git:\n    access:\n      origin: deploy\n"
+        "(`agbox auth set deploy` stores the token)"
     ),
     "ssh_agent": (
-        "`ssh_agent` is now an `auth` entry that `git.access` uses: write\n"
-        "  auth:\n    deploy:\n      ssh: {value}\n"
+        "`ssh_agent` is gone: the sandbox reaches every remote over HTTPS, with "
+        "a token kept on this machine. Remove it and write\n"
+        "  auth:\n    deploy:\n      token: stored\n"
         "  git:\n    access:\n      origin: deploy\n"
-        "(the public key line or .pub file; agbox finds the SSH agent that holds it)"
+        "(`agbox auth set deploy` stores the token)"
     ),
     "ssh_agent_socket": (
-        "`ssh_agent_socket` is gone: agbox finds the SSH agent that holds your key "
-        "by itself; remove it"
+        "`ssh_agent_socket` is gone: the sandbox reaches every remote over "
+        "HTTPS, with a token of `auth`; remove it"
     ),
     "git_identity": (
         "`git_identity` is now `identity` under `git`: write\n"
@@ -301,27 +304,25 @@ GLOBAL_NOTE = """\
 """
 
 PERSONAL = """\
-# Credentials the sandbox may use, each under a name of your choice; their
-# secrets stay on this machine:
-#   ssh: a key from your SSH agent: its .pub file or `ssh-ed25519 AAAA…` line.
-#        agbox finds the agent that holds it; the private key never enters.
+# Tokens the sandbox may use, each under a name of your choice; they stay on
+# this machine, and agbox's proxy adds them (the agent never holds one):
 #   token: stored  a token in your Keychain (else ~/.config/agbox); agbox asks
 #        for it at the first start, or `agbox auth set NAME`.
 #   token: "op://vault/item/field"  a token read from 1Password at each
 #        start (with `user: NAME` when the field holds the token alone).
-# Best: a key or token for these repositories only. E.g.:
+# Best: a token for these repositories only. E.g.:
 #   auth:
 #     deploy:
-#       ssh: ~/.ssh/app_deploy.pub
+#       token: stored
 auth:{auth}
 
 git:
   # The name and email on the agent's commits. Empty: yours, from git here.
   identity:{identity}
-  # Which credential each git remote uses, by the remote's name (an added
-  # project's as PROJECT:REMOTE); no other remote gets one. Each one's URL
-  # is kept when you approve, and a changed one asks again. An SSH key can
-  # sign for any host the sandbox reaches, so give it a key of its own. E.g.:
+  # Which token each git remote uses, by the remote's name (an added
+  # project's as PROJECT:REMOTE); no other remote gets one. Every remote is
+  # reached over HTTPS, an SSH one too. Each one's URL is kept when you
+  # approve, and a changed one asks again. E.g.:
   #   access:
   #     origin: deploy
   access:{access}
@@ -385,7 +386,8 @@ agent:
 
 @dataclass(frozen=True)
 class Auth:
-    """One `auth` entry: where a credential comes from, never its secret."""
+    """One `auth` entry: where a token comes from, never its secret
+    (`token: stored`, or in 1Password)."""
 
     name: str
     # Where its token is stored (`auth_token_name`): GLOBAL_SCOPE for your
@@ -393,9 +395,6 @@ class Auth:
     scope: str
     # Relative paths resolve from here (the settings file's folder).
     base: Path
-    ssh: str | None = None  # a public key line, a .pub file or a private key file
-    agent: str | None = None  # the SSH agent's socket, rarely needed
-    token: bool = False  # `token:`, stored or in 1Password
     # `token: "op://…"`: where 1Password holds it, and `user:` with it (a
     # text or another reference), when the field holds the token alone.
     op: str | None = None
@@ -415,11 +414,7 @@ class Auth:
         if self.op is not None:
             user = {"user": self.op_user} if self.op_user else {}
             return {"token": self.op, **user}
-        if self.token:
-            return {"token": TOKEN_STORED}
-        if self.agent:
-            return {"ssh": {"key": self.ssh, "agent": self.agent}}
-        return {"ssh": self.ssh}
+        return {"token": TOKEN_STORED}
 
 
 @dataclass(frozen=True)
@@ -1065,9 +1060,7 @@ def load(
         raise ConfigError(f"{path}: expected a mapping of settings")
     for old, hint in RENAMED.items():
         if old in data:
-            value = data[old]
-            shown = value[0] if isinstance(value, list) and value else value
-            raise ConfigError(f"{path}: {hint.format(value=shown or '~/.ssh/KEY.pub')}")
+            raise ConfigError(f"{path}: {hint}")
     moved = [key for key in data if key in MOVED]
     if moved:
         raise ConfigError(f"{path}: {_moved_hint(moved, data)}")
@@ -2149,10 +2142,6 @@ def _mcp_auth(
                     f"{where}: uses `{name}`, which `auth` doesn't name "
                     f"({', '.join(auth) or 'none'})"
                 )
-            if not auth[name].token:
-                raise ConfigError(
-                    f"{where}: `{name}` is an SSH key; a server needs a `token:` entry"
-                )
             access = ApiAccess(host, name, send)
             if hosts.setdefault(host, access) != access:
                 raise ConfigError(
@@ -2417,7 +2406,7 @@ def _token_entry(
                 f"{where}: `user` goes with a 1Password token; a stored one "
                 f"holds its user name (`agbox auth set {name}`)"
             )
-        return Auth(name, scope, base, token=True)
+        return Auth(name, scope, base)
     if not onepassword.is_reference(token):
         raise ConfigError(
             f"{where}: token: `{TOKEN_STORED}` (kept on this machine: `agbox "
@@ -2434,7 +2423,7 @@ def _token_entry(
             f"{where}: user: a user name or email, or a 1Password secret "
             'reference ("op://vault/item/username")'
         )
-    return Auth(name, scope, base, token=True, op=token, op_user=user)
+    return Auth(name, scope, base, op=token, op_user=user)
 
 
 def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str, Auth]:
@@ -2448,34 +2437,26 @@ def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str,
         where = f"{path}: auth: `{name}`"
         if not isinstance(name, str) or not AUTH_NAME.fullmatch(name):
             raise ConfigError(f"{where}: a name is letters, digits, `-` and `_`")
+        if isinstance(entry, dict) and "ssh" in entry:
+            from .gitrepos import HOW_TO_GET
+
+            raise ConfigError(
+                f"{where}: `ssh:` is gone: the sandbox reaches every remote over "
+                "HTTPS, an SSH one too, with a token agbox's proxy adds. Make a "
+                f"token for the repository ({HOW_TO_GET}), then write "
+                f"`token: {TOKEN_STORED}` in place of `ssh:` and store it: `agbox "
+                f"auth set {name}` (documentation/git-and-credentials.md)"
+            )
         if (
             not isinstance(entry, dict)
-            or len({"ssh", "token"} & set(entry)) != 1
-            or not (set(entry) <= {"ssh", "token", "user"})
+            or "token" not in entry
+            or not (set(entry) <= {"token", "user"})
         ):
             raise ConfigError(
-                f"{where}: give exactly one of `ssh: <public key or .pub file>` "
-                f'or `token: {TOKEN_STORED}` (or `token: "op://vault/item/field"`)'
+                f'{where}: give `token: {TOKEN_STORED}` (or `token: "op://vault/'
+                'item/field"`)'
             )
-        if "token" in entry:
-            found[name] = _token_entry(entry, name, scope, base, where)
-            continue
-        ssh = entry["ssh"]
-        if isinstance(ssh, dict):  # the long form: {key: …, agent: …}
-            extra = sorted(set(ssh) - {"key", "agent"})
-            if extra or not isinstance(ssh.get("key"), str) or not ssh["key"]:
-                raise ConfigError(
-                    f"{where}: ssh: `key` (a public key or file) and, if needed, "
-                    "`agent` (your SSH agent's socket)"
-                )
-            agent = ssh.get("agent")
-            if agent is not None and not isinstance(agent, str):
-                raise ConfigError(f"{where}: ssh.agent must be a socket's path")
-            found[name] = Auth(name, scope, base, ssh=ssh["key"], agent=agent)
-        elif isinstance(ssh, str) and ssh.strip():
-            found[name] = Auth(name, scope, base, ssh=ssh.strip())
-        else:
-            raise ConfigError(f"{where}: ssh: a public key or a key file")
+        found[name] = _token_entry(entry, name, scope, base, where)
     return found
 
 

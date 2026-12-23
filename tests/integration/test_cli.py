@@ -255,14 +255,14 @@ def test_an_auth_token_is_set_shown_and_cleared(
         assert "`nope` is not in auth (bb)" in capsys.readouterr().err
 
 
-def test_an_ssh_key_has_nothing_to_set(
+def test_an_ssh_key_is_refused_with_how_to_make_a_token(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from tests.helpers import public_key
 
     _auth(root, f"  deploy:\n    ssh: {public_key(b'k')}\n")
     assert agbox(root, "auth", "set", "deploy") == 1
-    assert "its secret stays in your SSH agent" in capsys.readouterr().err
+    assert "`ssh:` is gone" in capsys.readouterr().err
 
 
 def test_the_old_token_git_words_say_where_they_went(

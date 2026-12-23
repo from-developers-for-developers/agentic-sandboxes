@@ -2,16 +2,14 @@
 """`git.access`: what the folder's git remotes get in the sandbox.
 
 Worked out on this machine at each start, from the remotes in the folder's
-git config and `git.access`, which names an `auth` entry per remote, by the
-remote's name (an added project's as PROJECT:REMOTE):
+git config and `git.access`, which names a token of `auth` per remote, by the
+remote's name (an added project's as PROJECT:REMOTE). Every remote is
+reached over HTTPS, an SSH one too (`git@host:team/app.git` is
+https://host/team/app.git):
 
 - a remote with a token goes to the proxy's git port, which adds the token
   to its git requests only;
-- a remote with an SSH key gets a host of its own in the sandbox's ssh
-  config, with that key alone: two repositories on one host can use two
-  deploy keys;
-- every SSH remote reaches the host, user and port your ssh config gives it
-  (an alias resolved), with the host's key from your known_hosts.
+- any other goes to its repository's HTTPS address, with no credential.
 
 Git's `url.<to>.insteadOf <prefix>` rules send each URL where it belongs;
 the remotes keep their URLs.
@@ -21,13 +19,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from pathlib import Path
 
 from . import gitrepos
-from .auth import SshKey
 from .config import Auth, Config
 from .errors import ConfigError
-from .gitrepos import GIT_PORT, Pattern, Remote, Repo, Ssh
+from .gitrepos import GIT_PORT, Pattern, Remote, Repo
 
 
 @dataclass(frozen=True)
@@ -51,37 +47,14 @@ class TokenRoute:
         return f"{base}/{path if path is not None else self.path}"
 
 
-@dataclass(frozen=True)
-class SshHost:
-    """A host of the sandbox's ssh config: `alias` reaches hostname as user,
-    with key number `key` alone."""
-
-    alias: str
-    hostname: str
-    user: str
-    port: int
-    key: int
-
-
 @dataclass
 class Setup:
     """What the sandbox gets for the folder's remotes."""
 
     tokens: list[TokenRoute] = field(default_factory=list)
     rewrites: list[tuple[str, str]] = field(default_factory=list)  # (to, prefix)
-    known_hosts: list[str] = field(default_factory=list)
-    # SSH hosts whose key isn't in your known_hosts: ssh in the sandbox
-    # refuses them until you connect once on this machine.
-    unknown_hosts: list[str] = field(default_factory=list)
-    # The SSH keys in use, numbered from 1 in this order (auth names).
-    keys: list[str] = field(default_factory=list)
-    hosts: list[SshHost] = field(default_factory=list)
     # What a remote's access can't do, said at start.
     warnings: list[str] = field(default_factory=list)
-    # Filled in at the start (cli/sandbox.py): each key in `keys`, read, and
-    # the SSH agent that holds the public ones.
-    ssh_keys: list[SshKey] = field(default_factory=list)
-    agent_socket: Path | None = None
 
 
 def credential(remote: Remote, access: dict[str, str]) -> str | None:
@@ -93,44 +66,16 @@ def plan(
     config: Config,
     remotes: list[Remote],
     token_for: Callable[[Auth], str],
-    reachable: Callable[[str], bool] = lambda host: True,
-    host_keys: Callable[[Ssh], list[str]] = gitrepos.known_host_lines,
 ) -> Setup:
-    """The sandbox's git setup. `token_for` gives an entry's stored token
-    (the caller makes sure there is one)."""
+    """The sandbox's git setup. `token_for` gives an entry's token (the caller
+    makes sure there is one)."""
     setup = Setup()
-    hosts_seen: set[str] = set()
-
-    def key_number(name: str) -> int:
-        if name not in setup.keys:
-            setup.keys.append(name)
-        return setup.keys.index(name) + 1
-
-    def ssh_host(ssh: Ssh, key: int) -> str:
-        for host in setup.hosts:
-            if (host.hostname, host.user, host.port, host.key) == (
-                ssh.hostname,
-                ssh.user,
-                ssh.port,
-                key,
-            ):
-                return host.alias
-        alias = f"agbox-{len(setup.hosts) + 1}"
-        setup.hosts.append(SshHost(alias, ssh.hostname, ssh.user, ssh.port, key))
-        return alias
-
-    def host_key(ssh: Ssh) -> None:
-        name = ssh.known_hosts_name
-        if name in hosts_seen or not reachable(ssh.hostname):
-            return
-        hosts_seen.add(name)
-        lines = host_keys(ssh)
-        setup.known_hosts += [x for x in lines if x not in setup.known_hosts]
-        if not lines:
-            setup.unknown_hosts.append(name)
+    taken: set[str] = set()
 
     def rewrite(to: str, prefix: str) -> None:
-        if (to, prefix) not in setup.rewrites:
+        # One rule per prefix, a token's first: git would pick either.
+        if prefix not in taken:
+            taken.add(prefix)
             setup.rewrites.append((to, prefix))
 
     # One route per repository, compared as git hosts do
@@ -139,70 +84,68 @@ def plan(
     # one token.
     routes: dict[tuple[str, str], TokenRoute] = {}
     own_tokens: dict[tuple[str, str], tuple[str, str]] = {}
+    plain: list[Remote] = []
 
     for remote in remotes:
         chosen = credential(remote, config.git_access)
         given = config.auth.get(chosen) if chosen else None
-        ssh = remote.ssh
         if remote.secret:
             # A password or token in its URL: never copied into the sandbox's
             # git config, nor shown (remote.url has it masked).
             setup.warnings.append(
                 f"remote {remote.name}: its URL holds a password or token; agbox "
                 "leaves it alone. Better: remove it (git remote set-url) and give "
-                "the remote a credential in git.access"
+                "the remote a token in git.access"
             )
             continue
-        if given is not None and (remote.ssh is not None or given.token):
-            _warn_siblings(setup, remote)
-        if given is not None and given.token:
-            if remote.repo is None:
-                setup.warnings.append(
-                    f"remote {remote.name}: {remote.url} is not a URL agbox can "
-                    "send a token with"
-                )
-                continue
-            repo_key = (remote.repo.host.lower(), gitrepos.repo_key(remote.repo.path))
-            other = own_tokens.setdefault(repo_key, (remote.name, chosen or ""))
-            if other[1] != chosen:
-                raise ConfigError(
-                    f"git.access: remotes {other[0]} and {remote.name} are the same "
-                    f"repository ({remote.repo.host}/{remote.repo.path}) but get "
-                    f"different tokens ({other[1]}, {chosen}); one route carries "
-                    "one token: give both the same credential, or one of them an "
-                    "SSH key"
-                )
-            route = routes.setdefault(
-                repo_key,
-                TokenRoute(remote.repo.host, remote.repo.path, False, token_for(given)),
-            )
-            to = route.endpoint(remote.repo.path + ".git")
-            for prefix in [*_usual_spellings(remote.repo), remote.url]:
-                rewrite(to, prefix)
+        if given is None:
+            plain.append(remote)
             continue
-        if ssh is None:
-            if given is not None and remote.url.startswith("https://"):
-                setup.warnings.append(
-                    f"remote {remote.name}: an SSH key needs an SSH URL; on this "
-                    f"machine: git remote set-url {remote.name} "
-                    f"git@{remote.repo.host if remote.repo else 'HOST'}:"
-                    f"{remote.repo.path if remote.repo else 'PATH'}.git"
-                )
-            continue
-        if given is not None:
-            alias = ssh_host(ssh, key_number(given.name))
-            to = (
-                f"{ssh.user}@{alias}:{remote.path}"
-                if remote.scp
-                else f"ssh://{ssh.user}@{alias}/{remote.path}"
+        _warn_siblings(setup, remote)
+        if remote.repo is None:
+            setup.warnings.append(
+                f"remote {remote.name}: {remote.url} is not a URL agbox can "
+                "send a token with"
             )
-            rewrite(to, remote.url)
-        elif gitrepos.differs(remote.url, ssh):
-            _warn_siblings(setup, remote)
-            rewrite(ssh.url(remote.path, remote.scp), remote.url)
-        host_key(ssh)
+            continue
+        repo_key = (remote.repo.host.lower(), gitrepos.repo_key(remote.repo.path))
+        other = own_tokens.setdefault(repo_key, (remote.name, chosen or ""))
+        if other[1] != chosen:
+            raise ConfigError(
+                f"git.access: remotes {other[0]} and {remote.name} are the same "
+                f"repository ({remote.repo.host}/{remote.repo.path}) but get "
+                f"different tokens ({other[1]}, {chosen}); one route carries "
+                "one token: give both the same token"
+            )
+        route = routes.setdefault(
+            repo_key,
+            TokenRoute(remote.repo.host, remote.repo.path, False, token_for(given)),
+        )
+        to = route.endpoint(remote.repo.path + ".git")
+        for prefix in [*_usual_spellings(remote.repo), remote.url]:
+            rewrite(to, prefix)
+    for remote in plain:
+        if not remote.ssh:
+            continue
+        if remote.repo is None:
+            setup.warnings.append(
+                f"remote {remote.name}: {remote.url} is an SSH address agbox can't "
+                "reach over HTTPS, and git over SSH doesn't leave the sandbox; on "
+                f"this machine: git remote set-url {remote.name} "
+                "https://HOST/PATH.git"
+            )
+            continue
+        rewrite(_https(remote, remote.repo), remote.url)
     setup.tokens = list(routes.values())
     return setup
+
+
+def _https(remote: Remote, repo: Repo) -> str:
+    """An SSH remote's HTTPS address, ending as its URL does (with `.git` or
+    without), so that git's prefix rewrite sends a sibling repository
+    (`app` takes `app-docs`) to its own address."""
+    end = ".git" if remote.url.rstrip("/").endswith(".git") else ""
+    return f"https://{repo.host}/{repo.path}{end}"
 
 
 def _warn_siblings(setup: Setup, remote: Remote) -> None:

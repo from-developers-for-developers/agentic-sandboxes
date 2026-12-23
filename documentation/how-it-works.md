@@ -103,9 +103,7 @@ the image's build context.
 Nor can a link in the folder point agbox elsewhere: the files it generates
 live in `~/.cache/agbox/`, and a `replace` source in the folder that is a
 symbolic link is refused, since mounting it would expose whatever it points
-to. A key file or `.pub` file `auth:` names
-is refused anywhere in the folder, and agbox never writes through a link in
-the folder.
+to, and agbox never writes through a link in the folder.
 
 ## What the image is built from
 

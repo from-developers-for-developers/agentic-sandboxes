@@ -102,29 +102,19 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   agent now runs as a child of agbox's start-up shell, which ignores it; a
   signal sent to the agent's own process from inside the sandbox still
   reaches it.
-- **Keys from your SSH agent can be used while the sandbox runs.** With an
-  `ssh:` entry in `auth`, the agent can ask for a signature with the keys
-  `git.access` uses at any time, for any host it can reach: the per-remote
-  hosts of its ssh configuration choose the key, they don't limit it. If
-  your agent asks before each use, that prompt is the check (some agents
-  remember an approval for a while; a plain `ssh-agent` doesn't ask at all).
-  Use a key limited to the repositories the agent may push to, not your
-  personal key.
 - **A token reaches its remote's repository, by host name and path.** The
   proxy adds it to the git requests of each repository a remote given the
   token points to, and no other; a repository the host serves under another
   name too (an old one after a rename) is another path to the proxy, and
   gets no token.
 - **Remotes are pinned from when you approve them.** Every remote that gets
-  a credential is recorded with its URL when you approve the settings, and
+  a token is recorded with its URL when you approve the settings, and
   a new or changed one is asked about, the first start included, showing
   where each URL goes (host/path) before the URL. `agbox init` never pins:
   the next start asks.
 - **SSH remotes are resolved on your machine at each start.** Every SSH
-  remote of the folder, with a credential or not, is resolved with your
-  `ssh -G` (an alias's host name, user and port), and the host's lines of
-  your `known_hosts` are copied into the sandbox (with strict outbound, for
-  hosts it may reach).
+  remote of the folder, with a token or not, is resolved with your `ssh -G`
+  (an alias's host name), to name its repository over HTTPS.
 - **The agent's login can be used while it runs.** The token or API key
   stays on your machine and out of the agent's reach, but the agent can
   still make API calls with it through agbox's proxy while the sandbox runs
@@ -148,35 +138,36 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   protection on the host's side is the check for that. Git LFS and
   submodules on other URLs don't go through the git port. Remotes are read
   from your repository's git config at each start, which nothing in the
-  sandbox writes; a new or changed remote that gets a credential is shown
+  sandbox writes; a new or changed remote that gets a token is shown
   and asked about before the start. A URL that carries a password or a
   token in its user part (`https://user:secret@…`, or a user name that
   looks like a token: very long, or 16 characters or more mixing letters
   and digits) is left alone and never shown: no rewrite, no credential, no
   pin, and the clone doesn't get that remote.
+- **Git reaches remotes over HTTPS only.** Every SSH remote is
+  rewritten to HTTPS, so a host that serves a repository over SSH alone
+  (a server of your own without HTTPS) can't be fetched from or pushed to in
+  the sandbox; neither your SSH keys nor your SSH agent reach it.
 - **A remote without `.git` catches its siblings.** git sends URLs by prefix,
   so a remote written `…/team/app` also takes `…/team/app-docs` where it
-  goes: to the git port (which refuses it) or to its SSH key. agbox warns at
-  start with the `git remote set-url` command that adds `.git`.
-- **SSH remotes follow your ssh config for their host, not all of it.** An
-  alias's host name, user and port are used, and the host's key comes from
-  your `known_hosts`; other settings (`ProxyJump`, `IdentityFile`) are not
-  carried over. A port other than 22 or 443 needs `agbox allow HOST:PORT`
-  with strict outbound. To resolve a remote's host, agbox runs `ssh -G` on
-  your machine with the host name from the folder's git config (letters,
-  digits, `.`, `_` and `-` only): a `Match exec` in your ssh config runs
-  then, with that name.
+  goes: to the git port, which refuses it. agbox warns at start with the
+  `git remote set-url` command that adds `.git`.
+- **SSH remotes follow your ssh config for their host name alone.** An
+  alias's host name is the HTTPS host (without an SSH-only label such as
+  `ssh.`); its user, port and other settings (`ProxyJump`) don't matter
+  over HTTPS. To resolve a remote's host, agbox runs `ssh -G` on your machine
+  with the host name from the folder's git config (letters, digits, `.`, `_`
+  and `-` only): a `Match exec` in your ssh config runs then, with that
+  name.
 - **The container shares the host's kernel.** A kernel or container runtime
   vulnerability is outside what agbox can contain; a microVM-based sandbox
   isolates more. With Docker Desktop that kernel is its VM's, so a breakout
   lands in the VM, beside every project's containers, and reaches of your
   machine what Docker Desktop shares with the VM: by default your whole home
   folder (`/Users` on macOS). agbox warns about that at `agbox init` and at
-  each start; share only your projects' folders, `~/.cache/agbox`,
-  `~/.config/agbox/outbound` and, when agbox mounts your SSH agent, the folder
-  of its socket (Settings › Resources › File sharing); a private key file
-  in `auth` would need its folder shared too, so keep that key in your SSH
-  agent instead. It warns too when
+  each start; share only your projects' folders, `~/.cache/agbox` and
+  `~/.config/agbox/outbound` (Settings › Resources › File sharing). It warns
+  too when
   Docker Desktop is more than 6 months old: the VM's kernel gets its security
   fixes with Docker Desktop's updates.
 

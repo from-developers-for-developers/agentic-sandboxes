@@ -72,7 +72,6 @@ def desktop(
     home: Path,
     version: str | None = DESKTOP,
     today: date = date(2026, 1, 10),
-    socket: Path | None = None,
 ) -> list[str]:
     with (
         mock.patch.object(docker, "_checked", return_value=version),
@@ -80,7 +79,7 @@ def desktop(
         mock.patch.object(docker, "cache_dir", return_value=home / ".cache/agbox"),
         mock.patch.object(docker, "config_home", return_value=home / ".config/agbox"),
     ):
-        return docker.desktop_warnings(socket, today)
+        return docker.desktop_warnings(today)
 
 
 def settings(home: Path, shares: list[str], name: str = STORE) -> None:
@@ -93,13 +92,12 @@ def test_sharing_the_home_folder_says_what_to_share_instead(tmp_path: Path) -> N
     home = tmp_path / "Users" / "me"
     # Not /private: on macOS the test's own folder is under it.
     settings(home, [str(tmp_path / "Users"), "/Volumes"])
-    socket = home / "Library/Group Containers/op/t/agent.sock"
-    (found,) = desktop(home, socket=socket)
+    (found,) = desktop(home)
     assert f"shares {tmp_path / 'Users'} with its VM" in found
     assert "/Volumes" not in found  # not around your home folder
     assert (
-        "Share only your projects' folders, ~/.cache/agbox, ~/.config/agbox/outbound "
-        "and ~/Library/Group Containers/op/t (Settings" in found
+        "Share only your projects' folders, ~/.cache/agbox and "
+        "~/.config/agbox/outbound (Settings" in found
     )
 
 

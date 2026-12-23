@@ -156,14 +156,11 @@ SETTINGS_MAX_BYTES = 2**20
 DESKTOP_MAX_AGE = timedelta(days=183)
 
 
-def desktop_warnings(
-    socket: Path | None = None, today: date | None = None
-) -> list[str]:
+def desktop_warnings(today: date | None = None) -> list[str]:
     """What weakens the VM Docker Desktop puts between a container and your
     machine: sharing your whole home folder with it, and a Docker Desktop
-    old enough for its kernel to miss security fixes. socket: the SSH
-    agent's, when the sandbox mounts one. Empty for any other engine, and
-    whatever Docker or its settings don't say."""
+    old enough for its kernel to miss security fixes. Empty for any other
+    engine, and whatever Docker or its settings don't say."""
     line = _checked(
         [
             "docker",
@@ -189,8 +186,6 @@ def desktop_warnings(
             _tilde(cache_dir(), home),
             _tilde(config_home() / "outbound", home),
         ]
-        if socket is not None and home in socket.parents:
-            keep.append(_tilde(socket.parent, home))
         found.append(
             f"{name} shares {', '.join(wide)} with its VM: a container that "
             "breaks out of agbox's sandbox could read and change your whole "

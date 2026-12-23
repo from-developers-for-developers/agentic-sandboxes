@@ -14,7 +14,7 @@ What it protects:
   but the commits you fetch, and it can't become root.
 - **The secrets in the folder**: `.env`, keys and other files you hide look
   empty inside; the agent's login (a Claude token or API key) stays on your
-  machine, and so can your git credentials: used for the agent but never
+  machine, and so do your git tokens: used for the agent but never
   handed to it.
 - **Where data can go**: only the domains on your list, never your machine
   (but the ports you list) or your local network; settings the agent could change are shown to you
@@ -135,11 +135,11 @@ security:
 And your own `agbox.local.yaml`, kept out of git:
 
 ```yaml
-auth:                         # credentials, by a name of your choice
+auth:                         # tokens, by a name of your choice
   deploy:
-    ssh: ~/.ssh/shop_deploy.pub   # a key your SSH agent holds; it never enters
+    token: stored             # kept on this machine (`agbox auth set deploy`)
 git:
-  access:                     # which credential each remote uses
+  access:                     # which token each remote uses (over HTTPS, an SSH one too)
     origin: deploy
 agent:
   env:                        # variables for the agent (no secrets: it reads them)
@@ -151,7 +151,7 @@ sandbox:
 ```
 
 Every setting is in [configuration.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/configuration.md); git
-remotes, SSH keys and tokens in
+remotes and tokens in
 [git-and-credentials.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/git-and-credentials.md).
 
 ## What it doesn't protect
@@ -171,8 +171,8 @@ agbox does not do yet.
 
 - [configuration.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/configuration.md): every setting,
   global settings, `agbox.local.yaml`, the outbound list.
-- [git-and-credentials.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/git-and-credentials.md): remotes,
-  SSH keys, tokens, host aliases, several remotes.
+- [git-and-credentials.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/git-and-credentials.md): remotes
+  over HTTPS, tokens, host aliases, several remotes.
 - [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md): the Claude
   desktop app (or another SSH app) in the sandbox, with or without its own
   login.

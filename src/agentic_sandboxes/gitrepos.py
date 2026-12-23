@@ -1,14 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The folder's git remotes in the sandbox: SSH host aliases, host keys, and
-tokens kept on this machine.
+"""The folder's git remotes, each named by its repository as reached over
+HTTPS: the sandbox reaches every remote over HTTPS, an SSH one too.
 
 At each start agbox reads the folder's remotes on this machine, from its git
-config (read-only in the sandbox), and, for any host alike:
+config as a file, and, for any host alike:
 
 - resolves an SSH remote's host as your ssh does (`ssh -G`): a remote written
-  with an alias of your ~/.ssh/config (`git@work-git:team/app.git`) reaches
-  the host, user and port the alias names, and the host's key comes from your
-  own known_hosts, so the sandbox trusts the host you already trust;
+  with an alias of your ~/.ssh/config (`git@work-git:team/app.git`) is the
+  repository on the host the alias names;
 - names each remote's repository, for `git.access` (see access.py).
 """
 
@@ -24,7 +23,6 @@ from pathlib import Path
 
 # The proxy's git port in the sandbox (sandbox_proxy.GIT_LISTEN).
 GIT_PORT = 3130
-SSH_PORT = 22
 # The user name a token goes with, unless you give another: hosts that take
 # any name with a token take this one too.
 DEFAULT_USER = "x-token-auth"
@@ -62,39 +60,13 @@ class Repo:
 
 
 @dataclass(frozen=True)
-class Ssh:
-    """Where an SSH remote really goes, as your ssh resolves its host."""
-
-    user: str
-    hostname: str  # lower case
-    port: int
-    known_hosts_files: tuple[str, ...] = ()
-    identity_files: tuple[str, ...] = ()  # the keys your ssh offers there
-
-    def url(self, path: str, scp: bool = False) -> str:
-        """The URL for `path` on this host. An SCP-style path (`scp`) is
-        relative to the user's home there: kept so, as `user@host:path`, or
-        `ssh://user@host:port/~/path` when a port must be named."""
-        if scp and self.port == SSH_PORT:
-            return f"{self.user}@{self.hostname}:{path}"
-        port = f":{self.port}" if self.port != SSH_PORT else ""
-        return f"ssh://{self.user}@{self.hostname}{port}/{'~/' if scp else ''}{path}"
-
-    @property
-    def known_hosts_name(self) -> str:
-        if self.port == SSH_PORT:
-            return self.hostname
-        return f"[{self.hostname}]:{self.port}"
-
-
-@dataclass(frozen=True)
 class Remote:
     name: str
     url: str  # as written in the git config
     repo: Repo | None  # the repository, by its HTTPS address
-    ssh: Ssh | None = None  # an SSH URL's host, resolved
-    path: str = ""  # an SSH URL's path, as written
-    scp: bool = False  # written as [user@]host:path, its path relative
+    # An SSH address (git@host:path, ssh://…): reached over HTTPS in the
+    # sandbox, as `repo`.
+    ssh: bool = False
     # The URL held a password or token (see secret_user): `url` has it
     # masked, and the remote gets nothing.
     secret: bool = False
@@ -245,12 +217,12 @@ def parse(url: str) -> Repo | None:
     return Repo(https_host(host) if scheme == "ssh" else host, repo_path)
 
 
-Resolver = Callable[[str, str, int], "Ssh | None"]
+Resolver = Callable[[str, str, int], "str | None"]
 
 
-def resolve_ssh(host: str, user: str, port: int) -> Ssh | None:
-    """Where ssh on this machine connects for `host` (an alias or a name),
-    with the user and port the URL gives, if any: `ssh -G`."""
+def resolve_ssh(host: str, user: str, port: int) -> str | None:
+    """The host name ssh on this machine connects to for `host` (an alias or
+    a name), with the user and port the URL gives, if any: `ssh -G`."""
     if not _SSH_NAME.fullmatch(host) or (user and not _USER.fullmatch(user)):
         return None
     args = ["ssh", "-G"]
@@ -269,33 +241,17 @@ def resolve_ssh(host: str, user: str, port: int) -> Ssh | None:
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return None
-    values: dict[str, str] = {}
-    files: list[str] = []
-    identities: list[str] = []
     for line in out.splitlines():
         name, _, value = line.partition(" ")
-        name = name.lower()
-        if name in ("userknownhostsfile", "globalknownhostsfile"):
-            files += value.split()
-        elif name == "identityfile":
-            identities.append(value.strip())
-        else:
-            values.setdefault(name, value.strip())
-    hostname = values.get("hostname", "").lower()
-    resolved_user = values.get("user", "")
-    port_text = values.get("port", str(SSH_PORT))
-    if (
-        not _HOST.fullmatch(hostname)
-        or not _USER.fullmatch(resolved_user)
-        or not port_text.isdigit()
-    ):
-        return None
-    return Ssh(resolved_user, hostname, int(port_text), tuple(files), tuple(identities))
+        if name.lower() == "hostname":
+            hostname = value.strip().lower()
+            return hostname if _HOST.fullmatch(hostname) else None
+    return None
 
 
 def remote(name: str, url: str, resolve: Resolver | None = None) -> Remote:
-    """A remote with its repository and, for SSH, where it really goes; one
-    whose URL holds a secret gets it masked and nothing else."""
+    """A remote with its repository, an SSH one's host resolved as your ssh
+    does; one whose URL holds a secret gets it masked and nothing else."""
     if secret_user(url):
         return Remote(name, masked(url), None, secret=True)
     split = _split(url)
@@ -304,13 +260,11 @@ def remote(name: str, url: str, resolve: Resolver | None = None) -> Remote:
     scheme, user, host, port, path = split
     if scheme == "https":
         return Remote(name, url, parse(url))
-    ssh = (resolve or resolve_ssh)(host, user, port)
-    if ssh is None:
-        return Remote(name, url, parse(url))
+    hostname = (resolve or resolve_ssh)(host, user, port)
     repo_path = _path(path)
-    repo = Repo(https_host(ssh.hostname), repo_path) if repo_path else None
-    scp = not url.strip().startswith("ssh://")
-    return Remote(name, url, repo, ssh, path if scp else path.lstrip("/"), scp)
+    if hostname is None or repo_path is None:
+        return Remote(name, url, parse(url), ssh=True)
+    return Remote(name, url, Repo(https_host(hostname), repo_path), ssh=True)
 
 
 def _line(path: Path) -> str | None:
@@ -442,43 +396,3 @@ def _control(text: str) -> bool:
 def read(root: Path, resolve: Resolver | None = None) -> list[Remote]:
     """The folder's remotes, SSH hosts resolved."""
     return [remote(name, url, resolve) for name, url in remotes(root)]
-
-
-def known_host_lines(ssh: Ssh) -> list[str]:
-    """The lines of your known_hosts files for this host (`ssh-keygen -F`),
-    hashed ones included."""
-    lines: list[str] = []
-    for name in ssh.known_hosts_files:
-        path = Path(name).expanduser()
-        if not path.is_file():
-            continue
-        try:
-            out = subprocess.run(
-                ["ssh-keygen", "-F", ssh.known_hosts_name, "-f", str(path)],
-                capture_output=True,
-                text=True,
-                timeout=10,
-                check=False,
-            ).stdout
-        except (OSError, subprocess.SubprocessError):
-            continue
-        for line in out.splitlines():
-            line = line.strip()
-            usable = line and not line.startswith("#") and line.isprintable()
-            if usable and line not in lines:
-                lines.append(line)
-    return lines
-
-
-def differs(url: str, ssh: Ssh) -> bool:
-    """Whether ssh in the sandbox, which has none of your ssh config, would
-    go elsewhere than `ssh` for this URL."""
-    split = _split(url)
-    if split is None:
-        return False
-    _, user, host, port, _ = split
-    return (
-        host.lower() != ssh.hostname
-        or (port or SSH_PORT) != ssh.port
-        or user != ssh.user
-    )

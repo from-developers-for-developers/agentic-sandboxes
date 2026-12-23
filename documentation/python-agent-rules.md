@@ -74,11 +74,13 @@ changelog and in [limitations.md](limitations.md):
   The proxy adds a
   git token to the git requests of the repositories `git.access` gives it
   only. So are the tokens remote MCP servers' `auth:` gives hosts: the proxy
-  adds each to calls to its host alone, for MCP's methods. An SSH key from the user's agent is reached only through the
-  filtering agent, which offers and signs with the keys `git.access` uses.
-  A credential goes only to the remotes `git.access` names, by name (no
+  adds each to calls to its host alone, for MCP's methods. No SSH key or
+  SSH agent of the user reaches the sandbox: git reaches every remote over
+  HTTPS, an SSH one rewritten by rules in the system git config agbox
+  writes, and `auth` takes tokens alone (`ssh:` is refused).
+  A token goes only to the remotes `git.access` names, by name (no
   every-remote, pattern or URL key is accepted), and every remote that gets
-  a credential is pinned with its URL at approval: a new or changed one asks first, also at the
+  a token is pinned with its URL at approval: a new or changed one asks first, also at the
   first start; `agbox init` never pins, and approves only the exact
   text it wrote, and only while the file still holds it: agbox.yaml, and
   agbox.local.yaml only when what it kept there (MCP servers, variables,

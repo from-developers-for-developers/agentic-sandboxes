@@ -175,9 +175,9 @@ take_api_tokens() {
   done
 }
 
-# The folder's remotes: those with a token go to the proxy's git port, SSH
-# ones through an alias of your ssh config to the host it names. In the
-# system's git config, which the agent can't change (it can only send a URL
+# The folder's remotes, each over HTTPS, an SSH one too: those with a token go
+# to the proxy's git port, the others to their repository's HTTPS address. In
+# the system's git config, which the agent can't change (it can only send a URL
 # elsewhere, where no token is added).
 rewrite_git_urls() {
   command -v git >/dev/null 2>&1 || return 0
@@ -186,12 +186,6 @@ rewrite_git_urls() {
       git config --system --add "url.$target.insteadOf" "$prefix"
     fi
   done
-}
-
-# The SSH remotes' host keys, from your known_hosts.
-add_known_hosts() {
-  mkdir -p /etc/ssh
-  printf '%s\n' "$AGBOX_SSH_KNOWN_HOSTS" >> /etc/ssh/ssh_known_hosts
 }
 
 only_through_proxy() {
@@ -232,28 +226,6 @@ only_through_proxy() {
   iptables -t nat -A AGBOX_DNS -p tcp --dport 53 -j REDIRECT --to-ports @DNS_PORT@
 }
 
-# SSH keys of `auth` held by your agent: its socket is mounted in a folder only root may
-# enter. The filter runs as root with no capability but reading that socket
-# (whoever owns it on the host), and offers the agent user a socket of its own
-# that lists and signs with the allowed keys only.
-start_ssh_agent() {
-  upstream_dir=$(dirname @SSH_AGENT_UPSTREAM@)
-  chown root:root "$upstream_dir"
-  chmod 700 "$upstream_dir"
-  if [ ! -S @SSH_AGENT_UPSTREAM@ ]; then
-    echo "agbox: your SSH agent's socket did not reach the sandbox; not starting" >&2
-    exit 1
-  fi
-  mkdir -p "$(dirname @SSH_AGENT_SOCKET@)"
-  chmod 755 "$(dirname @SSH_AGENT_SOCKET@)"
-  # shellcheck disable=SC2086 # one argument per fingerprint
-  setpriv --inh-caps=-all --bounding-set=-all,+dac_override \
-    -- python3 -I /usr/local/bin/agbox-ssh-agent serve \
-    @SSH_AGENT_UPSTREAM@ @SSH_AGENT_SOCKET@ $AGBOX_SSH_AGENT_KEYS \
-    </dev/null >/dev/null 2>&1 &
-  python3 -I /usr/local/bin/agbox-ssh-agent wait @SSH_AGENT_SOCKET@
-}
-
 # An isolated workspace's session socket (agbox-fetch): mounted from your
 # machine in a folder only root may enter, as Docker Desktop hands it over as
 # root's. The relay runs as root with no capability but reading it, and
@@ -285,9 +257,6 @@ if [ "$(id -u)" = 0 ]; then
   if [ -n "${AGBOX_GIT_REWRITES:-}" ]; then
     rewrite_git_urls
   fi
-  if [ -n "${AGBOX_SSH_KNOWN_HOSTS:-}" ]; then
-    add_known_hosts
-  fi
   if ! host_ports_valid; then
     echo "agbox: security.host_ports must be TCP port numbers; not starting" >&2
     exit 1
@@ -305,9 +274,6 @@ if [ "$(id -u)" = 0 ]; then
     only_through_proxy
   fi
   trap - EXIT
-  if [ -n "${AGBOX_SSH_AGENT_KEYS:-}" ]; then
-    start_ssh_agent
-  fi
   if [ -S @REQUESTS_UPSTREAM@ ]; then
     start_requests_relay
   fi
@@ -330,45 +296,13 @@ if [ -n "${AGBOX_STORED_LOGIN:-}" ] && [ -f "$AGBOX_STORED_LOGIN" ]; then
     "token, so remove it: \`agbox bash\`, then \`rm $AGBOX_STORED_LOGIN\`" >&2
 fi
 
-# The keys of an earlier start go: a key file copied in then stays out once
-# auth no longer names it, and a number may now name another key.
+# Key files an earlier agbox copied in for git over SSH go: git reaches every
+# remote over HTTPS now.
 rm -f "$HOME"/.ssh/agbox_key_*
-if [ -n "${AGBOX_SSH_KEYS:-}" ] || [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
+if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
   mkdir -p "$HOME/.ssh"
   chmod 700 "$HOME/.ssh"
   : > "$HOME/.ssh/config"
-fi
-if [ -n "${AGBOX_SSH_KEYS:-}" ]; then
-  # The keys of `auth` in use, by number: a public key (ssh signs through
-  # your agent, offering exactly that key) or a private key file.
-  printf '%s\n' "$AGBOX_SSH_KEYS" | while read -r n kind key; do
-    case "$kind" in
-      public) printf '%s\n' "$key" > "$HOME/.ssh/agbox_key_$n.pub" ;;
-      file)
-        cp "@SSH_KEYS_TARGET@/$n" "$HOME/.ssh/agbox_key_$n"
-        chmod 600 "$HOME/.ssh/agbox_key_$n"
-        ;;
-    esac
-  done
-fi
-ssh_key_file() {
-  if [ -f "$HOME/.ssh/agbox_key_$1.pub" ]; then
-    echo "$HOME/.ssh/agbox_key_$1.pub"
-  else
-    echo "$HOME/.ssh/agbox_key_$1"
-  fi
-}
-if [ -n "${AGBOX_SSH_HOSTS:-}" ]; then
-  # A host per remote with a key: that key alone, so two
-  # repositories on one host can use two deploy keys. Before `Host *`.
-  printf '%s\n' "$AGBOX_SSH_HOSTS" | while read -r alias hostname user port n; do
-    [ -n "$n" ] || continue
-    printf 'Host %s\n  HostName %s\n  User %s\n  Port %s\n  IdentityFile %s\n  IdentitiesOnly yes\n' \
-      "$alias" "$hostname" "$user" "$port" "$(ssh_key_file "$n")" >> "$HOME/.ssh/config"
-  done
-fi
-if [ -n "${AGBOX_SSH_KEYS:-}" ]; then
-  printf 'Host *\n  IdentitiesOnly yes\n' >> "$HOME/.ssh/config"
 fi
 if [ -n "${AGBOX_SKILLS_DIR:-}" ] && [ -d @SKILLS_TARGET@ ]; then
   # agbox's own skills, fresh at every start, where the agent reads skills.
@@ -380,7 +314,7 @@ if [ -n "${AGBOX_SKILLS_DIR:-}" ] && [ -d @SKILLS_TARGET@ ]; then
   done
 fi
 if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
-  # git over SSH goes through the proxy too, to listed hosts only.
+  # ssh goes through the proxy too, to listed hosts only.
   printf 'Host *\n  ProxyCommand /usr/local/bin/agbox-proxy connect %%h %%p\n' >> "$HOME/.ssh/config"
 fi
 

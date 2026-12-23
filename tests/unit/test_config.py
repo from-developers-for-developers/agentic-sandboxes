@@ -340,13 +340,13 @@ def test_your_own_settings_in_agbox_local_yaml_win_one_by_one(root: Path) -> Non
     edit_config(root, "auth: {}\n", "auth:\n  deploy:\n    token: stored\n")
     edit_config(root, "  access: {}\n", "  access:\n    origin: deploy\n")
     (root / cfg.OVERRIDE_NAME).write_text(
-        "auth:\n  deploy:\n    ssh: ~/.ssh/mine.pub\n"
+        "auth:\n  deploy:\n    token: 'op://Me/Deploy/credential'\n"
         "git:\n  identity: {email: me@example.com}\n"
         "  access: {upstream: deploy}\n"
         "sandbox:\n  memory: 8g\n"
     )
     config = cfg.load(root)
-    assert config.auth["deploy"].ssh == "~/.ssh/mine.pub"  # yours, by name
+    assert config.auth["deploy"].op == "op://Me/Deploy/credential"  # yours, by name
     assert config.git_access == {"origin": "deploy", "upstream": "deploy"}
     assert config.git_identity == {"email": "me@example.com"}
     assert config.memory == "8g"
@@ -466,7 +466,6 @@ def test_mcp_proxied_sends_the_url_through_the_proxy_without_auth() -> None:
             "send: `basic`",
         ),
         ("url: 'https://mcp.example.com/mcp', auth: nope", "which `auth` doesn't name"),
-        ("url: 'https://mcp.example.com/mcp', auth: key", "`key` is an SSH key"),
         (
             "url: 'https://mcp.example.com/mcp', auth: bb, headers: {authorization: x}",
             "sets the Authorization header",
@@ -481,7 +480,7 @@ def test_malformed_mcp_auth_is_refused(root: Path, entry: str, message: str) -> 
     edit_config(
         root,
         "auth: {}\n",
-        "auth:\n  bb:\n    token: stored\n  key:\n    ssh: ~/.ssh/k.pub\n",
+        "auth:\n  bb:\n    token: stored\n",
     )
     edit_config(
         root, "  mcp: {}\n", f"  mcp: {{claude: {{s: {{type: http, {entry}}}}}}}\n"

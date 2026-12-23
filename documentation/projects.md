@@ -77,14 +77,13 @@ The same as the main project, worked out from its own folder:
 - the main project's `hidden` patterns, matched in its clone, so its
   committed `.env` and keys look empty;
 - its `AGBOX-RULES.md` read-only;
-- its remotes that `git.access` gives a credential, pinned with their URLs
+- its remotes that `git.access` gives a token, pinned with their URLs
   when you approve;
 - the services of its compose stack you name, its stack's project name
   approved like the main one's;
 - its folder counts as the agent's everywhere agbox refuses a link it could
-  have changed or a key it could swap: a `replace` source, a Dockerfile or
-  an SSH key or agent socket in any of the sandbox's folders is checked as
-  one in the main folder is, and a Dockerfile's build context leaves out every folder's
+  have changed: a `replace` source or a Dockerfile in any of the sandbox's
+  folders is checked as one in the main folder is, and a Dockerfile's build context leaves out every folder's
   hidden files.
 
 The main project's settings decide everything else, for the whole sandbox:

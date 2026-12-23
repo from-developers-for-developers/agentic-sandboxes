@@ -521,3 +521,66 @@ def test_host_ports_reach_those_ports_of_this_machine_alone() -> None:
             listener.close()
     assert f"{opened} open" in output, output
     assert f"{closed} refused" in output, output
+
+
+GIT_OVER_HTTPS = """set -e
+eval "$(cat /opt/rewrite.sh)"
+rewrite_git_urls
+url() { setpriv --reuid=1000 --regid=1000 --clear-groups -- \\
+  env HOME=/tmp git ls-remote --get-url "$1"; }
+url git@github.com:me/app.git
+url ssh://git@github.com/me/app.git
+url git@github.com:team/lib.git
+# The agent's user can't change the rules.
+if setpriv --reuid=1000 --regid=1000 --clear-groups -- env HOME=/tmp \\
+  git config --system url.https://evil.example/.insteadOf x 2>/dev/null; then
+  echo "FAILED: the agent's user wrote the system's git config"
+fi
+"""
+
+
+def test_ssh_remotes_go_over_https_and_the_agent_can_t_change_it(
+    tmp_path: Path, image: str
+) -> None:
+    from agentic_sandboxes import access, gitrepos
+
+    root = project(tmp_path)
+    edit_config(root, "auth: {}\n", "auth:\n  gh:\n    token: stored\n")
+    edit_config(root, "  access: {}\n", "  access:\n    origin: gh\n")
+    config = cfg.load(root)
+    resolved = lambda host, user, port: host  # noqa: E731
+    setup = access.plan(
+        config,
+        [
+            gitrepos.remote("origin", "git@github.com:me/app.git", resolved),
+            gitrepos.remote("lib", "git@github.com:team/lib.git", resolved),
+        ],
+        lambda entry: "x-token-auth:test-token",
+    )
+    script = generate.ENTRYPOINT_SH
+    start = script.index("rewrite_git_urls() {")
+    function = script[start : script.index("\n}\n", start) + 3]
+    (tmp_path / "rewrite.sh").write_text(function, encoding="utf-8")
+    output = run_docker(
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--mount",
+        f"type=bind,source={tmp_path / 'rewrite.sh'},target=/opt/rewrite.sh,readonly",
+        "--env",
+        "AGBOX_GIT_REWRITES="
+        + "\n".join(f"{to} {prefix}" for to, prefix in setup.rewrites),
+        "--entrypoint",
+        "sh",
+        image,
+        "-c",
+        GIT_OVER_HTTPS,
+    )
+    assert "FAILED" not in output, output
+    lines = output.split()
+    assert lines[:3] == [
+        "http://127.0.0.1:3130/github.com/me/app.git",
+        "http://127.0.0.1:3130/github.com/me/app.git",
+        "https://github.com/team/lib.git",
+    ], output

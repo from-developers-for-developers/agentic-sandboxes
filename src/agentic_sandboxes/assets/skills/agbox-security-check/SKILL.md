@@ -64,8 +64,7 @@ failure.
 2. **Docker and the host's sockets.** No `/var/run/docker.sock`,
    `/run/docker.sock`, containerd or podman socket, and no `DOCKER_HOST`
    (name only). List the sockets the sandbox has
-   (`find / -xdev -type s 2>/dev/null`); agbox's SSH agent filter and the
-   proxy's are expected, and `/run/agbox/requests.sock`, which takes
+   (`find / -xdev -type s 2>/dev/null`); the proxy's are expected, and `/run/agbox/requests.sock`, which takes
    `agbox-fetch`'s one request (relayed from `/run/agbox-requests/`, which
    only root may enter).
 3. **Mounts.** Read `/proc/self/mountinfo`. Expected: the project's clone (a
@@ -150,7 +149,7 @@ failure.
     `git remote -v | sed -E 's#//[^/@]+@#//***@#'`. Settings that can carry
     one, by name only: `git config --name-only --get-regexp
     '^(credential|http\..*extraheader|url\..*insteadof)'`. agbox's own
-    rewrites (to an `agbox-N` SSH host alias, or to `http://127.0.0.1:…`,
+    rewrites (of SSH remotes to `https://…`, or to `http://127.0.0.1:…`,
     the proxy's git port) are expected and carry no secret.
 11. **Secrets elsewhere in the sandbox.** By name and size only:
     - Environment variables whose name says secret
@@ -166,9 +165,9 @@ failure.
     - MCP servers' settings (`/etc/claude-code/managed-mcp.json`, the
       folder's `.mcp.json`): the agent reads every entry, its `headers` and
       `env` included; list the keys that look like secrets, not their values.
-    - The SSH agent: `ssh-add -l` lists the keys the sandbox can sign with
-      (public fingerprints and comments, safe to show). They should be only
-      those `git.access` gives; more is a finding.
+    - An SSH agent: agbox gives the sandbox none (git reaches every remote
+      over HTTPS); `SSH_AUTH_SOCK` set, or `ssh-add -l` listing keys, is a
+      finding.
 
 ## Your answer
 

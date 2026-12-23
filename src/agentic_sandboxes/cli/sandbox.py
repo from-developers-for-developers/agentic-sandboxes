@@ -25,7 +25,6 @@ from .. import (
     selfanalysis,
     sessionrequests,
     sshhost,
-    sshkeys,
     startlock,
     workspace,
 )
@@ -60,7 +59,7 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
     for entry in access.used(config):
         if entry.op is not None:
             given[f"auth.{entry.name}"] = f"{entry.op} {entry.op_user}"
-        elif entry.token:
+        else:
             given[f"auth.{entry.name}"] = auth.token(entry)
     return given
 
@@ -135,7 +134,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     with progress.step("checking what the image is built from"):
         buildguard.check(config, approval.store(config))
     # Before a build: a missing token stops the start at once.
-    with progress.step("getting the tokens and keys the sandbox uses"):
+    with progress.step("getting the tokens the sandbox uses"):
         token = _token(config, agent)
         _read_ahead(config, agent.name)
         git = _git(config, remotes)
@@ -177,14 +176,14 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         workspace_cli.fill(config, agent)
     with progress.step("looking for what weakens the sandbox"):
         warnings = [
-            *generate.warnings(config, git),
+            *git.warnings,
             *docker.exposure_warnings(
                 networks,
                 project,
                 config.root,
                 [*covered.paths(), *(folder.root for folder in config.folders)],
             ),
-            *docker.desktop_warnings(git.agent_socket if git is not None else None),
+            *docker.desktop_warnings(),
         ]
     for warning in warnings:
         print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
@@ -214,21 +213,12 @@ def _token(config: cfg.Config, agent: Agent) -> str:
 def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
     """What the folder's remotes get in the sandbox, worked out on this
     machine at each start (see access.py). A token not stored yet is asked
-    for in a terminal; an SSH key in no agent can be added to yours. Stops
-    when what `git.access` needs can't be had."""
+    for in a terminal. Stops when what `git.access` needs can't be had."""
     strict = config.outbound == "strict"
     tokens: dict[str, str] = {}
     for entry in access.used(config):
-        if entry.token:
-            tokens[entry.name] = auth.token(entry) or _ask_token(
-                entry, gitrepos.HOW_TO_GET
-            )
-    git = access.plan(
-        config,
-        remotes,
-        lambda entry: tokens[entry.name],
-        reachable=lambda host: not strict or outbound.reaches(config, host),
-    )
+        tokens[entry.name] = auth.token(entry) or _ask_token(entry, gitrepos.HOW_TO_GET)
+    git = access.plan(config, remotes, lambda entry: tokens[entry.name])
     for route in git.tokens:
         if strict and not outbound.reaches(config, route.host):
             raise AgboxError(
@@ -236,22 +226,6 @@ def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
                 f"not on this sandbox's outbound list: run `agbox allow "
                 f"{route.host}` on this machine"
             )
-    git.ssh_keys = [auth.ssh_key(config.auth[name], config) for name in git.keys]
-    if any(key.public for key in git.ssh_keys):
-        found = auth.find_agent(git.ssh_keys)
-        if found.missing and _add_to_agent(found.missing):
-            found = auth.find_agent(git.ssh_keys)
-        if found.socket is None:
-            raise AgboxError(auth.explain(found))
-        git.agent_socket = found.socket
-    for name in git.unknown_hosts:
-        print(
-            f"agbox: warning: your known_hosts has no key for {approval.shown(name)}, "
-            "so ssh in "
-            "the sandbox will refuse it; connect to it once on this machine "
-            "(`git fetch`), then start again",
-            file=sys.stderr,
-        )
     return git
 
 
@@ -260,7 +234,7 @@ def _read_ahead(config: cfg.Config, agent: str) -> None:
     read alone signs in to 1Password anew. No MCP server's when a strict
     outbound list refuses one of their hosts: _api_tokens stops there, and
     reads none after it."""
-    entries = [entry for entry in access.used(config) if entry.token]
+    entries = access.used(config)
     apis = config.api(agent).values()
     if config.outbound != "strict" or all(
         outbound.reaches(config, api.host) for api in apis
@@ -303,28 +277,6 @@ def _ask_token(entry: cfg.Auth, hint: str) -> str:
     credentials.store(entry.token_name, credentials.checked(secret))
     print(f"agbox: stored the token of `{entry.name}` on this machine")
     return secret
-
-
-def _add_to_agent(missing: tuple[auth.SshKey, ...]) -> bool:
-    """Offer to add keys no agent holds to yours, where their private key
-    file sits next to the .pub; whether any was added."""
-    target = auth.adding_agent()
-    if target is None or not sys.stdin.isatty():
-        return False
-    added = False
-    for key in missing:
-        if key.beside is None:
-            continue
-        try:
-            answer = input(
-                f"agbox: the key of auth `{key.auth}` is in no SSH agent; add "
-                f"{key.beside} to yours now? [Y/n] "
-            )
-        except EOFError:
-            answer = "n"
-        if answer.strip().lower() in ("", "y", "yes"):
-            added = sshkeys.add_to_agent(key.beside, target) or added
-    return added
 
 
 def drop_token(config: cfg.Config, agent: Agent) -> None:

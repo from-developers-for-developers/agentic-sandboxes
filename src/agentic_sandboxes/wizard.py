@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import detect, gitrepos, hidden, rules, sshkeys, workspace
+from . import detect, gitrepos, hidden, rules, workspace
 from .agents import AGENTS
 from .config import (
     CONFIG_NAME,
@@ -68,8 +68,6 @@ class Context:
     compose: detect.Compose | None
     preselect: str | None
     is_global: bool
-    # The SSH agents here and the keys each holds, looked up once.
-    ssh_agents: Sequence[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = ()
     # The folder's git remotes, one per repository, SSH hosts resolved.
     remotes: Sequence[gitrepos.Remote] = ()
     # Run again: the settings there are now, each step's proposal.
@@ -82,36 +80,15 @@ Step = Callable[[UI, int, int, "Answers", Context], None]
 
 
 @dataclass(frozen=True)
-class SshChoice:
-    """The SSH key the agent may push with, from your SSH agent: one it holds
-    already, a key file to add to it, or a new one to make."""
-
-    label: str
-    agent: sshkeys.Agent
-    key: sshkeys.PublicKey | None = None  # None: a new key, made when writing
-    key_file: Path | None = None  # its private key, to `ssh-add` first
-    new_file: Path | None = None  # where a new key file goes (else 1Password)
-    for_remote: str = ""  # a new key made for this remote alone
-
-
-@dataclass(frozen=True)
 class GitChoice:
-    """How the agent reaches one remote: an SSH key, a token kept on this
-    machine, or nothing."""
+    """How the agent reaches one remote: with a token kept on this machine,
+    or with nothing."""
 
     remote: gitrepos.Remote
-    ssh: SshChoice | None = None
     token: bool = False
 
     @property
     def shown(self) -> str:
-        if self.ssh is not None and self.ssh.key is None:
-            return (
-                f"SSH key: a new one, {self.ssh.label}; add its public key on the "
-                "host (as a deploy key)"
-            )
-        if self.ssh is not None:
-            return f"SSH key {self.ssh.label}"
         if self.token:
             return f"token, kept on this machine (auth `{token_name(self.remote)}`)"
         return "nothing"
@@ -256,11 +233,8 @@ def run(
         steps.append(_services)
     steps.append(_internet)
     remotes = _remote_repos(root) if in_repo else []
-    ssh_agents: list[tuple[sshkeys.Agent, Sequence[sshkeys.PublicKey]]] = []
     if remotes:
         steps.append(_git_remotes)
-        if shutil.which("ssh-add"):
-            ssh_agents = [(a, sshkeys.agent_keys(a)) for a in sshkeys.agents()]
     steps.append(_hidden)
     if not global_:
         steps.append(_rules)
@@ -298,7 +272,6 @@ def run(
         compose=compose,
         preselect=preselect,
         is_global=global_,
-        ssh_agents=ssh_agents,
         remotes=remotes,
         current=current,
         repositories=picked,
@@ -649,7 +622,7 @@ def _remote_repos(root: Path) -> list[gitrepos.Remote]:
 
 # The git step's first choices, and what one remote can get.
 USE_GIT, CHANGE_ONE, NO_GIT = range(3)
-SSH_KEY, TOKEN, NOTHING = range(3)
+TOKEN, NOTHING = range(2)
 
 
 def _git_remotes(
@@ -659,10 +632,9 @@ def _git_remotes(
         number,
         total,
         "Git remotes",
-        "How the agent fetches from and pushes to each remote. An SSH key stays\n"
-        "in your SSH agent, a token on this machine: the agent never holds\n"
-        "either. A token goes to its remote's repository alone; an SSH key can\n"
-        "sign for any host the sandbox reaches, so give each project its own.",
+        "How the agent fetches from and pushes to each remote, over HTTPS (an\n"
+        "SSH remote too). A token stays on this machine: the agent never holds\n"
+        "it, and it goes to its remote's repository alone.",
     )
     now = context.current.access if context.current else {}
     if now:
@@ -689,114 +661,28 @@ def _git_remotes(
             answers.git = []
             return
         if picked == USE_GIT:
-            answers.git = [c for c in choices if c.ssh is not None or c.token]
+            answers.git = [c for c in choices if c.token]
             return
         index = ui.select([f"{c.remote.name}  {c.remote.shown}" for c in choices], 0)
         choices[index] = _change(ui, choices[index], context)
 
 
 def _proposed(remote: gitrepos.Remote, context: Context) -> GitChoice:
-    """HTTPS: a token. SSH: a new key for this remote alone (in 1Password if
-    you use it, else in ~/.ssh), never one of yours you use elsewhere: those
-    are under "Change one"."""
-    if remote.ssh is None:
-        if remote.url.startswith("https://") and remote.repo is not None:
-            return GitChoice(remote, token=True)
-        return GitChoice(remote)
-    return GitChoice(remote, _new_key(remote, context))
-
-
-def _new_key(remote: gitrepos.Remote, context: Context) -> SshChoice | None:
-    """A new key for one remote: hosts take a deploy key for one repository."""
-    agents = [agent for agent, _ in context.ssh_agents]
-    onepassword = next((a for a in agents if a.name == sshkeys.ONEPASSWORD), None)
-    usual = next((a for a in agents if a.name == sshkeys.YOUR_AGENT), None)
-    project = f"{context.root.name}-{remote.name}"
-    if onepassword and sshkeys.onepassword_cli():
-        return SshChoice(
-            f"in 1Password (agbox: {project})", onepassword, for_remote=remote.name
-        )
-    if usual:
-        path = sshkeys.new_key_path(project)
-        return SshChoice(
-            f"~/.ssh/{path.name}", usual, new_file=path, for_remote=remote.name
-        )
-    return None
+    """A token for each remote agbox can send one with, SSH ones too: the
+    sandbox reaches them over HTTPS."""
+    return GitChoice(remote, token=remote.repo is not None)
 
 
 def _change(ui: UI, choice: GitChoice, context: Context) -> GitChoice:
     remote = choice.remote
+    if remote.repo is None:
+        ui.note(f"{remote.url} is not a URL agbox can send a token with.")
+        return GitChoice(remote)
     kind = ui.select(
-        [
-            "SSH key  from your SSH agent",
-            "Token  kept on this machine; asked for after this",
-            "Nothing",
-        ],
-        SSH_KEY if remote.ssh is not None else TOKEN,
+        ["Token  kept on this machine; asked for after this", "Nothing"],
+        TOKEN if choice.token else NOTHING,
     )
-    if kind == TOKEN:
-        return GitChoice(remote, token=True)
-    if kind == NOTHING:
-        return GitChoice(remote)
-    options, keys = _ssh_choices(context)
-    agents = {agent.name for agent, _ in context.ssh_agents}
-    others = sorted(
-        agents
-        - {sshkeys.YOUR_AGENT}
-        - ({sshkeys.ONEPASSWORD} if sshkeys.onepassword_cli() else set())
-    )
-    if others:
-        ui.note(
-            f"{' and '.join(others)}: make a new key in the app, then run "
-            "`agbox init` again to choose it."
-        )
-    if not keys:
-        ui.note("No SSH agent is running here to hold a key; start one first.")
-        return GitChoice(remote)
-    return GitChoice(remote, keys[ui.select(options, 0)])
-
-
-def _key_label(key: sshkeys.PublicKey) -> str:
-    return f"{key.comment or key.fingerprint} ({key.line.split()[0]})"
-
-
-def _ssh_choices(context: Context) -> tuple[list[str], list[SshChoice]]:
-    """The SSH keys to choose from: new ones, those your agents hold, key
-    files to add to your agent."""
-    agents = [agent for agent, _ in context.ssh_agents]
-    options: list[str] = []
-    choices: list[SshChoice] = []
-    onepassword = next((a for a in agents if a.name == sshkeys.ONEPASSWORD), None)
-    # Key files go to an agent that takes them with ssh-add: not an app's.
-    usual = next((a for a in agents if a.name == sshkeys.YOUR_AGENT), None)
-    name = context.root.name
-    if onepassword and sshkeys.onepassword_cli():
-        options.append("New key for this project, made in 1Password")
-        choices.append(SshChoice(f"new key in 1Password (agbox: {name})", onepassword))
-    if usual:
-        path = sshkeys.new_key_path(name)
-        shown = f"~/.ssh/{path.name}"
-        options.append(f"New key for this project, {shown}, added to your SSH agent")
-        choices.append(SshChoice(f"new key {shown}", usual, new_file=path))
-    held: set[str] = set()
-    for agent, keys in context.ssh_agents:
-        for key in keys:
-            held.add(key.fingerprint)
-            label = _key_label(key)
-            options.append(f"{label}  in {agent.name}")
-            choices.append(SshChoice(f"{label} in {agent.name}", agent, key))
-    if usual:
-        for path, key in sshkeys.key_files():
-            if key.fingerprint in held:
-                continue
-            private = path.with_suffix("")
-            if not private.is_file():
-                continue
-            options.append(f"~/.ssh/{path.name}  key file, added to your SSH agent")
-            choices.append(
-                SshChoice(f"~/.ssh/{path.name}", usual, key, key_file=private)
-            )
-    return options, choices
+    return GitChoice(remote, token=kind == TOKEN)
 
 
 def _hidden(

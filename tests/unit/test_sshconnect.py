@@ -156,7 +156,7 @@ def test_changed_settings_refuse(config: cfg.Config, docker: Docker) -> None:
 
 def test_a_check_never_asks_1password(config: cfg.Config) -> None:
     # Each read asks to approve it, and an app connects again and again.
-    entry = cfg.Auth("atl", "s", config.root, token=True, op="op://V/Atl/credential")
+    entry = cfg.Auth("atl", "s", config.root, op="op://V/Atl/credential")
     moved = dataclasses.replace(entry, op="op://V/Other/credential")
     with (
         mock.patch.object(sshconnect.sandbox.access, "used", return_value=[entry]),

@@ -15,7 +15,6 @@ import yaml
 from agentic_sandboxes import (
     access,
     approval,
-    auth,
     buildguard,
     docker,
     generate,
@@ -222,7 +221,7 @@ def test_its_own_settings_add_what_belongs_to_its_folder(tmp_path: Path) -> None
     own_settings(
         billing,
         "security:\n  hidden: [certs/]\n  replace: {.env: .env.agbox}\n"
-        "auth:\n  bb:\n    token: stored\n  key:\n    ssh: ~/.ssh/billing.pub\n"
+        "auth:\n  bb:\n    token: stored\n  key:\n    token: 'op://V/Billing/credential'\n"
         "git:\n  access:\n    origin: bb\n    upstream: key\n",
     )
     touch(billing, ".env.agbox", "DB_HOST=billing-db\n")
@@ -242,7 +241,7 @@ def test_its_own_settings_add_what_belongs_to_its_folder(tmp_path: Path) -> None
     assert "origin" not in config.git_access
 
 
-def test_its_folder_is_the_agent_s_for_links_and_keys(tmp_path: Path) -> None:
+def test_its_folder_is_the_agent_s_for_links(tmp_path: Path) -> None:
     root = project(tmp_path, "shop")
     billing = repository(tmp_path, "billing")
     secret = touch(tmp_path, "elsewhere/id_ed25519", "PRIVATE")
@@ -250,17 +249,12 @@ def test_its_folder_is_the_agent_s_for_links_and_keys(tmp_path: Path) -> None:
     (root / "stand.env").symlink_to(secret)
     own_settings(
         billing,
-        "security:\n  replace: {.env: ../shop/stand.env}\n"
-        "auth:\n  key:\n    ssh: keys/deploy.pub\n",
+        "security:\n  replace: {.env: ../shop/stand.env}\n",
     )
-    touch(billing, "keys/deploy.pub", "ssh-ed25519 AAAA x\n")
     config = add(root, "    - path: ../billing\n")
     commit(root)
     with pytest.raises(cfg.ConfigError, match="symbolic link"):
         workspace.sandbox_covered(config, None)
-    # A key in the added folder: the agent could swap it for another of yours.
-    with pytest.raises(cfg.ConfigError, match="inside .*billing.*the agent can"):
-        auth.ssh_key(config.auth["billing.key"], config)
 
 
 def test_two_projects_that_add_each_other_load(tmp_path: Path) -> None:
@@ -330,7 +324,7 @@ def test_its_remotes_that_get_a_credential_are_pinned(tmp_path: Path) -> None:
     billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
     own_settings(
         billing,
-        "auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    origin: key\n",
+        "auth:\n  key:\n    token: stored\ngit:\n  access:\n    origin: key\n",
     )
     config = add(root, "    - path: ../billing\n")
     text = approval.remotes_text(config, projects.remotes(config))
@@ -458,7 +452,7 @@ def test_init_again_keeps_projects_and_writes_none_of_their_credentials(
     billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
     own_settings(
         billing,
-        "auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    origin: key\n",
+        "auth:\n  key:\n    token: stored\ngit:\n  access:\n    origin: key\n",
     )
     config = add(root, "    - path: ../billing\n")
     texts = wizard.texts(wizard.current(config))
@@ -481,7 +475,7 @@ def test_its_remotes_get_what_its_own_git_access_names_alone(tmp_path: Path) -> 
     billing = repository(tmp_path, "billing", "git@github.com:me/billing.git")
     own_settings(
         billing,
-        "auth:\n  key:\n    ssh: ~/.ssh/b.pub\ngit:\n  access:\n    origin: key\n",
+        "auth:\n  key:\n    token: stored\ngit:\n  access:\n    origin: key\n",
     )
     config = add(root, "    - path: ../billing\n")
     found = {

@@ -25,7 +25,7 @@ what it proposes from what it found, to take with one key or go through:
 - **services** it may reach: data services (mysql, postgres, redis, …)
   checked, or none;
 - **internet**: strict (only listed domains, recommended) or open;
-- **git remotes**: each remote with the credential it proposes (see
+- **git remotes**: each remote with the token it proposes (see
   [git-and-credentials.md](git-and-credentials.md));
 - **hidden files**: `.env` and the defaults, plus secret-looking files it
   found (keys, `credentials.json`, JSON with a `private_key`), and your own
@@ -148,7 +148,7 @@ the top level is refused with what to write instead.
 
 ### auth and git
 
-`auth` names the credentials git and remote MCP servers may use (see
+`auth` names the tokens git and remote MCP servers may use (see
 [MCP servers](#a-remote-servers-token-kept-on-your-machine)), `git.access`
 says which remote uses which, and `git.identity` sets the
 name and email on the agent's commits (empty: yours). See
@@ -159,8 +159,8 @@ name and email on the agent's commits (empty: yours). See
 `image: service:app` uses whatever the `app` service of the folder's compose
 file uses (building it first if needed), so the sandbox has the same tools as
 your dev environment. Base images must be Debian/Ubuntu (apt) or Alpine (apk)
-based; agbox installs `python3` (3.7 or newer) into them for its proxy, SSH
-agent filter and start-up.
+based; agbox installs `python3` (3.7 or newer) into them for its proxy and
+start-up.
 
 Tools installed in `install` must end up somewhere every user can run them
 (`/usr/local/bin`); the agent runs as an unprivileged user, not root.
@@ -468,8 +468,8 @@ sudo, the Docker socket, mounts beyond the clone, the read-only rules file,
 the proxy's tokens, the firewall, connections past the proxy and
 to your machine. It also lists the secrets still readable in the sandbox:
 unhidden `.env` and key files, API keys and private keys in files, git history
-and environment variables, its own login, MCP servers' settings and the keys
-of the SSH agent. It reports each secret by its place and kind, never its
+and environment variables, its own login, MCP servers' settings and any SSH
+agent. It reports each secret by its place and kind, never its
 value, and says what to hide or rotate. It only looks: it writes nothing but
 in `/tmp`, uses nothing it finds, and tries no exploit, so it can't tell
 you about kernel or container runtime vulnerabilities. Only you start it.

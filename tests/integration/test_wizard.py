@@ -10,9 +10,9 @@ from unittest import mock
 import pytest
 
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes import generate, gitrepos, sshkeys, wizard
+from agentic_sandboxes import generate, gitrepos, wizard
 from agentic_sandboxes.docker import Check
-from tests.helpers import SAIL_COMPOSE, ScriptedUI, public_key, touch
+from tests.helpers import SAIL_COMPOSE, ScriptedUI, touch
 
 ALL_STEPS = [
     "Git identity",
@@ -24,7 +24,6 @@ ALL_STEPS = [
     "Agent rules",
     ".gitignore",
 ]
-KEY = sshkeys.parse_lines(public_key(b"k", "work@laptop"))[0]
 
 
 @pytest.fixture
@@ -144,14 +143,7 @@ def test_no_login_is_asked(root: Path) -> None:
     assert not any(line.startswith("login") for line in ui.summary)
 
 
-def test_ssh_offers_new_keys_agent_keys_and_key_files(
-    root: Path, tmp_path: Path
-) -> None:
-    usual = sshkeys.Agent(sshkeys.YOUR_AGENT, tmp_path / "agent.sock", True)
-    onepassword = sshkeys.Agent(sshkeys.ONEPASSWORD, tmp_path / "op.sock", False)
-    secretive = sshkeys.Agent("Secretive", tmp_path / "s.sock", False)
-    held = sshkeys.parse_lines(public_key(b"d", "deploy"))[0]
-    (tmp_path / "id_work").write_text("private", encoding="utf-8")
+def test_a_remote_can_go_without_a_token(root: Path) -> None:
     subprocess.run(
         ["git", "-C", str(root), "remote", "add", "origin", "git@github.com:me/app"],
         check=True,
@@ -160,60 +152,26 @@ def test_ssh_offers_new_keys_agent_keys_and_key_files(
 
     def pick(options: list[str]) -> int:
         seen.extend(options)
-        return next(i for i, o in enumerate(options) if o.startswith("~/.ssh/"))
+        return wizard.NOTHING
 
-    with (
-        mock.patch.object(
-            sshkeys, "agents", return_value=[usual, onepassword, secretive]
-        ),
-        mock.patch.object(
-            sshkeys,
-            "agent_keys",
-            side_effect=lambda a: [held] if a is onepassword else [],
-        ),
-        mock.patch.object(
-            sshkeys,
-            "key_files",
-            return_value=[(tmp_path / "id_work.pub", KEY), (tmp_path / "x.pub", held)],
-        ),
-        mock.patch.object(sshkeys, "onepassword_cli", return_value=True),
-        mock.patch.object(
-            gitrepos,
-            "resolve_ssh",
-            lambda host, user, port: gitrepos.Ssh("git", host, 22),
-        ),
+    with mock.patch.object(
+        gitrepos, "resolve_ssh", lambda host, user, port: "github.com"
     ):
-        notes: list[str] = []
         # identity, agents, base, services (how, which), internet;
-        # git: change one, origin, an SSH key, which, then use these
+        # git: change one, origin, nothing, then use these
         ui = ScriptedUI(
             wizard.GO_THROUGH,
             *[None] * 6,
             wizard.CHANGE_ONE,
             None,
-            wizard.SSH_KEY,
             pick,
             wizard.USE_GIT,
             *[None] * 5,
         )
-        ui.note = notes.append  # type: ignore[method-assign]
         answers = wizard.run(root, ui)
     assert answers is not None
-    assert seen[:2] == [
-        "New key for this project, made in 1Password",
-        "New key for this project, ~/.ssh/agbox-app, added to your SSH agent",
-    ]
-    assert "deploy (ssh-ed25519)  in 1Password" in seen
-    # A key file already held by an agent is offered once, from the agent.
-    assert [o for o in seen if o.startswith("~/.ssh/")] == [
-        "~/.ssh/id_work.pub  key file, added to your SSH agent"
-    ]
-    [origin] = answers.git
-    assert origin.ssh == wizard.SshChoice(
-        "~/.ssh/id_work.pub", usual, KEY, key_file=tmp_path / "id_work"
-    )
-    assert "git        origin → SSH key ~/.ssh/id_work.pub" in ui.summary
-    assert any(n.startswith("Secretive: make a new key in the app") for n in notes)
+    assert seen == ["Token  kept on this machine; asked for after this", "Nothing"]
+    assert answers.git == []
 
 
 def test_the_rules_are_proposed_and_pointed_to(root: Path) -> None:
@@ -227,44 +185,34 @@ def test_the_rules_are_proposed_and_pointed_to(root: Path) -> None:
     assert (root / "CLAUDE.md").read_text() == "@AGBOX-RULES.md\n"
 
 
-def test_remotes_get_a_token_or_a_new_key_never_yours(root: Path) -> None:
+def test_every_remote_gets_a_token_ssh_ones_too(root: Path) -> None:
     for name, url in (
         ("origin", "git@github.com:me/app.git"),
         ("work", "https://git.example.com/team/app.git"),
         ("alias", "git@work-git:team/other.git"),
     ):
         subprocess.run(["git", "-C", str(root), "remote", "add", name, url], check=True)
-    work_git = gitrepos.Ssh("git", "git.example.com", 22)
-    github = gitrepos.Ssh("git", "github.com", 22, identity_files=("~/.ssh/id_k",))
-    agent = sshkeys.Agent(sshkeys.YOUR_AGENT, root / "agent.sock", True)
-    with (
-        mock.patch.object(
-            gitrepos,
-            "resolve_ssh",
-            lambda host, user, port: work_git if host == "work-git" else github,
-        ),
-        mock.patch.object(sshkeys, "agents", return_value=[agent]),
-        mock.patch.object(sshkeys, "agent_keys", return_value=[KEY]),
-        mock.patch.object(
-            sshkeys,
-            "key_files_at",
-            side_effect=lambda path: [KEY] if path.name == "id_k.pub" else [],
-        ),
+    with mock.patch.object(
+        gitrepos,
+        "resolve_ssh",
+        lambda host, user, port: "git.example.com" if host == "work-git" else host,
     ):
         ui = ScriptedUI(None)
         answers = wizard.run(root, ui)
         shown = [f"{r.name}  {r.shown}" for r in wizard._remote_repos(root)]
     assert "alias  git.example.com/team/other" in shown
     assert answers is not None
-    # HTTPS: a token; SSH: a new key for that remote alone, never the key
-    # your ssh uses there (it may open every repository of yours).
-    new_key = "SSH key: a new one, ~/.ssh/agbox-app-{}; add its public key on the host"
+    # Over HTTPS in the sandbox, an SSH remote too: a token each.
     shown = {c.remote.name: c.shown for c in answers.git}
-    assert shown["work"] == "token, kept on this machine (auth `git`)"
-    for name in ("origin", "alias"):
-        assert shown[name].startswith(new_key.format(name))
-    assert all(c.ssh is None or c.ssh.key is None for c in answers.git)
-    assert "git        work → token, kept on this machine (auth `git`)" in ui.summary
+    assert shown == {
+        "origin": "token, kept on this machine (auth `github`)",
+        "work": "token, kept on this machine (auth `git`)",
+        "alias": "token, kept on this machine (auth `git`)",
+    }
+    assert "git        origin → token, kept on this machine (auth `github`)" in (
+        ui.summary
+    )
+    assert not any("SSH key" in line for line in ui.summary)
 
 
 def test_no_git_access_is_one_answer(root: Path) -> None:

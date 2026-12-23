@@ -176,11 +176,9 @@ def test_a_remote_git_access_does_not_name_gets_nothing_and_no_pin(
     approval.check(config, interactive=False)
 
 
-def test_a_remote_with_an_ssh_key_is_pinned(root: Path) -> None:
-    from tests.helpers import public_key
-
+def test_an_ssh_remote_with_a_token_is_pinned(root: Path) -> None:
     _remote(root, "origin", "git@example.com:team/app.git")
-    edit_config(root, "auth: {}\n", f"auth:\n  k:\n    ssh: {public_key(b'k')}\n")
+    edit_config(root, "auth: {}\n", "auth:\n  k:\n    token: stored\n")
     edit_config(root, "  access: {}\n", "  access:\n    origin: k\n")
     config = cfg.load(root)
     approval.approve(config)

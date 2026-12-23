@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The folder's git remotes: URLs, SSH aliases, host keys, tokens and rewrites."""
+"""The folder's git remotes: URLs, SSH aliases, tokens and rewrites."""
 
 from __future__ import annotations
 
@@ -10,8 +10,7 @@ from unittest import mock
 import pytest
 
 from agentic_sandboxes import gitrepos
-from agentic_sandboxes.gitrepos import Repo, Ssh
-from tests.helpers import public_key
+from agentic_sandboxes.gitrepos import Repo
 
 APP = Repo("bitbucket.org", "team/app")
 
@@ -79,7 +78,7 @@ def test_an_ssh_only_label_is_left_out_of_the_https_host() -> None:
     assert gitrepos.https_host("ssh.com") == "ssh.com"
 
 
-def _ssh_g(tmp_path: Path, config: str, host: str) -> Ssh | None:
+def _ssh_g(tmp_path: Path, config: str, host: str) -> str | None:
     """resolve_ssh with `config` as the only ssh configuration."""
     (tmp_path / "config").write_text(config, encoding="utf-8")
     real = subprocess.run
@@ -92,15 +91,12 @@ def _ssh_g(tmp_path: Path, config: str, host: str) -> Ssh | None:
 
 
 def test_an_alias_is_resolved_as_ssh_does(tmp_path: Path) -> None:
-    ssh = _ssh_g(
+    hostname = _ssh_g(
         tmp_path,
-        "Host work-git\n  HostName git.example.com\n  User git\n  Port 2222\n",
+        "Host work-git\n  HostName Git.Example.com\n  User git\n  Port 2222\n",
         "work-git",
     )
-    assert ssh is not None
-    assert (ssh.user, ssh.hostname, ssh.port) == ("git", "git.example.com", 2222)
-    assert ssh.url("team/app.git") == "ssh://git@git.example.com:2222/team/app.git"
-    assert ssh.known_hosts_name == "[git.example.com]:2222"
+    assert hostname == "git.example.com"
 
 
 @pytest.mark.parametrize("host", ["-oProxyCommand=x", "a;b", "a b", "$(x)", ""])
@@ -110,21 +106,16 @@ def test_a_host_ssh_could_misread_is_not_resolved(host: str) -> None:
     run.assert_not_called()
 
 
-def _resolver(
-    table: dict[str, Ssh],
-) -> gitrepos.Resolver:
+def _resolver(table: dict[str, str]) -> gitrepos.Resolver:
     return lambda host, user, port: table.get(host)
-
-
-WORK = Ssh("git", "git.example.com", 22, ("~/.ssh/known_hosts",))
 
 
 def test_an_aliased_remote_names_the_real_repository() -> None:
     remote = gitrepos.remote(
-        "work", "git@work-git:team/app.git", _resolver({"work-git": WORK})
+        "work", "git@work-git:team/app.git", _resolver({"work-git": "git.example.com"})
     )
     assert remote.repo == Repo("git.example.com", "team/app")
-    assert remote.ssh == WORK
+    assert remote.ssh
     assert remote.shown == "git.example.com/team/app"
 
 
@@ -167,14 +158,11 @@ def test_a_git_file_not_naming_a_git_directory_gives_no_remotes(tmp_path: Path) 
     assert gitrepos.remotes(tmp_path) == []
 
 
-def test_known_host_lines_come_from_your_known_hosts(tmp_path: Path) -> None:
-    known = tmp_path / "known_hosts"
-    known.write_text(
-        f"git.example.com {public_key(b'k')}\nother.example.com {public_key(b'd')}\n",
-        encoding="utf-8",
-    )
-    ssh = Ssh("git", "git.example.com", 22, (str(known),))
-    assert gitrepos.known_host_lines(ssh) == [f"git.example.com {public_key(b'k')}"]
+def test_an_https_remote_is_no_ssh_one_and_an_unresolved_one_still_is() -> None:
+    assert not gitrepos.remote("o", "https://github.com/me/app.git").ssh
+    unresolved = gitrepos.remote("o", "git@github.com:me/app.git", _resolver({}))
+    assert unresolved.ssh
+    assert unresolved.repo == Repo("github.com", "me/app")
 
 
 def _git(*args: str) -> None:
