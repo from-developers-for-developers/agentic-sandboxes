@@ -43,8 +43,9 @@ but commits you fetch.
 
 At each start (and `agbox sync`), what you have not committed reaches the
 agent's branch working tree: staged and unstaged changes to tracked files
-(`git diff HEAD --binary`) and untracked files git doesn't ignore
-(`git ls-files -o --exclude-standard`), minus anything `hidden` matches.
+and new files you staged (`git diff HEAD --binary`), minus anything `hidden`
+matches. Untracked files never cross (changed after review: a merged
+`.gitignore` change could otherwise pull in an untracked secret).
 Applied in the clone only when the agent has not changed its working tree
 since the last start; otherwise left out and said so.
 
