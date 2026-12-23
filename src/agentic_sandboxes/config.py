@@ -2575,8 +2575,8 @@ def _login_gone(data: dict[str, Any], path: Path) -> None:
             f"{path}: `agent.login: sandbox` is gone: the agent never holds its "
             "login now; it stays on this machine and agbox's proxy adds it to "
             "the agent's API calls. Remove the line and store a token: "
-            "`agbox token setup` (runs `claude setup-token` in the sandbox "
-            "image), `claude setup-token` here then `agbox token set`, or "
+            "`agbox token setup` (runs `claude setup-token` in a throwaway "
+            "container), `claude setup-token` here then `agbox token set`, or "
             "`agbox token set` with an Anthropic API key"
         )
     raise ConfigError(

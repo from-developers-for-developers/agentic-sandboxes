@@ -604,6 +604,14 @@ def _build_dockerfile(config: Config, tag: str, path: Path, text: str) -> None:
         raise ConfigError(f"image: building {path} failed; see the output above")
 
 
+def build_context(tag: str, context: Path) -> bool:
+    """`docker build` of `context`, a folder agbox wrote itself, as `tag`;
+    whether it worked (Docker's output shown)."""
+    args = ["docker", "build", "-t", tag, str(context)]
+    progress.command(args)
+    return subprocess.run(args).returncode == 0
+
+
 def _run(
     args: list[str], cwd: Path | None = None, env: dict[str, str] | None = None
 ) -> None:

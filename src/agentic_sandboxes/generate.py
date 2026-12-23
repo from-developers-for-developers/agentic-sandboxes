@@ -42,8 +42,10 @@ from .config import (
     Config,
     ConfigError,
     app_name,
+    cache_dir,
     mcp_proxied,
 )
+from .docker import DEFAULT_IMAGE
 from .rules import RULES_NAME
 
 HOME = "/home/agent"
@@ -371,6 +373,47 @@ def dockerfile(
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
     return body + f'LABEL agbox.recipe="{digest}"\n', digest
+
+
+def setup_image_name(agent: Agent) -> str:
+    """The image `agbox token setup` runs the agent's setup command in: one
+    per agent, the same for every folder."""
+    return f"agbox/{app_name()}-token-setup-{agent.name}:latest"
+
+
+def setup_dockerfile(agent: Agent) -> tuple[str, str]:
+    """setup_image_name's Dockerfile and recipe hash: agbox's default base
+    with its base tools and the agent's CLI, nothing of any folder's
+    settings (no sandbox.image, sandbox.install or host values), so a
+    folder's image never runs while a token is printed."""
+    lines = [
+        f"# {HEADER}",
+        "# agbox token setup: the agent's CLI alone.",
+        f"FROM {DEFAULT_IMAGE}",
+        "USER root",
+        "COPY setup.sh /tmp/agbox-setup.sh",
+        "RUN sh /tmp/agbox-setup.sh && rm /tmp/agbox-setup.sh",
+        "RUN set -e; " + " && ".join(agent.install),
+        *(f"ENV {key}={json.dumps(value)}" for key, value in agent.env.items()),
+        f"ENV HOME={HOME}",
+        "USER agent",
+        f"WORKDIR {HOME}",
+    ]
+    body = "\n".join(lines) + "\n"
+    digest = hashlib.sha256((body + SETUP_SH).encode()).hexdigest()[:16]
+    return body + f'LABEL agbox.recipe="{digest}"\n', digest
+
+
+def write_setup_context(agent: Agent) -> Path:
+    """setup_dockerfile's build context, written anew in agbox's cache: the
+    Dockerfile and setup.sh, nothing else."""
+    context = cache_dir() / "token-setup" / agent.name
+    shutil.rmtree(context, ignore_errors=True)
+    context.mkdir(parents=True)
+    text, _ = setup_dockerfile(agent)
+    _write(context / "Dockerfile", text)
+    _write(context / "setup.sh", SETUP_SH)
+    return context
 
 
 def _ssh_steps() -> list[str]:

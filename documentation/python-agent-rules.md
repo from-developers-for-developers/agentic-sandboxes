@@ -74,7 +74,8 @@ changelog and in [limitations.md](limitations.md):
   its prefix on the host; none known: no start), to the agent's API host and
   paths alone, and drops every other credential header the agent sends
   there. `agbox token setup` runs the agent's setup command in a throwaway
-  container of the sandbox image with nothing of the host mounted. The
+  container of agbox's own image (the default base and the agent's CLI,
+  never a folder's image or install steps) with nothing of the host mounted. The
   Claude app's `--app-login` still puts the app's own login in the session.
   The proxy adds a
   git token to the git requests of the repositories `git.access` gives it

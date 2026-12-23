@@ -123,13 +123,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   alone, from a start until no sandbox of the folder runs. A login the agent
   makes itself in the sandbox (Claude Code's `/login`) is kept there, where
   it can read it; agbox names one at each start.
-- **`agbox token setup` runs Claude in the sandbox image with Docker's
-  network.** The throwaway container that runs `claude setup-token` mounts
-  nothing of your machine and has no capabilities, but it starts past the
-  image's entrypoint, without the firewall and proxy, so it reaches what
-  Docker's default network does while you sign in. What the image holds
-  (its base, `sandbox.install`) sees the token it prints, as the sandbox's
-  proxy would.
+- **`agbox token setup` runs Claude with Docker's network.** The throwaway
+  container that runs `claude setup-token` mounts nothing of your machine
+  and has no capabilities, but it has no firewall or proxy, so it reaches
+  what Docker's default network does while you sign in. Its image is agbox's
+  own (the default base, its base tools and Claude Code, never a folder's
+  image or `sandbox.install`): what that holds sees the token it prints.
 - **A remote's git token can be used for its repository while the sandbox
   runs.** The agent never reads it, and the proxy adds it to that
   repository's git requests only (fetch and push over HTTPS), so it can't

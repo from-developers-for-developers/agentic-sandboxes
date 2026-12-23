@@ -177,36 +177,31 @@ def test_the_token_is_offered_once_and_stored(home: Path) -> None:
         mock.patch("getpass.getpass", return_value="sk-ant-oat01-x\n"),
         mock.patch.object(credentials, "_keychain", return_value=False),
     ):
-        # Global settings: no image to make it in; pasted.
-        initialization._offer_token(ScriptedUI(), "claude", None)  # type: ignore[arg-type]
+        # No sign-in in a container: pasted.
+        initialization._offer_token(ScriptedUI(False), "claude")  # type: ignore[arg-type]
         assert credentials.load("claude") == "sk-ant-oat01-x"
         with mock.patch("getpass.getpass") as again:
-            initialization._offer_token(ScriptedUI(), "claude", None)  # type: ignore[arg-type]
+            initialization._offer_token(ScriptedUI(), "claude")  # type: ignore[arg-type]
         again.assert_not_called()
 
 
 def test_a_pasted_secret_of_no_known_kind_is_not_stored(home: Path) -> None:
     notes: list[str] = []
-    ui = ScriptedUI()
+    ui = ScriptedUI(False)
     ui.note = notes.append  # type: ignore[method-assign]
     with (
         mock.patch("shutil.which", return_value=None),
         mock.patch("getpass.getpass", return_value="not-a-claude-token"),
         mock.patch.object(credentials, "_keychain", return_value=False),
     ):
-        initialization._offer_token(ui, "claude", None)  # type: ignore[arg-type]
+        initialization._offer_token(ui, "claude")  # type: ignore[arg-type]
         assert credentials.load("claude") is None
     assert "subscription token (sk-ant-oat…)" in notes[0]
 
 
-def test_without_claude_here_init_offers_the_container(
-    home: Path, tmp_path: Path
-) -> None:
+def test_without_claude_here_init_offers_the_container(home: Path) -> None:
     from agentic_sandboxes.cli import token
 
-    root = (tmp_path / "app").resolve()
-    root.mkdir()
-    cfg.create(root, "claude")
     done: list[str] = []
     ui = ScriptedUI(True)  # sign in in a container
     ui.done = done.append  # type: ignore[method-assign]
@@ -217,8 +212,8 @@ def test_without_claude_here_init_offers_the_container(
         mock.patch.object(token, "setup_here", return_value=kind) as setup,
         mock.patch("getpass.getpass") as pasted,
     ):
-        initialization._offer_token(ui, "claude", root)  # type: ignore[arg-type]
-    image.assert_called_once()
+        initialization._offer_token(ui, "claude")  # type: ignore[arg-type]
+    image.assert_called_once_with(CLAUDE)
     assert setup.call_args.args[:2] == (CLAUDE, "img")
     pasted.assert_not_called()
     assert done == ["stored Claude Code's subscription token on this machine"]

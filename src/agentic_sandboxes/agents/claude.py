@@ -56,8 +56,8 @@ CLAUDE = Agent(
             ),
         ),
         how_to_get=(
-            "`agbox token setup` (runs `claude setup-token` in the sandbox "
-            "image), or `claude setup-token` on this machine then `agbox token "
+            "`agbox token setup` (runs `claude setup-token` in a throwaway "
+            "container), or `claude setup-token` on this machine then `agbox token "
             "set`, or `agbox token set` with an Anthropic API key"
         ),
         stored_login=".claude/.credentials.json",

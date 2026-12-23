@@ -298,8 +298,12 @@ With an API key, Claude Code may ask once whether to use the key it finds
 in its environment: say yes, it is agbox's placeholder.
 
 `agbox token setup` needs no Claude on your machine: it runs
-`claude setup-token` in a container of the folder's sandbox image (built
-first when there is none, as `agbox install` would), removed when it ends.
+`claude setup-token` in a container of agbox's own sign-in image
+(`agbox/agbox-token-setup-claude`: agbox's default base, `debian:bookworm-slim`,
+with its base tools and Claude Code alone; built first when it is missing or
+out of date), removed when it ends. No folder's `sandbox.image`, Dockerfile,
+`sandbox.install` or host values go into it, so nothing a project adds runs
+while the token is printed, and it works in any folder.
 Nothing of your machine is mounted (no folder, none of agbox's state), it
 runs as the image's unprivileged user with no capabilities, and past the
 image's entrypoint, so without its firewall and proxy: it reaches what

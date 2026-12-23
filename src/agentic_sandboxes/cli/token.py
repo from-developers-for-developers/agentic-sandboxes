@@ -4,8 +4,9 @@ proxy to add; the agent never holds it. Git's credentials are `agbox auth`.
 
   agbox token                         whether it is stored, and its kind
   agbox token set|clear [AGENT]       the agent's (default: claude)
-  agbox token setup [AGENT]           sign in in a throwaway container of the
-                                      sandbox image and store the token printed
+  agbox token setup [AGENT]           sign in in a throwaway container of
+                                      agbox's own image (the agent's CLI alone)
+                                      and store the token printed
 
 The stored secret's start says its kind (agents.Credential.kinds): for
 Claude, a subscription token from `claude setup-token` or an Anthropic API
@@ -30,7 +31,6 @@ import tty
 from pathlib import Path
 from typing import BinaryIO
 
-from .. import config as cfg
 from .. import credentials, docker, generate
 from ..agents import Agent, Credential, CredentialKind
 from ..errors import AgboxError
@@ -63,7 +63,7 @@ def command(words: list[str], start: Path) -> int:
     if action == "set":
         return _set(agent)
     if action == "setup":
-        return setup(agent, start)
+        return setup(agent)
     if action == "clear":
         if credentials.clear(agent.name):
             print(f"agbox: removed {agent.title}'s token")
@@ -122,29 +122,33 @@ def _status(agent: Agent) -> int:
     return 0 if kind is not None else 1
 
 
-def setup(agent: Agent, start: Path) -> int:
+def setup(agent: Agent) -> int:
     """`agbox token setup`: the agent's setup command (`claude setup-token`) in
-    a throwaway container of the sandbox image, its token taken from what it
-    prints and stored, never shown."""
+    a throwaway container of agbox's own sign-in image (ensure_image), its
+    token taken from what it prints and stored, never shown."""
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         raise AgboxError("`agbox token setup` signs you in: run it in a terminal")
-    config = cfg.find(start)
-    kind = setup_here(agent, ensure_image(config, agent))
+    kind = setup_here(agent, ensure_image(agent))
     print(f"agbox: stored {agent.title}'s {kind.title} on this machine")
     return 0
 
 
-def ensure_image(config: cfg.Config, agent: Agent) -> str:
-    """The sandbox image's name, built first (`agbox install`) when there is
-    none yet."""
+def ensure_image(agent: Agent) -> str:
+    """The name of the image the setup command runs in, built first when it
+    is missing or out of date: agbox's default base with the agent's CLI
+    alone (generate.setup_dockerfile), never a folder's own image or
+    `sandbox.install`, which would run with the network open while the
+    token is printed."""
     docker.require_docker()
-    image = generate.image_name(config, agent)
-    if docker.image_labels(image) is None:
-        print(f"agbox: no sandbox image yet; building {image} first", flush=True)
-        if sandbox.install(config, agent) != 0:
+    image = generate.setup_image_name(agent)
+    _, digest = generate.setup_dockerfile(agent)
+    labels = docker.image_labels(image)
+    if labels is None or labels.get("agbox.recipe") != digest:
+        print(f"agbox: building {image} for the sign-in", flush=True)
+        if not docker.build_context(image, generate.write_setup_context(agent)):
             raise AgboxError(
-                "the sandbox image could not be built; see the output above, "
-                "then `agbox token setup` again"
+                f"{image} could not be built; see the output above, then "
+                "`agbox token setup` again"
             )
     return image
 

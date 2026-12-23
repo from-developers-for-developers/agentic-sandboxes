@@ -58,7 +58,7 @@ All under `src/agentic_sandboxes/`:
 | `credentials.py` | The agent's token (and the other tokens agbox stores): kept in the macOS Keychain or a private file, never in the folder. Which kind it is (subscription token, API key) is the agent's `Credential` (`agents/`), told by how it starts. |
 | `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings and MCP paths. |
 | `assets/` | The shell scripts the image runs: `setup.sh` (build time) and `entrypoint.sh` (every start). |
-| `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell; starts the agent again after an applied proposal), `proposals` (asks you about the agent's proposal), `domains`, `token` (the agent's token: stored after its kind is checked, or got from `claude setup-token` in a throwaway container of the sandbox image). |
+| `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell; starts the agent again after an applied proposal), `proposals` (asks you about the agent's proposal), `domains`, `token` (the agent's token: stored after its kind is checked, or got from `claude setup-token` in a throwaway container of agbox's own sign-in image: the default base and the agent's CLI, `generate.setup_dockerfile`). |
 
 ## What a start does
 
