@@ -49,15 +49,6 @@ class Repo:
     host: str  # lower case
     path: str  # team/app: no leading or trailing "/", no ".git"
 
-    @property
-    def url(self) -> str:
-        return f"https://{self.host}/{self.path}.git"
-
-    @property
-    def endpoint(self) -> str:
-        """Where git in the sandbox sends it: the proxy's git port."""
-        return f"http://127.0.0.1:{GIT_PORT}/{self.host}/{self.path}.git"
-
 
 @dataclass(frozen=True)
 class Remote:
@@ -163,24 +154,6 @@ def _path(path: str) -> str | None:
     ):
         return None
     return path
-
-
-@dataclass(frozen=True, order=True)
-class Pattern:
-    """A route of the proxy's git port: host/path (that repository) or
-    host/path/* (the repositories under it; host/* for every one there)."""
-
-    host: str
-    path: str  # "" for host/*
-    under: bool  # path/* rather than path itself
-
-    @property
-    def text(self) -> str:
-        return (
-            self.host
-            + (f"/{self.path}" if self.path else "")
-            + ("/*" if self.under else "")
-        )
 
 
 def repo_key(path: str) -> str:

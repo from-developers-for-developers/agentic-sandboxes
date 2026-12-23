@@ -14,7 +14,6 @@ from collections.abc import Iterable
 
 from . import credentials, gitrepos, onepassword
 from .config import Auth, Config
-from .errors import AgboxError
 
 
 def token(entry: Auth) -> str | None:
@@ -61,13 +60,3 @@ def how_to_get(config: Config, name: str) -> str:
     ):
         return MCP_HOW_TO_GET
     return "best one allowed only what it is used for"
-
-
-def require_token(entry: Auth) -> str:
-    secret = token(entry)
-    if secret is None:
-        raise AgboxError(
-            f"auth: `{entry.name}` needs its token, and none is stored: run "
-            f"`agbox auth set {entry.name}` on this machine"
-        )
-    return secret

@@ -612,8 +612,8 @@ def test_home_volume_names_follow_the_compose_project(root: Path) -> None:
     ]
 
 
-APP = access.TokenRoute("bitbucket.org", "team/app", False, "x-token-auth:test-token")
-GROUP = access.TokenRoute("example.com", "group/b", False, "x-token-auth:group-token")
+APP = access.TokenRoute("bitbucket.org", "team/app", "x-token-auth:test-token")
+GROUP = access.TokenRoute("example.com", "group/b", "x-token-auth:group-token")
 ENDPOINT = APP.endpoint("team/app.git")
 GIT = access.Setup(
     tokens=[APP, GROUP],

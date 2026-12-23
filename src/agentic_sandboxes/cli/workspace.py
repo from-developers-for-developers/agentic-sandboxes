@@ -19,8 +19,6 @@ from ..errors import AgboxError
 # out there is the one the sandbox follows. Set by cli.main.
 started_in: Path | None = None
 
-SYNC_WHAT = ("all", "git", "files")
-
 # Where a line for you goes: the terminal, or a list (agbox-fetch's answer).
 Say = Callable[[str], None]
 

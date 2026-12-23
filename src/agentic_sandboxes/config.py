@@ -612,13 +612,6 @@ class Project:
         return entry
 
 
-def slug(name: str) -> str:
-    """Normalize a name the way Docker Compose does for project names: what
-    the folder's own stack is called."""
-    value = re.sub(r"[^a-z0-9_-]", "", name.lower())
-    return value or "project"
-
-
 def docker_name(name: str) -> str:
     """`name` as a part of an image, project, network or volume name agbox
     creates: lower case letters and digits joined by single dashes."""

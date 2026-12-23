@@ -23,28 +23,26 @@ from dataclasses import dataclass, field
 from . import gitrepos
 from .config import Auth, Config
 from .errors import ConfigError
-from .gitrepos import GIT_PORT, Pattern, Remote, Repo
+from .gitrepos import GIT_PORT, Remote, Repo
 
 
 @dataclass(frozen=True)
 class TokenRoute:
     """What the proxy's git port passes on, with which token: one repository,
-    a remote's that git.access gives the token (`under`, the proxy's
-    repositories under a path, is never made here)."""
+    a remote's that git.access gives the token."""
 
     host: str
     path: str
-    under: bool
     secret: str  # "user:token"
 
     @property
     def text(self) -> str:
-        """As in AGBOX_GIT_REPOS: host/path, host/path/* or host/*."""
-        return Pattern(self.host, self.path, self.under).text
+        """As in AGBOX_GIT_REPOS: host/path."""
+        return f"{self.host}/{self.path}"
 
-    def endpoint(self, path: str | None = None) -> str:
-        base = f"http://127.0.0.1:{GIT_PORT}/{self.host}"
-        return f"{base}/{path if path is not None else self.path}"
+    def endpoint(self, path: str) -> str:
+        """Where git sends `path` (a remote's spelling of the repository)."""
+        return f"http://127.0.0.1:{GIT_PORT}/{self.host}/{path}"
 
 
 @dataclass
@@ -119,7 +117,7 @@ def plan(
             )
         route = routes.setdefault(
             repo_key,
-            TokenRoute(remote.repo.host, remote.repo.path, False, token_for(given)),
+            TokenRoute(remote.repo.host, remote.repo.path, token_for(given)),
         )
         to = route.endpoint(remote.repo.path + ".git")
         for prefix in [*_usual_spellings(remote.repo), remote.url]:

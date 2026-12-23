@@ -287,8 +287,8 @@ def _proxy_route(setup: access.Setup, path: str) -> tuple[str, str] | None:
     from agentic_sandboxes import sandbox_proxy
 
     class Handler(sandbox_proxy.GitHandler):
-        repos = tuple((r.host, r.path, r.under) for r in setup.tokens)
-        tokens = {(r.host, r.path, r.under): r.secret for r in setup.tokens}
+        repos = tuple((r.host, r.path) for r in setup.tokens)
+        tokens = {(r.host, r.path): r.secret for r in setup.tokens}
 
         def log_blocked(self, what: str) -> None:
             pass

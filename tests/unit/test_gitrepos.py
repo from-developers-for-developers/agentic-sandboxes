@@ -65,11 +65,6 @@ def test_other_urls_are_not_taken(url: str) -> None:
     assert gitrepos.parse(url) is None
 
 
-def test_the_endpoint_is_the_proxys_git_port() -> None:
-    assert APP.url == "https://bitbucket.org/team/app.git"
-    assert APP.endpoint == "http://127.0.0.1:3130/bitbucket.org/team/app.git"
-
-
 def test_an_ssh_only_label_is_left_out_of_the_https_host() -> None:
     assert gitrepos.parse("git@ssh.example.com:team/app.git") == Repo(
         "example.com", "team/app"
