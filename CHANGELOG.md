@@ -8,8 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-27
 
-- Fixed: `agbox init` hung, searching for hidden files over and over, when a pattern it proposes matched a file with too many spellings to hide on a disk that ignores case (`*.pem` and `.certs/localhost/fullchain.pem`): it proposed the refused list again, forever. It now says which file is refused, as a warning, and proposes hiding that file's folder as well (`/.certs/localhost/`), keeping the pattern for the other files it matches; you see the list and can change it. A refused file in the project's root has no folder to hide: init asks you to change the patterns before it writes anything. The spelling limits, and the start's refusal, are the same.
-- Fixed: the advice for a file with too many spellings escapes characters patterns give a meaning in the folder it names (`/certs[[]1]/`), and no longer names a folder of installed code above the project, which `security.hidden` can't reach.
+- Fixed: `agbox init` no longer asks for the hidden patterns forever when one matches a file with too many spellings to hide: it warns, and proposes hiding that file's folder too. `3259315`
 
 ## 2026-12-23
 
