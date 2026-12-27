@@ -76,6 +76,16 @@ def no_keychain() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def no_1password_app() -> Iterator[None]:
+    """`agbox init` offers 1Password where its app is installed: never by
+    what this machine has."""
+    from agentic_sandboxes import onepassword
+
+    with patch.object(onepassword, "_app", return_value=False):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def case_sensitive_folders() -> Iterator[None]:
     """Every folder of this machine counts as case-sensitive, as on Linux CI,
     so results do not depend on the disk the tests run on; a test that needs

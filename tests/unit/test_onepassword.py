@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import re
 import subprocess
 from collections.abc import Iterator
@@ -475,3 +476,103 @@ def test_a_refused_mcp_host_s_tokens_are_not_read_ahead(tmp_path: Path) -> None:
         "op://V/Git/credential",
         "op://V/Git/username",
     }
+
+
+# ---- what `agbox init` finds and makes in 1Password
+
+ITEM = {
+    "id": "itemid",
+    "title": "GitHub (work)",
+    "vault": {"id": "vaultid", "name": "Dev"},
+    "fields": [
+        {"id": "username", "type": "STRING", "label": "username", "value": ""},
+        {
+            "id": "f1",
+            "type": "CONCEALED",
+            "label": "token",
+            "value": "made-up-secret",
+            "section": {"id": "s1"},
+            "reference": "op://Dev/GitHub (work)/token",
+        },
+        {
+            "id": "notesPlain",
+            "type": "STRING",
+            "label": "notes",
+            "value": "made-up-note",
+            "reference": "op://Dev/itemid/notesPlain",
+        },
+    ],
+}
+
+
+@contextlib.contextmanager
+def _answering(answer: object, code: int = 0) -> Iterator[mock.MagicMock]:
+    text = json.dumps(answer) if code == 0 else ""
+    result = subprocess.CompletedProcess([], code, text, "[ERROR] no such vault\n")
+    with (
+        mock.patch("shutil.which", return_value="/bin/op"),
+        mock.patch("subprocess.run", return_value=result) as run,
+    ):
+        yield run
+
+
+def test_an_item_s_fields_come_as_references_without_values() -> None:
+    with _answering([{"id": "b", "title": "b"}, {"id": "a", "title": "A"}]):
+        assert [i.title for i in onepassword.items("Dev")] == ["A", "b"]
+    with _answering(ITEM):
+        found = onepassword.fields("Dev", onepassword.Item("itemid", "GitHub (work)"))
+    # Empty ones left out; by IDs when the name can't be in a reference.
+    assert found == [
+        onepassword.Field("token", "op://vaultid/itemid/s1/f1", True),
+        onepassword.Field("notes", "op://Dev/itemid/notesPlain", False),
+    ]
+    assert "made-up" not in repr(found)
+
+
+def test_a_new_item_is_an_api_credential_and_its_token_no_argument() -> None:
+    made = {
+        **ITEM,
+        "fields": [
+            {
+                "id": "credential",
+                "type": "CONCEALED",
+                "label": "credential",
+                "value": "made-up-secret",
+                "reference": "op://Dev/agbox/credential",
+            }
+        ],
+    }
+    with _answering(made) as run:
+        reference = onepassword.create("Dev", "agbox", "made-up-secret")
+    assert reference == "op://Dev/agbox/credential"
+    assert "made-up-secret" not in " ".join(run.call_args.args[0])
+    assert "--vault=Dev" in run.call_args.args[0]
+    sent = json.loads(run.call_args.kwargs["input"])
+    assert sent["category"] == "API_CREDENTIAL"
+    values = {field["id"]: field["value"] for field in sent["fields"]}
+    assert values == {"username": "", "credential": "made-up-secret"}
+
+
+def test_what_1password_refuses_is_said() -> None:
+    with (
+        _answering(None, 1),
+        pytest.raises(AgboxError, match="no such vault"),
+    ):
+        onepassword.items("Nope")
+
+
+def test_1password_is_offered_only_where_you_use_it() -> None:
+    with mock.patch("shutil.which", return_value=None):
+        assert not onepassword.available()
+        with mock.patch.object(onepassword, "_app", return_value=True):
+            assert onepassword.available()  # its CLI is yet to be installed
+        credentials.store(onepassword.SERVICE_ACCOUNT, "ops_test")
+        assert onepassword.available()
+        credentials.clear(onepassword.SERVICE_ACCOUNT)
+    for listed, used in (("", False), ("my.1password.com  me\n", True)):
+        result = subprocess.CompletedProcess([], 0, listed, "")
+        with (
+            mock.patch("shutil.which", return_value="/bin/op"),
+            mock.patch("subprocess.run", return_value=result),
+        ):
+            assert onepassword.available() is used

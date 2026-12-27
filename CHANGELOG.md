@@ -8,6 +8,10 @@ what agbox does not do yet, is in
 
 ## 2026-12-27
 
+- Changed: `agbox init` asks only about secret-looking files git holds, since the sandbox gets no others; the default patterns, and those of such files outside git, are still hidden, without a question.
+- Added: `agbox init` finds 1Password (its app, or `op` with an account) and can take a git token from an item you pick by vault, item and field, or save one you paste as a new API Credential item. Only the secret reference is written, to `agbox.local.yaml`.
+- Changed: no user name is asked for with a git token for GitHub, GitLab or Bitbucket, which take any.
+- Added: `agbox init` sets the model the agent starts with, yours from `~/.claude/settings.json` or `opus` (Claude Code starts a `claude setup-token` login on Sonnet), and asks whether to allow the agent everything without asking you: no unless you say yes.
 - Fixed: `agbox init` no longer asks for the hidden patterns forever when one matches a file with too many spellings to hide: it warns, and proposes hiding that file's folder too. `3259315`
 
 ## 2026-12-23

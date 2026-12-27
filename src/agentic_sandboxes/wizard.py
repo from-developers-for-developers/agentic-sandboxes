@@ -81,8 +81,8 @@ Step = Callable[[UI, int, int, "Answers", Context], None]
 
 @dataclass(frozen=True)
 class GitChoice:
-    """How the agent reaches one remote: with a token kept on this machine,
-    or with nothing."""
+    """How the agent reaches one remote: with a token, whose place init asks
+    after (this machine or 1Password), or with nothing."""
 
     remote: gitrepos.Remote
     token: bool = False
@@ -90,7 +90,7 @@ class GitChoice:
     @property
     def shown(self) -> str:
         if self.token:
-            return f"token, kept on this machine (auth `{token_name(self.remote)}`)"
+            return f"token (auth `{token_name(self.remote)}`)"
         return "nothing"
 
 
@@ -106,6 +106,8 @@ class Answers:
     image: str | None = None
     services: list[str] = field(default_factory=list)
     hidden: list[str] = field(default_factory=list)
+    # Those of `hidden` that match nothing git brings into the sandbox now.
+    standing: list[str] = field(default_factory=list)
     git_identity: dict[str, str] = field(default_factory=dict)
     outbound: str = "strict"
     gitignore: bool = False
@@ -148,12 +150,21 @@ class Answers:
             f"agents     {', '.join(AGENTS[a].title for a in self.agents)}",
             f"base       {self.image or 'agbox default (' + DEFAULT_IMAGE + ')'}",
         ]
+        for name in self.agents:
+            settings = agent_settings(self, name)
+            if AGENTS[name].default_model:
+                model = settings.get("model") or f"{AGENTS[name].title}'s default"
+                lines.append(f"model      {model}")
+            if _holds(settings, AGENTS[name].all_permissions):
+                lines.append("allowed    everything, without asking")
         lines.append(
             f"reaches    {', '.join(self.services) if self.services else 'no services'}"
         )
-        lines.append(
-            f"hidden     {', '.join(self.hidden) if self.hidden else 'nothing'}"
-        )
+        shown = [p for p in self.hidden if p not in self.standing]
+        nothing = "nothing found in git" if self.standing else "nothing"
+        lines.append(f"hidden     {', '.join(shown) or nothing}")
+        if self.standing:
+            lines.append(f"           if ever added: {', '.join(self.standing)}")
         if uses_git:
             who = self.git_identity
             lines.append(
@@ -228,7 +239,7 @@ def run(
     steps: list[Step] = []
     if has_git:
         steps.append(_identity)
-    steps += [_agents, _base]
+    steps += [_agents, _model, _permissions, _base]
     if compose and compose.services:
         steps.append(_services)
     steps.append(_internet)
@@ -293,6 +304,8 @@ def run(
     if choice == CANCEL:
         return None
     if choice == USE_THESE:
+        # Never proposed, so asked: the one answer that lets the agent do more.
+        _ask_permissions(ui, answers)
         return answers
     answers = _kept(_answer(steps, ui, context), kept_local, kept_mcp, kept_auth)
     ui.box("your sandbox", answers.summary(has_git))
@@ -510,6 +523,114 @@ def _agents(
         ui.note(f"Also found signs of {listed}: not supported yet.")
 
 
+def agent_settings(answers: Answers, name: str) -> dict[str, Any]:
+    """An agent's own settings (agent.settings) among the answers."""
+    found = (answers.kept.get("agent_settings") or {}).get(name)
+    return found if isinstance(found, dict) else {}
+
+
+def _set_agent_settings(answers: Answers, name: str, settings: dict[str, Any]) -> None:
+    every = dict(answers.kept.get("agent_settings") or {})
+    every.pop(name, None)
+    if settings:
+        every[name] = settings
+    answers.kept["agent_settings"] = every
+
+
+def _holds(settings: dict[str, Any], part: dict[str, Any]) -> bool:
+    """Whether `settings` has all of `part` (which isn't empty)."""
+    return bool(part) and all(
+        _holds(settings[key], value)
+        if isinstance(value, dict) and isinstance(settings.get(key), dict)
+        else settings.get(key) == value
+        for key, value in part.items()
+    )
+
+
+def _with(settings: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    result = dict(settings)
+    for key, value in part.items():
+        there = result.get(key)
+        nested = isinstance(value, dict) and isinstance(there, dict)
+        result[key] = _with(there, value) if nested else copy.deepcopy(value)  # type: ignore[arg-type]
+    return result
+
+
+def _without(settings: dict[str, Any], part: dict[str, Any]) -> dict[str, Any]:
+    result = dict(settings)
+    for key, value in part.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = _without(result[key], value)
+            if not result[key]:
+                del result[key]
+        elif result.get(key) == value:
+            del result[key]
+    return result
+
+
+def _model(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
+    ui.step(
+        number,
+        total,
+        "Model",
+        "The model the agent starts with; `/model` changes it during a session.\n"
+        f"Kept in {CONFIG_NAME}, so it holds for everyone who uses that file.",
+    )
+    for name in answers.agents:
+        agent = AGENTS[name]
+        if not agent.default_model:
+            continue
+        proposed, own = detect.model(agent)
+        options = [
+            proposed
+            + (f"  yours, from ~/{agent.own_settings}" if own else "  recommended")
+        ]
+        values: list[str | None] = [proposed]
+        settings = agent_settings(answers, name)
+        now = settings.get("model")
+        if isinstance(now, str) and now != proposed:
+            options.insert(0, f"{now}  set now")
+            values.insert(0, now)
+        options += ["Another  a name or alias", f"{agent.title}'s own default"]
+        values += ["", None]
+        default = len(values) - 1 if context.current is not None and not now else 0
+        choice = values[ui.select(options, default)]
+        if choice == "":
+            choice = ui.text("Model (e.g. opus, sonnet)", proposed)
+        settings = {k: v for k, v in settings.items() if k != "model"}
+        if choice:
+            settings["model"] = choice
+        _set_agent_settings(answers, name, settings)
+
+
+def _permissions(
+    ui: UI, number: int, total: int, answers: Answers, context: Context
+) -> None:
+    ui.step(number, total, "Permissions", "Whether the agent asks before it acts.")
+    _ask_permissions(ui, answers)
+
+
+def _ask_permissions(ui: UI, answers: Answers) -> None:
+    for name in answers.agents:
+        agent = AGENTS[name]
+        if not agent.all_permissions:
+            continue
+        settings = agent_settings(answers, name)
+        ui.write(
+            "   Allowed everything, it edits, runs commands and pushes without "
+            "asking.\n"
+            "   The sandbox's limits hold either way: its own clone, the domains "
+            "listed,\n"
+            "   the remotes you give a token for."
+        )
+        allowed = ui.confirm(
+            f"Allow {agent.title} everything, without asking you?",
+            _holds(settings, agent.all_permissions),
+        )
+        change = _with if allowed else _without
+        _set_agent_settings(answers, name, change(settings, agent.all_permissions))
+
+
 def _base(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
     compose = context.compose
     ui.step(
@@ -633,8 +754,8 @@ def _git_remotes(
         total,
         "Git remotes",
         "How the agent fetches from and pushes to each remote, over HTTPS (an\n"
-        "SSH remote too). A token stays on this machine: the agent never holds\n"
-        "it, and it goes to its remote's repository alone.",
+        "SSH remote too). The agent never holds a token, and each goes to its\n"
+        "remote's repository alone.",
     )
     now = context.current.access if context.current else {}
     if now:
@@ -687,7 +808,7 @@ def _change(ui: UI, choice: GitChoice, context: Context) -> GitChoice:
         ui.note(f"{remote.url} is not a URL agbox can send a token with.")
         return GitChoice(remote)
     kind = ui.select(
-        ["Token  kept on this machine; asked for after this", "Nothing"],
+        ["Token  asked for after this", "Nothing"],
         TOKEN if choice.token else NOTHING,
     )
     return GitChoice(remote, token=kind == TOKEN)
@@ -696,26 +817,14 @@ def _change(ui: UI, choice: GitChoice, context: Context) -> GitChoice:
 def _hidden(
     ui: UI, number: int, total: int, answers: Answers, context: Context
 ) -> None:
-    root = context.root
-    if context.is_global:
-        ui.step(
-            number,
-            total,
-            "Hidden files",
-            "In whichever folder you start it: matching files look empty to the "
-            "agent,\n"
-            "matching folders look empty. Add your own patterns after.",
-        )
-        candidates = [detect.Secret(p, "default", []) for p in DEFAULT_HIDDEN]
-    else:
-        ui.step(
-            number,
-            total,
-            "Hidden files",
-            "Hidden files look empty to the agent; hidden folders look empty.\n"
-            "Checked by what was found here; add your own patterns after.",
-        )
-        candidates = detect.secrets(root)
+    ui.step(
+        number,
+        total,
+        "Hidden files",
+        "Hidden files and folders look empty to the agent. The sandbox gets only\n"
+        "what is in git, so only what git holds is asked about.",
+    )
+    candidates, standing = _secrets(context)
     labels = []
     for secret in candidates:
         found = ""
@@ -729,8 +838,19 @@ def _hidden(
     checked = [
         s.pattern in now.hidden if now is not None else s.checked for s in candidates
     ]
-    chosen = ui.checkbox(labels, checked)
-    hidden = [candidates[i].pattern for i in chosen]
+    if candidates:
+        hidden = [candidates[i].pattern for i in ui.checkbox(labels, checked)]
+    else:
+        hidden = []
+        if not context.is_global:
+            ui.done("nothing in git here looks like a secret")
+    if now is None:
+        # Not asked about: nothing here to look at, and hiding it costs nothing.
+        ui.write(f"   Hidden too, if ever added: {', '.join(standing)}")
+        answers.standing = standing
+        if not candidates:
+            answers.hidden = list(standing)
+            return
     others = [p for p in now.hidden if p not in hidden] if now is not None else []
     others = [p for p in others if all(p != c.pattern for c in candidates)]
     extra = ui.text(
@@ -740,7 +860,40 @@ def _hidden(
     for pattern in (p.strip() for p in extra.split(",")):
         if pattern and pattern not in hidden:
             hidden.append(pattern)
-    answers.hidden = hidden
+    if now is None:
+        answers.standing = [p for p in standing if p not in hidden]
+    answers.hidden = [*hidden, *answers.standing]
+
+
+def _secrets(context: Context) -> tuple[list[detect.Secret], list[str]]:
+    """The secret-looking files the sandbox would get, to ask about, and the
+    patterns to hide without asking: the defaults, and those of files here
+    that git doesn't hold. The agent never gets these from git, but they may
+    be committed later, and a build from your own Dockerfile reads the folder
+    itself."""
+    if context.is_global:
+        return [], list(DEFAULT_HIDDEN)
+    root = context.root
+    everything = [s for s in detect.secrets(root) if s.found]
+    files: list[str] | None = None
+    if context.repositories:
+        files = [
+            f"{name}/{file}"
+            for name in context.repositories
+            for file in workspace.files_going_in(root / name) or []
+        ]
+    elif shutil.which("git") is not None:
+        files = workspace.files_going_in(root)
+    if files is None:  # no repository (yet): all of it may go in
+        asked = everything
+    else:
+        asked = [s for s in detect.secrets(root, files=files) if s.found]
+    patterns = {s.pattern for s in asked}
+    paths = {path for s in asked for path in s.found}
+    # A file asked about is never hidden by another pattern all the same.
+    others = [s.pattern for s in everything if not paths.issuperset(s.found)]
+    standing = dict.fromkeys([*DEFAULT_HIDDEN, *others])
+    return asked, [p for p in standing if p not in patterns]
 
 
 def _rules(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:
@@ -927,6 +1080,8 @@ TITLES.update(
     {
         _identity: "Git identity  the name and email on the agent's commits",
         _agents: "Agents",
+        _model: "Model  what the agent starts with",
+        _permissions: "Permissions  whether the agent asks before it acts",
         _base: "Base image",
         _services: "Services  what it reaches in your compose stack",
         _internet: "Internet  strict or open",

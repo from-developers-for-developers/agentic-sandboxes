@@ -14,14 +14,18 @@ import yaml
 
 from .. import (
     approval,
+    auth,
     credentials,
+    detect,
     docker,
     generate,
     gitrepos,
+    onepassword,
     outbound,
     workspace,
 )
 from .. import config as cfg
+from ..agents import Agent
 from ..errors import AgboxError
 from . import token as token_cli
 from .sandbox import known_agent
@@ -54,7 +58,10 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
 
         found = [] if cfg.is_repository(root) else wizard.repositories(root)
         written = cfg.create(
-            root, agent.name, projects=wizard.project_entries(root, found)
+            root,
+            agent.name,
+            projects=wizard.project_entries(root, found),
+            agent_settings=_proposed_settings(agent),
         )
         print(f"agbox: created {cfg.CONFIG_NAME}")
         if found:
@@ -75,6 +82,12 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     return 0
 
 
+def _proposed_settings(agent: Agent) -> dict[str, dict[str, str]]:
+    """What init sets for an agent without asking: the model it starts with."""
+    model, _ = detect.model(agent)
+    return {agent.name: {"model": model}} if model else {}
+
+
 def init_global(name: str | None = None, interactive: bool = False) -> int:
     if name:
         known_agent(name)
@@ -86,7 +99,10 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
     if exists:
         print(f"agbox: kept {cfg.settings_file(folder)}")
         return 0
-    written = cfg.create(folder, name or "claude", shared=False)
+    agent = known_agent(name or "claude")
+    written = cfg.create(
+        folder, agent.name, shared=False, agent_settings=_proposed_settings(agent)
+    )
     approval.approve_written(cfg.load(folder), written)
     print(
         f"agbox: created {folder / cfg.CONFIG_NAME}\n\n"
@@ -144,7 +160,7 @@ def _init_interactive(
             # Nothing picked to change: the migrated file is still written.
             answers = current
         if answers is not None:
-            _set_up_git(answers)
+            _set_up_git(ui, answers)
             if current is not None and not _confirm_changes(
                 ui, root, wizard.texts(answers, global_)
             ):
@@ -189,7 +205,8 @@ def _init_interactive(
         if tokens and not global_:
             loaded = cfg.load(root)
             for name in dict.fromkeys(wizard.token_name(c.remote) for c in tokens):
-                _offer_git_token(ui, loaded.auth[name])
+                alone = auth.token_alone(loaded, name, gitrepos.read(root))
+                _offer_git_token(ui, loaded.auth[name], alone)
             hosts = sorted({c.remote.repo.host for c in tokens if c.remote.repo})
             for host in hosts:
                 if loaded.outbound == "strict" and not outbound.reaches(loaded, host):
@@ -363,16 +380,166 @@ def _confirm_changes(
     return ui.confirm("Write these changes?", True)
 
 
-def _set_up_git(answers: wizard.Answers) -> None:
-    """`auth` and `git.access` from the git step's choices: a stored token
-    per remote that gets one."""
+def _set_up_git(ui: tui.Terminal, answers: wizard.Answers) -> None:
+    """`auth` and `git.access` from the git step's choices: a token per
+    remote that gets one, stored on this machine, or in 1Password when you
+    use it here and choose so."""
     from .. import wizard
 
+    remotes: dict[str, list[gitrepos.Remote]] = {}
     for choice in answers.git:
         if choice.token:
-            auth_name = wizard.token_name(choice.remote)
-            answers.auth[auth_name] = {"token": cfg.TOKEN_STORED}
-            answers.access[choice.remote.name] = auth_name
+            name = wizard.token_name(choice.remote)
+            remotes.setdefault(name, []).append(choice.remote)
+            answers.access[choice.remote.name] = name
+    use_1password = bool(remotes) and onepassword.available()
+    for name, given in remotes.items():
+        entry = _from_1password(ui, given) if use_1password else None
+        answers.auth[name] = entry or {"token": cfg.TOKEN_STORED}
+
+
+# Where a git token is.
+CHOOSE_ITEM, NEW_ITEM, ON_THIS_MACHINE = range(3)
+# With the 1Password app alone: what to do without its CLI.
+OP_READY, OP_REFERENCE, OP_NOT = range(3)
+# As many items as a terminal shows at once; more are searched by name.
+ITEMS_SHOWN = 15
+
+
+def _from_1password(
+    ui: tui.Terminal, remotes: list[gitrepos.Remote]
+) -> dict[str, str] | None:
+    """The `auth` entry of a token in 1Password: a field picked there, or an
+    item made for it now; None: the token is kept on this machine."""
+    shown = ", ".join(dict.fromkeys(r.shown for r in remotes))
+    ui.write(f"   Where is the token for {shown}?")
+    ui.write(f"   ({gitrepos.HOW_TO_GET})")
+    while True:
+        where = ui.select(
+            [
+                "1Password  choose an item you have",
+                "1Password  a new item: paste the token, agbox saves it there",
+                "This machine  paste the token next",
+            ],
+            CHOOSE_ITEM,
+        )
+        if where == ON_THIS_MACHINE:
+            return None
+        if shutil.which("op") is None:
+            ui.note(f"To use 1Password, {onepassword.SETUP}.")
+            ready = ui.select(
+                [
+                    "Done, go on",
+                    "Type a secret reference instead  op://vault/item/field",
+                    "Back",
+                ],
+                OP_READY,
+            )
+            if ready == OP_REFERENCE:
+                reference = _typed_reference(ui)
+                if reference is not None:
+                    return {"token": reference}
+            if ready != OP_READY or shutil.which("op") is None:
+                continue
+        try:
+            if where == CHOOSE_ITEM:
+                entry = _chosen_item(ui, remotes)
+            else:
+                entry = _new_item(ui, remotes)
+        except AgboxError as error:
+            ui.note(f"⚠ {approval.shown(str(error))}")
+            continue
+        if entry is not None:
+            ui.done(f"the token is read from {entry['token']} at each start")
+            return entry
+
+
+def _typed_reference(ui: tui.Terminal) -> str | None:
+    while True:
+        text = ui.text("Secret reference (empty: back)").strip().strip("\"'")
+        if not text or onepassword.is_reference(text):
+            return text or None
+        ui.note("Not a secret reference: op://vault/item/field, by names or IDs.")
+
+
+def _vault(ui: tui.Terminal, prompt: str) -> str:
+    """The vault to use, the last one proposed; "": back."""
+    vault = ui.text(prompt, onepassword.last_vault()).strip()
+    if vault:
+        ui.write("   Asking 1Password; approve it there if it asks…")
+    return vault
+
+
+def _chosen_item(
+    ui: tui.Terminal, remotes: list[gitrepos.Remote]
+) -> dict[str, str] | None:
+    """The field picked in a vault; None: back."""
+    vault = _vault(ui, "Vault to look in (its name; empty: back)")
+    if not vault:
+        return None
+    items = onepassword.items(vault)
+    onepassword.remember_vault(vault)
+    if not items:
+        ui.note(f"{approval.shown(vault)} holds no items yet: a new one, then.")
+        return _new_item(ui, remotes)
+    shown = items
+    while len(shown) > ITEMS_SHOWN:
+        part = ui.text(f"{len(shown)} items; part of the name").strip().casefold()
+        shown = [item for item in shown if part in item.title.casefold()]
+        if not shown:
+            ui.note("No item is named like that.")
+            shown = items
+    new = "None of these  make a new item: paste the token"
+    picked = ui.select([*(approval.shown(i.title) for i in shown), new, "Back"], 0)
+    if picked == len(shown):
+        return _new_item(ui, remotes)
+    if picked > len(shown):
+        return None
+    fields = onepassword.fields(vault, shown[picked])
+    if not fields:
+        ui.note(f"{approval.shown(shown[picked].title)} has no field with a value.")
+        return None
+    ui.write("   Which field is the token?")
+    labels = [
+        approval.shown(f.label) + ("  hidden value" if f.concealed else "")
+        for f in fields
+    ]
+    likely = next((i for i, field in enumerate(fields) if field.concealed), 0)
+    choice = ui.select([*labels, "Back"], likely)
+    return None if choice == len(fields) else {"token": fields[choice].reference}
+
+
+def _new_item(
+    ui: tui.Terminal, remotes: list[gitrepos.Remote]
+) -> dict[str, str] | None:
+    """An API Credential item made in a vault, for a token pasted now; None:
+    back. Made at once: it stays if init is stopped after."""
+    from .auth import ask_secret
+
+    title = ui.text("Name of the new item", f"agbox {remotes[0].shown}")
+    secret = ask_secret(
+        title,
+        lambda prompt: input(f"   › {prompt}"),
+        lambda prompt: getpass.getpass(f"   › {prompt}"),
+        {r.repo.host if r.repo else "" for r in remotes} <= gitrepos.TOKEN_ALONE,
+    )
+    if secret is None:
+        return None
+    user, _, token = credentials.checked(secret).partition(":")
+    if user == gitrepos.DEFAULT_USER:
+        user = ""  # what a token alone goes with anyway
+    while True:
+        vault = _vault(ui, "Vault to save it in (its name; empty: back)")
+        if not vault:
+            return None
+        try:
+            reference = onepassword.create(vault, title, token, user)
+            break
+        except AgboxError as error:  # a name mistyped: the token isn't lost
+            ui.note(f"⚠ {approval.shown(str(error))}")
+    onepassword.remember_vault(vault)
+    ui.done(f"saved the token in 1Password, as {approval.shown(title)}")
+    return {"token": reference, **({"user": user} if user else {})}
 
 
 def _offer_tokens(ui: tui.Terminal, answers: wizard.Answers) -> None:
@@ -435,10 +602,15 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
     ui.done(f"stored {agent.title}'s {kind.title} on this machine")
 
 
-def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
-    """Store a token entry's token now, if none is stored yet."""
+def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth, alone: bool = False) -> None:
+    """Store a token entry's token now, if none is stored yet; one in
+    1Password stays there. alone: no user name is asked for."""
     from .auth import ask_secret
 
+    if entry.op is not None:
+        if shutil.which("op") is None:
+            ui.note(f"Before the first start: {onepassword.SETUP}.")
+        return
     if credentials.load(entry.token_name) is not None:
         ui.done(f"the token of `{entry.name}` is stored already")
         return
@@ -448,6 +620,7 @@ def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth) -> None:
         entry.name,
         lambda prompt: input(f"   › {prompt}"),
         lambda prompt: getpass.getpass(f"   › {prompt}"),
+        alone,
     )
     later = f"at the first start, or `agbox auth set {entry.name}`"
     if secret is None:

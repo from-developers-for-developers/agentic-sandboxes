@@ -17,7 +17,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import auth, credentials, gitrepos, onepassword
+from .. import auth, credentials, gitrepos, onepassword, projects
 from .. import config as cfg
 from ..errors import AgboxError
 
@@ -55,7 +55,8 @@ def command(words: list[str], start: Path) -> int:
         print(
             f"agbox: the token of `{entry.name}`: {auth.how_to_get(config, entry.name)}"
         )
-        secret = ask_secret(entry.name)
+        alone = auth.token_alone(config, entry.name, projects.remotes(config))
+        secret = ask_secret(entry.name, alone=alone)
     else:  # "user:token", or a token alone
         secret = secret_line(sys.stdin.readline())
     if secret is None:
@@ -165,14 +166,20 @@ def ask_secret(
     ask_hidden: Callable[[str], str] = lambda prompt: getpass.getpass(
         f"agbox: {prompt}"
     ),
+    alone: bool = False,
 ) -> str | None:
     """ "user:token" for an entry, asked in the terminal; None when no token
-    is given."""
+    is given. alone: its host takes any user name (auth.token_alone), so none
+    is asked for; one given with the token (`user:token`) is kept."""
     default = gitrepos.DEFAULT_USER
     try:
-        user = ask(f"user name for `{name}` (empty: {default}): ").strip() or default
+        user = default
+        if not alone:
+            user = ask(f"user name for `{name}` (empty: {default}): ").strip() or user
         token = ask_hidden("the token (not shown; empty: none): ")
     except EOFError:  # input ended: nothing given
         return None
     token = token.strip()
+    if alone and ":" in token:
+        return secret_line(token)
     return f"{user}:{token}" if token else None

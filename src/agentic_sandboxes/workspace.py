@@ -41,7 +41,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import gitrepos, hidden
-from .config import Config, ConfigError, data_dir, replacements, write_in_folder
+from .config import (
+    Config,
+    ConfigError,
+    data_dir,
+    is_repository,
+    replacements,
+    write_in_folder,
+)
 from .errors import AgboxError
 from .rules import RULES_NAME
 
@@ -344,6 +351,19 @@ def _untracked(root: Path) -> list[str]:
         for p in _listed(root, ["ls-files", "-o", "--exclude-standard", "-z"])
         if not p.endswith("/")
     ]
+
+
+def files_going_in(root: Path) -> list[str] | None:
+    """The files of the folder that git brings into the sandbox: those its
+    checked-out commit and its index hold; before a first commit, those one
+    would take. Relative; None when the folder is no repository's top."""
+    if not is_repository(root):
+        return None
+    index = _listed(root, ["ls-files", "-z"])
+    head = _run_git(root, ["rev-parse", "-q", "--verify", "HEAD^{commit}"])
+    if head.returncode != 0:
+        return sorted({*index, *_untracked(root)})
+    return sorted({*index, *tracked(root, head.stdout.strip())})
 
 
 def _ignore_line(rel: str) -> str:

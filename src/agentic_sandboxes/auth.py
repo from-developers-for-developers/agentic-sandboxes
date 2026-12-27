@@ -44,6 +44,18 @@ def read_ahead(entries: Iterable[Auth]) -> None:
     )
 
 
+def token_alone(config: Config, name: str, remotes: Iterable[gitrepos.Remote]) -> bool:
+    """Whether `auth: NAME` needs no user name: it goes only to remotes of
+    hosts that take any name with a token (gitrepos.TOKEN_ALONE)."""
+    if any(
+        a.auth == name for hosts in config.mcp_auth.values() for a in hosts.values()
+    ):
+        return False
+    named = {remote for remote, used in config.git_access.items() if used == name}
+    hosts = {r.repo.host if r.repo else "" for r in remotes if r.name in named}
+    return bool(hosts) and hosts <= gitrepos.TOKEN_ALONE
+
+
 MCP_HOW_TO_GET = (
     "best one allowed only what the MCP server needs (read-only where you can); "
     "sent as Basic, it goes with your user name there (often your email), "

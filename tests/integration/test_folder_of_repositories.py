@@ -229,7 +229,7 @@ def interactive(root: Path, *answers: object) -> ScriptedUI:
 
 
 def test_init_lists_the_repositories_to_uncheck(work: Path) -> None:
-    ui = interactive(work, lambda shown: [1], None)  # web only; use these
+    ui = interactive(work, lambda shown: [1], None, None)  # web only; use these
     assert ui.asked[0] == ("checkbox", (["api", "web"], [True, True]))
     assert ui.summary[0].startswith("projects   web")
     config = cfg.load(work)
@@ -262,7 +262,9 @@ def test_init_offers_a_first_commit_without_hidden_files(
     for variable in ("GIT_AUTHOR", "GIT_COMMITTER"):
         monkeypatch.setenv(f"{variable}_NAME", "Test")
         monkeypatch.setenv(f"{variable}_EMAIL", "test@example.invalid")
-    interactive(plain, None, None)  # use these; make it a repository
+    interactive(
+        plain, None, None, None
+    )  # use these; permissions: no; make it a repository
     committed = git(plain, "ls-tree", "-r", "--name-only", "HEAD").split()
     assert "notes.txt" in committed
     assert cfg.CONFIG_NAME in committed
@@ -276,7 +278,7 @@ def test_init_offers_a_first_commit_without_hidden_files(
 
 
 def test_declining_the_first_commit_leaves_git_alone(plain: Path) -> None:
-    interactive(plain, None, False)
+    interactive(plain, None, None, False)
     assert not (plain / ".git").exists()
     assert (plain / cfg.CONFIG_NAME).is_file()
 

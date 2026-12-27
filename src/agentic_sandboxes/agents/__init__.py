@@ -101,6 +101,14 @@ class Agent:
     # its own login and API address to the agent it starts; agbox's managed
     # settings put the placeholder and the proxy back.
     settings_env: str | None = None
+    # The model `agbox init` proposes when your own settings on this machine
+    # (own_settings, relative to your home) name none that `models` matches.
+    # Empty: init doesn't ask.
+    default_model: str = ""
+    own_settings: str = ""
+    models: str = ""
+    # The settings with which it runs everything without asking; init asks.
+    all_permissions: dict[str, Any] = field(default_factory=dict)
 
 
 from .claude import CLAUDE  # noqa: E402

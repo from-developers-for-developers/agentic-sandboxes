@@ -16,11 +16,13 @@ from agentic_sandboxes import (
     credentials,
     generate,
     gitrepos,
+    onepassword,
     wizard,
 )
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
+from agentic_sandboxes.errors import AgboxError
 from tests.helpers import ScriptedUI, commit, edit_config, touch
 
 
@@ -134,6 +136,8 @@ def test_global_wizard_skips_project_steps() -> None:
     assert ui.steps == [
         "Git identity",
         "Agents",
+        "Model",
+        "Permissions",
         "Base image",
         "Internet",
         "Hidden files",
@@ -147,7 +151,7 @@ ORIGIN = gitrepos.remote("origin", "https://example.com/team/app.git")
 
 def set_up_git(*choices: wizard.GitChoice) -> wizard.Answers:
     answers = wizard.Answers(agents=["claude"], git=list(choices))
-    initialization._set_up_git(answers)
+    initialization._set_up_git(ScriptedUI(), answers)  # type: ignore[arg-type]
     return answers
 
 
@@ -247,7 +251,7 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
     subprocess.run(
         ["git", "-C", str(root), "remote", "add", "origin", ORIGIN.url], check=True
     )
-    ui = ScriptedUI(None)  # use these
+    ui = ScriptedUI(None, None)  # use these; permissions: no
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
@@ -257,9 +261,7 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
         mock.patch("getpass.getpass", return_value="test-token"),
     ):
         assert initialization.init(root, "claude", interactive=True) == 0
-    assert "git        origin → token, kept on this machine (auth `example`)" in (
-        ui.summary
-    )
+    assert "git        origin → token (auth `example`)" in (ui.summary)
     config = cfg.load(root)
     assert config.git_access == {"origin": "example"}
     with mock.patch.object(credentials, "_keychain", return_value=False):
@@ -291,12 +293,12 @@ def _init(root: Path, how: str) -> None:
         return
     _repository(root)
     if how == "start over":
-        answers: list[object] = [1, None]  # start over; use the proposals
+        answers: list[object] = [1, None, None]  # start over; use the proposals
     elif (root / cfg.CONFIG_NAME).exists():
         # Change some: open internet; write.
         answers = [None, _picked("Internet"), 1, None]
     else:
-        answers = [None]  # use the proposals
+        answers = [None, None]  # use the proposals
     with (
         mock.patch.object(tui, "Terminal", return_value=ScriptedUI(*answers)),
         mock.patch.object(docker, "checks", return_value=[]),
@@ -336,7 +338,7 @@ def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) 
     with (
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch("sys.stdout.isatty", return_value=True),
-        mock.patch.object(tui, "Terminal", return_value=ScriptedUI(None)),
+        mock.patch.object(tui, "Terminal", return_value=ScriptedUI(None, None)),
         mock.patch.object(docker, "checks", return_value=[]),
         mock.patch.object(initialization, "_offer_tokens"),
         mock.patch.object(sandbox, "run", return_value=0) as run,
@@ -502,7 +504,7 @@ def test_starting_over_keeps_your_variables_but_approves_only_what_was(
     configured: Path,
 ) -> None:
     (configured / cfg.OVERRIDE_NAME).write_text(RISKY_LOCAL)  # not approved
-    _again(configured, 1, None)  # start over; use the proposals
+    _again(configured, 1, None, None)  # start over; use the proposals
     config = cfg.load(configured)
     assert config.install == []
     assert config.environment == {"APP_ENV": "from-the-agent"}
@@ -520,7 +522,7 @@ def test_starting_over_keeps_your_mcp_servers(configured: Path, approved: bool) 
     )
     if approved:
         approval.approve(cfg.load(configured))
-    _again(configured, 1, None)  # start over; use the proposals
+    _again(configured, 1, None, None)  # start over; use the proposals
     config = cfg.load(configured)
     assert config.local_mcp == {"claude": {"notes": {"command": "notes-mcp"}}}
     # Kept as it was: approved only if it already was.
@@ -533,7 +535,7 @@ def test_starting_over_keeps_the_credentials_mcp_servers_use(configured: Path) -
         "agent:\n  mcp:\n    claude:\n"
         "      j: {type: http, url: 'https://m.example.com/mcp', auth: jira}\n"
     )
-    _again(configured, 1, None)  # start over; use the proposals
+    _again(configured, 1, None, None)  # start over; use the proposals
     config = cfg.load(configured)
     assert "jira" in config.auth
     assert list(config.api("claude")) == ["m.example.com"]
@@ -559,7 +561,7 @@ def test_starting_over_shows_the_kept_mcp_servers(configured: Path) -> None:
     (configured / cfg.OVERRIDE_NAME).write_text(
         "agent:\n  mcp: {claude: {notes: {command: notes-mcp}}}\n"
     )
-    ui = _again(configured, 1, None)
+    ui = _again(configured, 1, None, None)
     assert any("MCP servers, kept" in line for line in ui.summary)
 
 
@@ -625,3 +627,126 @@ def test_init_again_keeps_the_credentials_mcp_servers_use(configured: Path) -> N
         "mcp.atlassian.com": cfg.ApiAccess("mcp.atlassian.com", "bb", "bearer")
     }
     assert "bb" in config.auth
+
+
+# ---- a git token in 1Password
+
+GITHUB = gitrepos.remote("origin", "https://github.com/me/app.git")
+TOKEN_ITEM = onepassword.Item("id2", "GitHub token")
+FIELDS = [
+    onepassword.Field("username", "op://Dev/GitHub token/username", False),
+    onepassword.Field("credential", "op://Dev/GitHub token/credential", True),
+]
+
+
+def in_1password(
+    ui: ScriptedUI, remote: gitrepos.Remote = GITHUB, op: str | None = "/bin/op"
+) -> dict[str, object]:
+    """The `auth` entry the git step ends with, where 1Password is used."""
+    answers = wizard.Answers(
+        agents=["claude"], git=[wizard.GitChoice(remote, token=True)]
+    )
+    with (
+        mock.patch.object(onepassword, "available", return_value=True),
+        mock.patch("shutil.which", return_value=op),
+    ):
+        initialization._set_up_git(ui, answers)  # type: ignore[arg-type]
+    assert ui.answers == []
+    (entry,) = answers.auth.values()
+    return entry
+
+
+def test_a_token_is_picked_by_vault_item_and_field(tmp_path: Path) -> None:
+    ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", 1, None)  # the hidden field
+    items = [onepassword.Item("id1", "Bank"), TOKEN_ITEM]
+    with (
+        mock.patch.object(onepassword, "items", return_value=items) as listed,
+        mock.patch.object(onepassword, "fields", return_value=FIELDS),
+    ):
+        entry = in_1password(ui)
+    listed.assert_called_once_with("Dev")
+    assert entry == {"token": "op://Dev/GitHub token/credential"}
+    assert onepassword.last_vault() == "Dev"
+    answers = wizard.Answers(agents=["claude"], auth={"github": entry})
+    wizard.write(tmp_path, answers)
+    assert cfg.load(tmp_path).auth["github"].op == entry["token"]
+
+
+def test_many_items_are_searched_by_name() -> None:
+    items = [onepassword.Item(str(i), f"Item {i}") for i in range(40)] + [TOKEN_ITEM]
+    ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", "nothing", "github", 0, 1)
+    with (
+        mock.patch.object(onepassword, "items", return_value=items),
+        mock.patch.object(onepassword, "fields", return_value=FIELDS) as fields,
+    ):
+        in_1password(ui)
+    fields.assert_called_once_with("Dev", TOKEN_ITEM)
+
+
+def test_a_new_item_keeps_the_token_when_the_vault_is_mistyped() -> None:
+    onepassword.remember_vault("Dev")
+    # New item; its name as proposed; a wrong vault, then the last one used.
+    ui = ScriptedUI(initialization.NEW_ITEM, None, "Dve", None)
+    made = [AgboxError("no such vault"), "op://Dev/new/credential"]
+    with (
+        mock.patch.object(onepassword, "create", side_effect=made) as create,
+        mock.patch("builtins.input") as user,
+        mock.patch("getpass.getpass", return_value="test-token") as pasted,
+    ):
+        assert in_1password(ui) == {"token": "op://Dev/new/credential"}
+    title = "agbox github.com/me/app"
+    assert [c.args for c in create.call_args_list] == [
+        ("Dve", title, "test-token", ""),
+        ("Dev", title, "test-token", ""),
+    ]
+    pasted.assert_called_once()
+    user.assert_not_called()  # GitHub takes any user name
+
+
+def test_a_new_item_from_the_list_keeps_a_host_s_user_name() -> None:
+    ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", 1, None, None)
+    with (
+        mock.patch.object(onepassword, "items", return_value=[TOKEN_ITEM]),
+        mock.patch.object(onepassword, "create", return_value="op://D/n/c") as create,
+        mock.patch("builtins.input", return_value="me"),
+        mock.patch("getpass.getpass", return_value="test-token"),
+    ):
+        entry = in_1password(ui, ORIGIN)
+    assert entry == {"token": "op://D/n/c", "user": "me"}
+    assert create.call_args.args[2:] == ("test-token", "me")
+
+
+def test_without_the_1password_cli_it_says_what_to_install() -> None:
+    ui = ScriptedUI(
+        initialization.CHOOSE_ITEM,
+        initialization.OP_REFERENCE,
+        "not one",
+        '"op://Dev/GitHub token/credential"',  # as 1Password copies it
+    )
+    entry = in_1password(ui, op=None)
+    assert entry == {"token": "op://Dev/GitHub token/credential"}
+    assert any("brew install 1password-cli" in line for line in ui.lines)
+    ui = ScriptedUI(
+        initialization.NEW_ITEM, initialization.OP_NOT, initialization.ON_THIS_MACHINE
+    )
+    assert in_1password(ui, op=None) == {"token": "stored"}
+
+
+def test_no_user_name_is_asked_for_where_any_is_taken(tmp_path: Path) -> None:
+    from agentic_sandboxes import auth
+    from agentic_sandboxes.cli.auth import ask_secret
+
+    answers = set_up_git(
+        wizard.GitChoice(GITHUB, token=True),
+        wizard.GitChoice(gitrepos.remote("own", ORIGIN.url), token=True),
+    )
+    wizard.write(tmp_path, answers)
+    config = cfg.load(tmp_path)
+    remotes = [GITHUB, gitrepos.remote("own", ORIGIN.url)]
+    assert auth.token_alone(config, "github", remotes)
+    assert not auth.token_alone(config, "example", remotes)
+    ask = mock.Mock()
+    assert ask_secret("x", ask, lambda _: "t", alone=True) == "x-token-auth:t"
+    assert ask_secret("x", ask, lambda _: "me:t", alone=True) == "me:t"
+    assert ask_secret("x", ask, lambda _: "", alone=True) is None
+    ask.assert_not_called()

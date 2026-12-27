@@ -217,7 +217,9 @@ def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
     strict = config.outbound == "strict"
     tokens: dict[str, str] = {}
     for entry in access.used(config):
-        tokens[entry.name] = auth.token(entry) or _ask_token(entry, gitrepos.HOW_TO_GET)
+        tokens[entry.name] = auth.token(entry) or _ask_token(
+            entry, gitrepos.HOW_TO_GET, auth.token_alone(config, entry.name, remotes)
+        )
     git = access.plan(config, remotes, lambda entry: tokens[entry.name])
     for route in git.tokens:
         if strict and not outbound.reaches(config, route.host):
@@ -261,7 +263,7 @@ def _api_tokens(config: cfg.Config, agent: str) -> list[str]:
     return secrets
 
 
-def _ask_token(entry: cfg.Auth, hint: str) -> str:
+def _ask_token(entry: cfg.Auth, hint: str, alone: bool = False) -> str:
     """A token entry's secret, asked for now in a terminal and stored."""
     from .auth import ask_secret
 
@@ -271,7 +273,7 @@ def _ask_token(entry: cfg.Auth, hint: str) -> str:
             f"`agbox auth set {entry.name}` on this machine"
         )
     print(f"agbox: auth `{entry.name}` has no token stored yet: {hint}")
-    secret = ask_secret(entry.name)
+    secret = ask_secret(entry.name, alone=alone)
     if secret is None:
         raise AgboxError(f"not started: no token for auth `{entry.name}`")
     credentials.store(entry.token_name, credentials.checked(secret))

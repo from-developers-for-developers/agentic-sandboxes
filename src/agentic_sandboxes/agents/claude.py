@@ -65,4 +65,9 @@ CLAUDE = Agent(
         setup=("claude", "setup-token"),
     ),
     settings_env="env",
+    # Without one, Claude Code starts a `claude setup-token` login on Sonnet.
+    default_model="opus",
+    own_settings=".claude/settings.json",
+    models=r"(claude-|opus|sonnet|haiku|fable|best)[A-Za-z0-9.\[\]-]*",
+    all_permissions={"permissions": {"defaultMode": "bypassPermissions"}},
 )

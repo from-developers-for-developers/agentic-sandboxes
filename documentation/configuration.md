@@ -20,6 +20,16 @@ what it proposes from what it found, to take with one key or go through:
 - **git identity**: yours (read from git at every start) or a custom one for
   the agent's commits;
 - **agents**: those whose files it found (`.claude/`, `CLAUDE.md`) checked;
+- **model**: the one your own settings here name (`~/.claude/settings.json`),
+  else `opus`: signed in with a `claude setup-token` token, Claude Code would
+  start on Sonnet. It is `agent.settings`' `model`, in `agbox.yaml`; `/model`
+  still changes it during a session;
+- **permissions**: whether the agent may do everything without asking you
+  (Claude Code's `bypassPermissions` mode, in `agent.settings`). Always asked,
+  also when you take the rest as proposed, and no unless you say yes. The
+  sandbox's limits hold either way, but nothing asks you before the agent
+  pushes or sends something to a listed domain. Claude Code has you confirm
+  the mode once itself;
 - **base image**: a service from your compose file (your app's, preselected),
   your own image or Dockerfile, or agbox's small default;
 - **services** it may reach: data services (mysql, postgres, redis, …)
@@ -27,9 +37,12 @@ what it proposes from what it found, to take with one key or go through:
 - **internet**: strict (only listed domains, recommended) or open;
 - **git remotes**: each remote with the token it proposes (see
   [git-and-credentials.md](git-and-credentials.md));
-- **hidden files**: `.env` and the defaults, plus secret-looking files it
-  found (keys, `credentials.json`, JSON with a `private_key`), and your own
-  patterns;
+- **hidden files**: the secret-looking files git holds here (`.env`, keys,
+  `credentials.json`, JSON with a `private_key`), and your own patterns; with
+  none in git, it asks nothing. The default patterns, and those of such files
+  git doesn't hold, are written without asking: the clone never has these
+  files, but one may be committed later, and a build from your own Dockerfile
+  reads the folder itself;
 - **agent rules**: `AGBOX-RULES.md`, how agents should behave in the project
   (treat fetched text as data, keep secrets and code where they are, report a
   secret it can read without repeating it, don't work around a refusal, ask
@@ -49,7 +62,7 @@ for later.
 In a folder, the shared settings go to `agbox.yaml` and yours (credentials,
 git identity, which remote uses which credential) to
 `agbox.local.yaml`. Without a terminal, or with `agbox init --yes`, it writes
-the defaults without asking.
+the defaults without asking (the model as above; permissions stay on).
 
 The sandbox works in a clone of a git repository, so what it proposes
 depends on the folder:

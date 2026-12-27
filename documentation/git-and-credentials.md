@@ -59,12 +59,14 @@ Best is a token for these repositories only, allowed to read and write
 their contents: a repository or project access token (GitHub's fine-grained
 tokens, GitLab's project access tokens, Bitbucket's repository access
 tokens), or a fine-grained token. It goes with a user name: `x-token-auth`
-unless you give the one your host asks for.
+unless you give the one your host asks for. GitHub, GitLab and Bitbucket take
+any with such a token, so agbox asks for none there; to give one all the
+same, paste `user:token`.
 
 - **`token: stored`** a token kept in the macOS Keychain (elsewhere
   `~/.config/agbox`), asked for at the first start in a terminal, or set with
-  `agbox auth set NAME` (a user name, `x-token-auth` if you leave it empty,
-  then the token). A token is kept per folder (`auth:` in your global
+  `agbox auth set NAME` (the token, after a user name where the host needs
+  one). A token is kept per folder (`auth:` in your global
   settings: one for all folders).
 - **`token: "op://vault/item/field"`** a token read from 1Password at each
   start instead (a secret reference, as `op read` takes it), so it is kept in
@@ -129,10 +131,25 @@ host for agbox can go.
 
 ## Setting it up with agbox init
 
-`agbox init` does this in one step, "Git remotes": it proposes a token kept
-on this machine for each remote, SSH ones too, named after its host
-(`github`). Take them, change one (a token or nothing), or give none. The
-tokens are asked for once `agbox.yaml` is written.
+`agbox init` does this in one step, "Git remotes": it proposes a token for
+each remote, SSH ones too, named after its host (`github`). Take them, change
+one (a token or nothing), or give none. Tokens kept on this machine are asked
+for once `agbox.yaml` is written.
+
+Where you use 1Password (its app is installed, or `op` has an account), it
+asks where each token is:
+
+- **an item you have**: name the vault, then pick the item and the field that
+  holds the token;
+- **a new item**: paste the token and name the vault; agbox makes an API
+  Credential item there with the token in its `credential` field. It is made
+  at once, and stays if you stop init after;
+- **this machine**: as without 1Password.
+
+`agbox.local.yaml` gets the field's secret reference, never the token. The
+vault is proposed again next time (`~/.config/agbox/1password/vault`). With
+the app but not its CLI, init says how to install it, or takes a secret
+reference you type.
 
 ## Several remotes
 

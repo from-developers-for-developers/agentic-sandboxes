@@ -29,6 +29,8 @@ SSH_OVER_HTTPS_PORT = 443
 # The user name a token goes with, unless you give another: hosts that take
 # any name with a token take this one too.
 DEFAULT_USER = "x-token-auth"
+# Hosts that do so: only the token is asked for.
+TOKEN_ALONE = frozenset({"github.com", "gitlab.com", "bitbucket.org"})
 HOW_TO_GET = (
     "best one for this repository only, allowed to read and write its contents "
     "(a repository or project access token, or a fine-grained token)"
