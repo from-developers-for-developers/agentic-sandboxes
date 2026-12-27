@@ -65,6 +65,17 @@ def isolated_agbox_home(tmp_path: Path) -> Iterator[Path]:
 
 
 @pytest.fixture(autouse=True)
+def no_keychain() -> Iterator[None]:
+    """Tokens are kept in files of the test's own home, as on Linux CI: the
+    macOS Keychain is the user's, whatever HOME says. A test of the Keychain
+    patches `credentials._keychain` itself."""
+    from agentic_sandboxes import credentials
+
+    with patch.object(credentials, "_keychain", return_value=False):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def case_sensitive_folders() -> Iterator[None]:
     """Every folder of this machine counts as case-sensitive, as on Linux CI,
     so results do not depend on the disk the tests run on; a test that needs

@@ -260,10 +260,10 @@ def test_mounts_refuse_home_secrets_in_any_letter_case(root: Path, where: str) -
 def test_mounts_refuse_home_and_clones_in_another_spelling(root: Path) -> None:
     home = Path.home()
     other = home.with_name(home.name.upper())  # /USERS/ME for /Users/me
-    other.mkdir()
+    other.mkdir(exist_ok=True)  # there already on a disk that ignores case
     _refused(root, str(other), "your home folder")
     clone = root.with_name(root.name.upper())
-    clone.mkdir()
+    clone.mkdir(exist_ok=True)
     _refused(root, str(clone), "a folder the sandbox clones")
 
 
@@ -280,18 +280,23 @@ def test_mounts_compare_real_paths(root: Path, tmp_path: Path) -> None:
 
 
 def test_mounts_refuse_system_folders(root: Path) -> None:
-    _refused(root, "/etc", "a folder of the system")
+    _refused(root, "/dev", "a folder of the system")
+    _refused(root, "/etc", "a folder of the system|is a link")  # a link on macOS
     _refused(root, "/usr/bin", "a folder of the system")
 
 
-def test_mounts_refuse_agbox_and_dockers_own(root: Path, tmp_path: Path) -> None:
+def test_mounts_refuse_agbox_and_dockers_own(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     cfg.cache_dir().mkdir(parents=True, exist_ok=True)
     _refused(root, str(cfg.cache_dir()), "agbox's or Docker's own")
     _refused(root, str(cfg.cache_dir().parent), "agbox's or Docker's own")
     sockets = tmp_path / "s"
     sockets.mkdir()
+    # By its name alone: macOS takes no socket path as long as a test's folder.
+    monkeypatch.chdir(sockets)
     with socket.socket(socket.AF_UNIX) as listening:
-        listening.bind(str(sockets / "docker.sock"))
+        listening.bind("docker.sock")
         _refused(root, str(sockets / "docker.sock"), "a socket")
     with mock.patch.dict(os.environ, {"DOCKER_HOST": f"unix://{sockets}/d.sock"}):
         _refused(root, str(sockets), "agbox's or Docker's own")

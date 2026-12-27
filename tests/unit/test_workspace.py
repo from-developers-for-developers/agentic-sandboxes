@@ -4,6 +4,7 @@ what it hides and the helper container's limits."""
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -253,10 +254,30 @@ def targets(doc: dict[str, Any]) -> list[str]:
     return [v["target"] for v in doc["services"]["claude"]["volumes"]]
 
 
+def commit_path(root: Path, rel: str) -> None:
+    """Commit a file at `rel` without making it on this machine's disk."""
+
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid"]
+            + ["-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return result.stdout.strip()
+
+    blob = git("rev-parse", "HEAD:.env")
+    git("update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}")
+    git("commit", "-q", "-m", rel)
+
+
 def test_only_what_the_commit_holds_is_hidden(root: Path) -> None:
     touch(root, "gone/.env")  # committed, then deleted: the clone has it
-    touch(root, "Secrets/a")  # another spelling, on the clone's disk: hidden too
     commit(root, "more")
+    # Another spelling, on the clone's disk: hidden too. Put straight into the
+    # commit, since a disk that ignores case can't hold both.
+    commit_path(root, "Secrets/a")
     (root / "gone" / ".env").unlink()
     touch(root, "later/.env")  # not committed: never in the clone
     config = cfg.load(root)
@@ -268,8 +289,6 @@ def test_only_what_the_commit_holds_is_hidden(root: Path) -> None:
 def test_the_hidden_files_are_those_of_the_commit_checked_out(
     root: Path, tmp_path: Path
 ) -> None:
-    import subprocess
-
     other = tmp_path / "worktree"
     subprocess.run(
         ["git", "-C", str(root), "worktree", "add", "-q", "-b", "w", str(other)],

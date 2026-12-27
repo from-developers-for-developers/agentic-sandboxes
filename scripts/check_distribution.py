@@ -17,7 +17,6 @@ PACKAGE = "agentic-sandboxes"
 # What the sandbox image is built from: without them `agbox` cannot start one.
 IMAGE_FILES = (
     "agentic_sandboxes/sandbox_proxy.py",
-    "agentic_sandboxes/sandbox_ssh_agent.py",
     "agentic_sandboxes/assets/setup.sh",
     "agentic_sandboxes/assets/entrypoint.sh",
 )

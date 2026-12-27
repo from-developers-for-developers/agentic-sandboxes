@@ -13,9 +13,11 @@ SCRIPTS = ("setup.sh", "entrypoint.sh")
 GATE_TESTS = (
     # Hidden files are found at any depth, and hidden folders are not searched.
     "tests/unit/test_hidden.py",
-    # The folder is the only host path mounted; hidden paths are covered, and a
-    # replacement wins over hiding without exposing the original.
-    "tests/unit/test_generate.py::test_mounts_folder_at_same_path_and_hides_secrets",
+    # The agent works in a clone, with nothing of the folder mounted but its
+    # rules, read-only; hidden paths are covered, and a replacement wins over
+    # hiding without exposing the original.
+    "tests/unit/test_generate.py::test_the_clone_is_at_the_folders_path_with_its_secrets_hidden",
+    "tests/unit/test_generate.py::test_nothing_of_the_folder_is_mounted_but_its_rules",
     "tests/unit/test_generate.py::test_replace_wins_over_hidden",
     "tests/unit/test_generate.py::test_replace_refuses_missing_source_and_outside_target",
     # The agent never gains privileges, and the host is blocked by default.
@@ -23,8 +25,6 @@ GATE_TESTS = (
     # Strict outbound goes through the proxy, with the list read-only inside.
     "tests/unit/test_generate.py::test_strict_outbound_goes_through_the_proxy_with_the_list_read_only",
     # Nothing the agent can write decides what the sandbox may do.
-    "tests/unit/test_generate.py::test_settings_files_are_read_only_inside",
-    "tests/unit/test_generate.py::test_git_hooks_and_config_are_read_only",
     "tests/unit/test_generate.py::test_claude_settings_are_enforced_with_prompts_on_by_default",
     "tests/unit/test_outbound.py::test_the_list_lives_outside_the_folder",
     # Settings run only once approved, and every change is approved again.
