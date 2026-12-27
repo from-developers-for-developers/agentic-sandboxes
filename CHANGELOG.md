@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-27
+
+- Fixed: `agbox init` no longer asks for the hidden patterns forever when one matches a file with too many spellings to hide: it warns, and proposes hiding that file's folder too. `3259315`
+
 ## 2026-12-23
 
 - Docs: `SECURITY.md` no longer describes what this branch removed (approving what git in the folder runs, the filtering SSH agent and its socket's folder for Docker Desktop, compose settings in `agbox.local.yaml`, the inode of each hidden path in agbox's state) and says how the clone keeps your folder out of reach; `how-it-works.md` says hidden paths ignore letter case in the clone and git over SSH doesn't leave the sandbox; `limitations.md` drops the 16 MiB limit for untracked files.
