@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import fnmatch
 import functools
+import glob
 import os
 import re
 from collections.abc import Callable, Iterable, Iterator
@@ -42,6 +43,14 @@ def skipped(folder: Path) -> bool:
 def third_party(folder: Path) -> bool:
     """A folder of installed code, which can be hidden as a whole."""
     return folder.name != ".git" and skipped(folder)
+
+
+def folder_pattern(folder: Path, root: Path) -> str:
+    """The `hidden` pattern for `folder`, below `root`. Characters patterns give
+    a meaning are escaped; a comma (it separates patterns in `agbox init`) or
+    control character becomes `?`, which matches it."""
+    escaped = glob.escape(folder.relative_to(root).as_posix())
+    return "/" + re.sub(r"[,\x00-\x1f\x7f]", "?", escaped) + "/"
 
 
 @dataclass(frozen=True)

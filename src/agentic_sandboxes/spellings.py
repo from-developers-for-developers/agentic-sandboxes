@@ -33,6 +33,16 @@ MAX_TOTAL = 8192
 _SURROGATES = range(0xD800, 0xE000)
 
 
+class TooManySpellingsError(ConfigError):
+    """`path` can't be covered: its own spellings are too many, or
+    (`in_all`) those of every file together are."""
+
+    def __init__(self, message: str, path: Path, in_all: bool) -> None:
+        super().__init__(message)
+        self.path = path
+        self.in_all = in_all
+
+
 @functools.cache
 def _groups() -> dict[str, tuple[str, ...]]:
     """Characters by their case fold, for every fold shared by more than one
@@ -101,10 +111,10 @@ def cover(paths: list[Path], root: Path | None = None) -> dict[Path, list[Path]]
             continue
         number = count(path.name)
         if number > MAX_PER_FILE:
-            raise ConfigError(_too_many(path, root, number))
+            raise TooManySpellingsError(_too_many(path, root, number), path, False)
         total += number
         if total > MAX_TOTAL:
-            raise ConfigError(_too_many(path, root, None))
+            raise TooManySpellingsError(_too_many(path, root, None), path, True)
         result[path] = [
             path.with_name(other)
             for other in spellings(path.name)
@@ -116,6 +126,8 @@ def cover(paths: list[Path], root: Path | None = None) -> dict[Path, list[Path]]
 def _too_many(path: Path, root: Path | None, number: int | None) -> str:
     """Why `path` can't be hidden, and what to hide instead. `number`: its
     own spellings; None when the total ran over."""
+    from .hidden import folder_pattern  # hidden imports this module
+
     shown = os.path.relpath(path, root) if root else str(path)
     if number is not None:
         why = (
@@ -131,17 +143,17 @@ def _too_many(path: Path, root: Path | None, number: int | None) -> str:
     message = (
         f"not started: {shown} can't be hidden: this disk ignores case, so {why}. "
     )
-    installed = _installed_folder(path)
+    installed = _installed_folder(path, root)
     if installed is not None:
         hint = (
             f"It is in installed code: add `{installed.name}/` to `security.hidden` to "
             "hide that whole folder, which works for any name inside"
         )
-    elif root is not None and path.parent != root:
-        folder = os.path.relpath(path.parent, root)
+    elif root is not None and root in path.parent.parents:
+        folder = folder_pattern(path.parent, root)
         hint = (
             f"Hide its folder instead, which works for any name inside: add "
-            f"`/{folder}/` to `security.hidden`, or move the file into a folder of its "
+            f"`{folder}` to `security.hidden`, or move the file into a folder of its "
             "own and hide that"
         )
     else:
@@ -159,13 +171,16 @@ def _too_many(path: Path, root: Path | None, number: int | None) -> str:
     )
 
 
-def _installed_folder(path: Path) -> Path | None:
+def _installed_folder(path: Path, root: Path | None) -> Path | None:
     """The outermost folder of installed code (a Python environment,
-    node_modules, …) that holds path, if any."""
+    node_modules, …) that holds path, if any; only below `root`, since
+    `hidden` reaches no folder above it."""
     from .hidden import third_party  # hidden imports this module
 
     found = None
     for folder in path.parents:
+        if folder == root:
+            break
         if third_party(folder):
             found = folder
     return found

@@ -6,6 +6,11 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-27
+
+- Fixed: `agbox init` hung, searching for hidden files over and over, when a pattern it proposes matched a file with too many spellings to hide on a disk that ignores case (`*.pem` and `.certs/localhost/fullchain.pem`): it proposed the refused list again, forever. It now says which file is refused, as a warning, and proposes hiding that file's folder as well (`/.certs/localhost/`), keeping the pattern for the other files it matches; you see the list and can change it. A refused file in the project's root has no folder to hide: init asks you to change the patterns before it writes anything. The spelling limits, and the start's refusal, are the same.
+- Fixed: the advice for a file with too many spellings escapes characters patterns give a meaning in the folder it names (`/certs[[]1]/`), and no longer names a folder of installed code above the project, which `security.hidden` can't reach.
+
 ## 2026-12-23
 
 - Fixed: a start where something hidden last time was gone (a hidden build or cache folder recreated, a `.env` an editor saved anew) could take minutes in a big project: finding whether it was moved somewhere visible looked at every file of the folder, `node_modules` and `.git` included, one `lstat` each. It now compares the inode each folder's listing gives, and looks closer only at a match, which is many times faster; every file and folder is still searched. Where a filesystem lists other inodes than it reports for a file (some do, as does a mount point inside the folder), it looks at every entry as before. `agbox --verbose` says when this search runs.

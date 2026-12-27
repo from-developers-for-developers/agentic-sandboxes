@@ -154,6 +154,10 @@ def test_too_many_spellings_under_installed_code_names_the_folder(
     top = touch(tmp_path, "proj/server.pem")
     assert "e.g. `secrets/`" in spellings._too_many(top, root, 768)
     assert "in all" in spellings._too_many(top, root, None)
+    # Installed code above the project is out of `hidden`'s reach.
+    inner = touch(tmp_path, "vendor/app/certs[1]/server.pem")
+    message = spellings._too_many(inner, tmp_path / "vendor/app", 768)
+    assert "add `/certs[[]1]/` to `security.hidden`" in message
 
 
 def test_a_secret_moved_deep_into_installed_code_is_found_by_its_listing(

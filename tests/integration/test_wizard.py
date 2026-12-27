@@ -11,7 +11,7 @@ from unittest import mock
 import pytest
 
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes import generate, gitrepos, sshkeys, wizard
+from agentic_sandboxes import generate, gitrepos, hidden, spellings, sshkeys, wizard
 from agentic_sandboxes.docker import Check
 from tests.helpers import SAIL_COMPOSE, ScriptedUI, public_key, touch
 
@@ -311,7 +311,7 @@ def test_a_hidden_name_with_too_many_spellings_is_refused_before_writing(
         "secrets/",  # asked again: a folder instead
     )
     refused: list[str] = []
-    ui.write = refused.append  # type: ignore[method-assign]
+    ui.note = refused.append  # type: ignore[method-assign]
     answers = wizard.Answers(agents=["claude"])
     context = wizard.Context(root, None, None, False)
     with mock.patch.object(wizard.spellings, "case_insensitive", return_value=True):
@@ -319,6 +319,120 @@ def test_a_hidden_name_with_too_many_spellings_is_refused_before_writing(
     assert answers.hidden == ["secrets/"]
     assert any(long_name in text and "can't be hidden" in text for text in refused)
     assert not any(text.startswith("not started") for text in refused)
+
+
+@pytest.fixture
+def ignores_case() -> Iterator[None]:
+    """A disk that ignores case. A list checked over and over fails the test
+    instead of hanging it."""
+    real = wizard._fit_hidden
+    capped = mock.Mock(side_effect=[real] * 10)
+    with (
+        mock.patch.object(wizard.spellings, "case_insensitive", return_value=True),
+        mock.patch.object(wizard, "_fit_hidden", lambda *args: capped()(*args)),
+    ):
+        yield
+
+
+def noting(*answers: object) -> tuple[ScriptedUI, list[str]]:
+    ui = ScriptedUI(*answers)
+    notes: list[str] = []
+    ui.note = notes.append  # type: ignore[method-assign]
+    return ui, notes
+
+
+def hide(root: Path, ui: ScriptedUI) -> list[str]:
+    """What the hidden files step alone settles on."""
+    answers = wizard.Answers(agents=["claude"])
+    wizard._hidden(ui, 1, 1, answers, wizard.Context(root, None, None, False))
+    assert ui.answers == []
+    return answers.hidden
+
+
+def accepted(root: Path, patterns: list[str]) -> bool:
+    """Whether a start would take `patterns`."""
+    files, dirs = hidden.resolve(root, patterns)
+    try:
+        spellings.cover(sorted(set(files) - set(dirs)), root)
+    except cfg.ConfigError:
+        return False
+    return True
+
+
+def visible(root: Path, patterns: list[str], file: Path) -> bool:
+    files, dirs = hidden.resolve(root, patterns)
+    return file not in files and not any(d in file.parents for d in dirs)
+
+
+@pytest.mark.usefixtures("ignores_case")
+def test_enter_alone_hides_the_folder_of_a_file_that_cannot_be_hidden(
+    tmp_path: Path,
+) -> None:
+    refused = touch(tmp_path, ".certs/localhost/fullchain.pem")
+    other = touch(tmp_path, "other/a.pem")
+    ui, notes = noting(None, None, None)
+    patterns = hide(tmp_path, ui)
+    assert "*.pem" in patterns
+    assert "/.certs/localhost/" in patterns
+    assert accepted(tmp_path, patterns)
+    assert not visible(tmp_path, patterns, refused)
+    assert not visible(tmp_path, patterns, other)
+    assert "fullchain.pem can't be hidden" in notes[0]
+    assert "/.certs/localhost/" in notes[-1]
+
+
+@pytest.mark.usefixtures("ignores_case")
+def test_the_proposals_hide_that_folder_and_say_so(tmp_path: Path) -> None:
+    touch(tmp_path, ".certs/localhost/fullchain.pem")
+    ui, notes = noting(wizard.USE_THESE)
+    answers = wizard.run(tmp_path, ui)
+    assert answers is not None
+    assert accepted(tmp_path, answers.hidden)
+    assert any("can't be hidden" in note for note in notes)
+    shown = next(line for line in ui.summary if line.startswith("hidden"))
+    assert "*.pem" in shown and "/.certs/localhost/" in shown
+
+
+@pytest.mark.usefixtures("ignores_case")
+def test_such_a_file_in_the_root_is_asked_about_before_writing(tmp_path: Path) -> None:
+    touch(tmp_path, "fullchain.pem")
+    assert wizard.run(tmp_path, ScriptedUI(wizard.CANCEL)) is None
+    # No default works: Enter is refused again, and nothing is dropped.
+    ui, notes = noting(wizard.USE_THESE, None, ".env, secrets/")
+    answers = wizard.run(tmp_path, ui)
+    assert answers is not None
+    assert answers.hidden == [".env", "secrets/"]
+    assert ui.answers == []
+    assert sum("fullchain.pem can't be hidden" in note for note in notes) == 3
+
+
+@pytest.mark.usefixtures("ignores_case")
+def test_folders_are_hidden_until_the_total_fits(tmp_path: Path) -> None:
+    files = [touch(tmp_path, f"d{i}/server.key") for i in range(9)]  # 1152 each
+    files.append(touch(tmp_path, "z.key"))
+    patterns = hide(tmp_path, ScriptedUI(None, None, None))
+    assert accepted(tmp_path, patterns)
+    assert not any(visible(tmp_path, patterns, f) for f in files)
+
+
+@pytest.mark.usefixtures("ignores_case")
+def test_a_root_file_over_the_total_makes_room_by_another_folder(
+    tmp_path: Path,
+) -> None:
+    files = [touch(tmp_path, f"d{i}/server.key") for i in range(7)]  # 8064 of 8192
+    files.append(touch(tmp_path, "server.key"))
+    patterns = hide(tmp_path, ScriptedUI(None, None, None))
+    assert accepted(tmp_path, patterns)
+    assert not any(visible(tmp_path, patterns, f) for f in files)
+
+
+@pytest.mark.usefixtures("ignores_case")
+@pytest.mark.parametrize("folder", ["certs[1]", "a*b", "a, b", " a ", "x/ y,"])
+def test_the_folder_is_hidden_whatever_its_name(tmp_path: Path, folder: str) -> None:
+    file = touch(tmp_path, f"{folder}/fullchain.pem")
+    patterns = hide(tmp_path, ScriptedUI(None, None, None))
+    assert accepted(tmp_path, patterns)
+    assert not visible(tmp_path, patterns, file)
 
 
 def test_the_workspace_is_asked_only_at_a_repositorys_top(root: Path) -> None:

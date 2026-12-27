@@ -310,6 +310,10 @@ def run(
     answers = _kept(
         _answer(steps, _Proposals(), context), kept_compose, kept_mcp, kept_auth
     )
+    if not global_:
+        fit = _fit_hidden(root, answers.hidden)
+        _note_refusals(ui, fit)
+        answers.hidden = fit.patterns
     ui.box("proposed from what is here", answers.summary(has_git))
     choice = ui.select(
         [
@@ -322,6 +326,8 @@ def run(
     if choice == CANCEL:
         return None
     if choice == USE_THESE:
+        if not global_ and fit.unsolved:
+            answers.hidden = _settle_hidden(ui, root, answers.hidden)
         return answers
     answers = _kept(_answer(steps, ui, context), kept_compose, kept_mcp, kept_auth)
     ui.box("your sandbox", answers.summary(has_git))
@@ -920,33 +926,80 @@ def _hidden(
     for pattern in (p.strip() for p in extra.split(",")):
         if pattern and pattern not in hidden:
             hidden.append(pattern)
-    # What the start would refuse is refused here, before anything is written.
-    while not context.is_global and (problem := _spelling_problem(root, hidden)):
-        ui.write(problem)
-        hidden = [
-            p
-            for p in dict.fromkeys(
-                p.strip()
-                for p in ui.text(
-                    "Patterns, comma-separated: change or remove the one refused",
-                    ", ".join(hidden),
-                ).split(",")
-            )
-            if p
-        ]
+    # The proposals have nobody to ask: `run` settles what they hide.
+    if not context.is_global and not isinstance(ui, _Proposals):
+        hidden = _settle_hidden(ui, root, hidden)
     answers.hidden = hidden
 
 
-def _spelling_problem(root: Path, patterns: Sequence[str]) -> str | None:
-    """Why `patterns` can't be hidden on a disk that ignores case (too many
-    spellings of a matched file), as the start would refuse them; None if they
-    can."""
+def _settle_hidden(ui: UI, root: Path, hidden: list[str]) -> list[str]:
+    """`hidden` as the start will accept it: what it would refuse is refused
+    here, before anything is written, and asked again."""
+    while (fit := _fit_hidden(root, hidden)).refusals:
+        _note_refusals(ui, fit)
+        answer = ui.text(
+            "Patterns, comma-separated: change or remove the one refused"
+            if fit.unsolved
+            else "Patterns, comma-separated: Enter hides the folder too",
+            ", ".join(fit.patterns),
+        )
+        hidden = [p for p in dict.fromkeys(p.strip() for p in answer.split(",")) if p]
+    return hidden
+
+
+@dataclass(frozen=True)
+class _HiddenFit:
+    """Patterns for `hidden`, with the folders added that make them work."""
+
+    patterns: list[str]
+    added: list[str]
+    refusals: list[str]  # why: the first refusal, and one no folder solves
+    unsolved: bool  # the start would still refuse the patterns
+
+
+def _fit_hidden(root: Path, patterns: Sequence[str]) -> _HiddenFit:
+    """On a disk that ignores case, a file can have too many spellings to be
+    hidden, but its folder never has. Each such file's folder is added, and
+    every pattern stays, so nothing one matched becomes visible. A file in the
+    root has no folder to hide: that is left to the user."""
     files, dirs = hiding.resolve(root, patterns)
-    try:
-        spellings.cover(sorted(set(files) - set(dirs)), root)
-    except ConfigError as error:
-        return str(error).removeprefix("not started: ")
-    return None
+    left = sorted(set(files) - set(dirs))
+    added: list[str] = []
+    refusals: list[str] = []
+    unsolved = False
+    while not unsolved:
+        try:
+            spellings.cover(left, root)
+            break
+        except ConfigError as error:
+            folder = _folder_to_hide(error, left, root)
+            unsolved = folder is None
+            if unsolved or not refusals:
+                refusals.append(str(error).removeprefix("not started: "))
+        if folder is not None:
+            added.append(hiding.folder_pattern(folder, root))
+            left = [f for f in left if folder not in f.parents]
+    fitted = list(dict.fromkeys([*patterns, *added]))
+    return _HiddenFit(fitted, added, refusals, unsolved)
+
+
+def _folder_to_hide(error: ConfigError, files: list[Path], root: Path) -> Path | None:
+    """The folder whose hiding answers `error`, the refusal of one of `files`."""
+    if not isinstance(error, spellings.TooManySpellingsError):
+        return None
+    if error.path.parent != root:
+        return error.path.parent
+    # A file in the root only over the total: another file's folder makes room,
+    # the one with the most spellings first.
+    nested = [f for f in files if f.parent != root] if error.in_all else []
+    return max(nested, key=lambda f: spellings.count(f.name)).parent if nested else None
+
+
+def _note_refusals(ui: UI, fit: _HiddenFit) -> None:
+    for refusal in fit.refusals:
+        ui.note(refusal)
+    if fit.added:
+        ui.note(f"Proposed: hide everything in {', '.join(fit.added)} too.")
 
 
 def _rules(ui: UI, number: int, total: int, answers: Answers, context: Context) -> None:

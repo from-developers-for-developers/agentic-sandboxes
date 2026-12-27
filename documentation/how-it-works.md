@@ -28,6 +28,7 @@ what happens at a start, and where state is kept.
   with a dot, such as `auth.json` or `master.key`, fit) stops the start with
   advice: move it into a hidden folder (folders are covered under any
   spelling), rename it, or keep the project on a case-sensitive APFS volume.
+  `agbox init` proposes hiding such a file's folder along with the pattern.
 - **Its own login**, kept in a Docker volume, so you sign in once per folder;
   or, with `agent.login: host`, a placeholder its proxy swaps for your token.
   Nothing from your own agent setup (`~/.claude`) goes in.
