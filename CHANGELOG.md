@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-28
 
-- Added: `security.mcp_log` logs the agent's calls to remote MCP servers on this machine, where the agent can't read or change it: `short` (when, server, tool, outcome, duration, sizes) or `full` (arguments and results too, with values under sensitive names, `mcp_log_mask`'s included, and known secret formats masked, as well as can be). `agbox mcp-log` shows it. Each start names the servers it can't cover: those started in the sandbox, `type: sse` ones, and those not on an `https://` host name. Off by default. Every image is rebuilt once.
+- Added: `security.mcp_log: short` or `full` (off by default) logs the agent's calls to remote MCP servers out of its reach; `full` adds arguments and results, secrets masked as well as can be. `agbox mcp-log` shows it. Every image is rebuilt once. `067d6b4`
 - Fixed: when the macOS Keychain is locked or refuses access, agbox says so instead of taking the token for not stored, and no longer reads through the 1Password app in place of your stored service account. `38d78a2`
 - Breaking: `agbox sync` is now `agbox push`, and `agbox fetch` is `agbox pull`, without the `git` and `files` arguments. The old names are gone.
 - Added: `agbox pull` also brings out what the agent changed in `sandbox.copy`'s files, which no commit holds: it lists the changes, each checked (deletions are not), and stores those you leave checked; `d` shows a file's differences. A file you changed too is kept, with the agent's saved next to it as `NAME.agbox`. This is the one way besides git that something the agent wrote reaches your folder, and only when you say so.
