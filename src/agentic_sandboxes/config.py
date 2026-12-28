@@ -250,7 +250,7 @@ sandbox:
   services: {services}
 
   # Files and folders of this folder git doesn't hold (a local config, test
-  # data) copied into the clone at each start and with `agbox push files`;
+  # data) copied into the clone at each start and with `agbox push`;
   # never a hidden one (`replace` shows a stand-in). `agbox pull` shows what
   # the agent changed in them and asks before storing it here.
   copy:{copy}

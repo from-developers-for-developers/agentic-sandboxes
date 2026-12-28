@@ -16,9 +16,9 @@ agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
-agbox pull [git|files]       the agent's commits, as agbox/<branch> here, and its files
+agbox pull                   the agent's commits, as agbox/<branch> here, and its files
                              of sandbox.copy (asks before storing them)
-agbox push [git|files]       your commits and sandbox.copy into the sandbox's clone
+agbox push                   your commits and sandbox.copy into the sandbox's clone
 agbox token [set|setup|clear] [AGENT]  the agent's token, kept on this machine
 agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
 agbox disable ssh            stop that
@@ -171,14 +171,6 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
         if name == "pull":
             sub.add_argument(
-                "what",
-                nargs="?",
-                default="all",
-                choices=["all", "git", "files"],
-                help="git: the agent's branches; files: sandbox.copy; "
-                "all (default): both",
-            )
-            sub.add_argument(
                 "--yes",
                 "-y",
                 action="store_true",
@@ -208,13 +200,6 @@ def build_parser() -> argparse.ArgumentParser:
                 "--force",
                 action="store_true",
                 help="replace what the agent changed in sandbox.copy too",
-            )
-            sub.add_argument(
-                "what",
-                nargs="?",
-                default="all",
-                choices=["all", "git", "files"],
-                help="git: your commits; files: sandbox.copy; all (default): both",
             )
         if name in ("allow", "deny"):
             sub.add_argument("domains", nargs="+", metavar="DOMAIN")

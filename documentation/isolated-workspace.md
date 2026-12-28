@@ -100,7 +100,6 @@ longer needed: remove it.
 
 ```sh
 agbox pull            # the sandbox's branches, as agbox/<branch> here, and its files (below)
-agbox pull git        # only the branches
 git log agbox/feature/foo-123
 git diff dev...agbox/feature/foo-123
 git switch -c feature/foo-123 agbox/feature/foo-123   # take it as yours
@@ -152,7 +151,7 @@ the session's end.
   least 15 seconds after the last one ended, so a burst of commits makes a
   fetch or two.
 - Nothing is shown in your terminal, which the agent's session holds.
-- The hook is added at each start and `agbox push` (or `push git`) when
+- The hook is added at each start and `agbox push` when
   the clone has no `post-commit` hook and no `core.hooksPath` of its own (a
   project's hook manager): the agent's own hooks are never replaced. Delete
   its `agbox-fetch` line to stop it; a removed hook is added back.
@@ -162,7 +161,7 @@ the session's end.
 ### Files git doesn't hold
 
 What the agent changes in `sandbox.copy`'s files and folders is in no commit.
-`agbox pull` (or `agbox pull files`) lists it, for you to choose what is
+`agbox pull` lists it, for you to choose what is
 stored here: each new or changed file is checked, space unchecks one, `d`
 shows its differences, enter stores the checked ones and ctrl-c none.
 An unchecked file stays in the sandbox, and the next `agbox pull` asks again.
@@ -178,7 +177,7 @@ An unchecked file stays in the sandbox, and the next `agbox pull` asks again.
   in a `.git` folder, links, agbox's own settings and rules file, and files git
   holds (commits bring those). New files are never executable.
 - Until you pull, a start and `agbox push` leave an entry the agent changed
-  as it is, and say so: your newer version of it waits too. `agbox push files
+  as it is, and say so: your newer version of it waits too. `agbox push
   --force` replaces it with yours. Files the agent only deleted go in again.
 - When a session ends, agbox says how many files the agent changed; it stores
   none by itself, and nothing in the sandbox can ask for it.
@@ -191,9 +190,7 @@ something there opens it.
 
 ```sh
 agbox push             # your commits and sandbox.copy, now
-agbox push git         # only your commits
-agbox push files       # only sandbox.copy
-agbox push files --force   # replacing what the agent changed there too
+agbox push --force     # replacing what the agent changed in sandbox.copy too
 ```
 
 During a session the agent's checkout is never touched: your new commits

@@ -174,13 +174,13 @@ def test_sync_brings_each_project_s_new_commits_in(
     config = sandbox(tmp_path, "path: ../billing")
     workspace_cli.fill(config, CLAUDE)
     commit(billing, "new.txt", "yours\n")
-    assert workspace_cli.push(config, "git") == 0
+    assert workspace_cli.push(config) == 0
     added = clone_of(volumes, config, "billing")
     assert (added / "new.txt").read_text() == "yours\n"
     # While a session runs, its checkout stays; yours waits at host/<branch>.
     volumes.running = True
     commit(billing, "newer.txt", "yours\n")
-    workspace_cli.push(config, "git")
+    workspace_cli.push(config)
     assert not (added / "newer.txt").exists()
     assert git(added, "rev-parse", "host/main") == git(billing, "rev-parse", "main")
 
@@ -382,14 +382,14 @@ def docs(tmp_path: Path, volumes: Volumes) -> tuple[cfg.Config, Path, Path]:
 
 
 def pull(config: cfg.Config, *answers: object, yes: bool = False) -> ScriptedUI:
-    """`agbox pull files` in a terminal, its list answered (None: enter)."""
+    """`agbox pull` in a terminal, its list answered (None: enter)."""
     ui = ScriptedUI(*answers)
     with (
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch("sys.stdout.isatty", return_value=True),
         mock.patch.object(workspace_cli.tui, "Terminal", return_value=ui),
     ):
-        assert workspace_cli.pull(config, "files", prune=False, yes=yes) == 0
+        assert workspace_cli.pull(config, prune=False, yes=yes) == 0
     assert ui.answers == []
     return ui
 
@@ -426,7 +426,7 @@ def test_pull_stores_the_checked_files(
     assert (here / "b.md").exists()
     assert not list(here.rglob(".agbox-*"))
     # Known on both sides now; the file you kept goes in again.
-    assert workspace_cli.push(config, "files") == 0
+    assert workspace_cli.push(config) == 0
     assert (there / "b.md").exists()
     capsys.readouterr()
     pull(config)
@@ -444,7 +444,7 @@ def test_an_unchecked_file_stays_the_agent_s(
     assert (here / "sub" / "c.md").read_text() == "agent c\n"
     assert "1 file(s) stay in the sandbox only" in capsys.readouterr().err
     # Not lost by a push, and asked about again: that one alone.
-    assert workspace_cli.push(config, "files") == 1
+    assert workspace_cli.push(config) == 1
     assert (there / "a.md").read_text() == "agent a\n"
     ui = pull(config, None)
     assert len(ui.asked[0][1][0]) == 1
@@ -469,7 +469,7 @@ def test_the_list_shows_a_file_s_differences(
         mock.patch("sys.stdout.isatty", return_value=True),
         mock.patch.object(workspace_cli.tui, "Terminal", return_value=ui[0]),
     ):
-        workspace_cli.pull(config, "files", prune=False, yes=False)
+        workspace_cli.pull(config, prune=False, yes=False)
     out = capsys.readouterr().out
     assert "-a\n" in out
     assert "+agent\\x1b[2J" in out
@@ -482,7 +482,7 @@ def test_deletions_are_made_only_when_checked(
     (there / "b.md").unlink()
     pull(config, yes=True)
     assert (here / "b.md").exists()
-    workspace_cli.push(config, "files")
+    workspace_cli.push(config)
     (there / "b.md").unlink()
     pull(config, [0])
     assert not (here / "b.md").exists()
@@ -496,7 +496,7 @@ def test_a_file_you_changed_too_is_kept(docs: tuple[cfg.Config, Path, Path]) -> 
     assert (here / "a.md").read_text() == "mine\n"
     assert (here / "a.md.agbox").read_text() == "agent\n"
     # Changed while you were being asked: kept as well.
-    workspace_cli.push(config, "files")
+    workspace_cli.push(config)
     (there / "b.md").write_text("agent\n")
 
     def answer(_: object) -> list[int]:
@@ -519,7 +519,7 @@ def test_the_agent_s_changes_are_not_replaced_without_force(
     volumes.running = running
     (there / "a.md").write_text("agent\n")
     (here / "b.md").write_text("mine\n")
-    assert workspace_cli.push(config, "files") == 1
+    assert workspace_cli.push(config) == 1
     workspace_cli.fill(config, CLAUDE)
     assert (there / "a.md").read_text() == "agent\n"
     assert (there / "b.md").read_text() == "b\n"
@@ -528,7 +528,7 @@ def test_the_agent_s_changes_are_not_replaced_without_force(
     )
     workspace_cli.after_session(config)
     assert "changed 1 file(s) of sandbox.copy" in capsys.readouterr().err
-    assert workspace_cli.push(config, "all", force=True) == 0
+    assert workspace_cli.push(config, force=True) == 0
     assert (there / "a.md").read_text() == "a\n"
     assert (there / "b.md").read_text() == "mine\n"
 
@@ -594,5 +594,5 @@ def test_without_a_terminal_nothing_is_stored(
     config, here, there = docs
     (there / "a.md").write_text("agent\n")
     with mock.patch("sys.stdin.isatty", return_value=False):
-        workspace_cli.pull(config, "all", prune=False, yes=False)
+        workspace_cli.pull(config, prune=False, yes=False)
     assert (here / "a.md").read_text() == "a\n"

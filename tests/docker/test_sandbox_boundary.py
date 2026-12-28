@@ -238,6 +238,7 @@ def test_your_uncommitted_work_in_the_helper_container(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     root = project(tmp_path, "shop")
+    touch(root, "README.md", "readme\n")
     git(root, "init", "-q", "-b", "main")
     git(root, "add", ".")
     git(root, "commit", "-qm", "settings")
@@ -419,7 +420,10 @@ def test_a_mount_of_this_machine_is_read_only_at_its_own_path(
 ) -> None:
     shared = (tmp_path / "shared-lib").resolve()
     touch(shared, "lib.txt", "keep me\n")
-    root = repository(tmp_path / "app")
+    root = project(tmp_path, "app")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "settings")
     # The test's folders are in /tmp (on macOS /private/var): allowed here.
     allowed = tuple(
         f for f in cfg.SYSTEM_REFUSED if f not in ("/tmp", "/private", "/var")

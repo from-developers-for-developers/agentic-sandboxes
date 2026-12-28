@@ -445,16 +445,10 @@ def test_push_and_pull_replaced_sync_and_fetch(root: Path) -> None:
         mock.patch.object(workspace_cli, "push", return_value=0) as push,
         mock.patch.object(workspace_cli, "pull", return_value=0) as pull,
     ):
-        assert agbox(root, "push") == agbox(root, "push", "files", "--force") == 0
-        assert agbox(root, "pull") == agbox(root, "pull", "git", "--prune") == 0
-    assert [c.args[1:] for c in push.call_args_list] == [
-        ("all", False),
-        ("files", True),
-    ]
-    assert [c.args[1:] for c in pull.call_args_list] == [
-        ("all", False, False),
-        ("git", True, False),
-    ]
+        assert agbox(root, "push") == agbox(root, "push", "--force") == 0
+        assert agbox(root, "pull") == agbox(root, "pull", "--prune") == 0
+    assert [c.args[1:] for c in push.call_args_list] == [(False,), (True,)]
+    assert [c.args[1:] for c in pull.call_args_list] == [(False, False), (True, False)]
     for gone in ("sync", "fetch"):
         with pytest.raises(SystemExit) as stopped:
             agbox(root, gone)

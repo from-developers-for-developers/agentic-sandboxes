@@ -53,12 +53,12 @@ def fill(config: cfg.Config, agent: Agent) -> None:
             exists = docker.volume_exists(clone.volume)
             leave = _agents_entries(clone, image) if exists else []
             if running and exists:
-                inbound = _git_in(clone, image, workspace.SYNC_GIT, True, leave)
+                inbound = _git_in(clone, image, workspace.SYNC_GIT, leave)
                 _helper(clone, image, workspace.SYNC_FILES)
             else:
                 # A project added since the sandbox started gets its clone
                 # now; the running session sees it at its next start.
-                inbound = _git_in(clone, image, workspace.START, True, leave)
+                inbound = _git_in(clone, image, workspace.START, leave)
             copied.remember_sent(clone, inbound.copied)
             for line in inbound.skipped:
                 print(
@@ -89,7 +89,7 @@ def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
         _tell(
             f"warning: {clone.label}sandbox.copy was not copied in: what the agent "
             f"changed there can't be told ({approval.shown(str(error))}); "
-            "`agbox push files --force` replaces it"
+            "`agbox push --force` replaces it"
         )
         return list(clone.folder.copy)
     finally:
@@ -99,18 +99,16 @@ def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
         _tell(
             f"{clone.label}{approval.shown(entry)} was not copied in: the agent "
             f"changed {count} file(s) there. `agbox pull` shows them and asks "
-            "whether to store them here; `agbox push files --force` replaces them "
+            "whether to store them here; `agbox push --force` replaces them "
             "with yours"
         )
     return changes.changed_entries
 
 
-def _prepare(
-    clone: workspace.Clone, git: bool, files: bool, leave: Iterable[str] = ()
-) -> workspace.Inbound:
+def _prepare(clone: workspace.Clone, leave: Iterable[str]) -> workspace.Inbound:
     with progress.step(f"workspace: {clone.label}preparing what goes in"):
         return workspace.prepare_inbound(
-            clone, _start(clone), git=git, files=files, leave=leave
+            clone, _start(clone), git=True, files=True, leave=leave
         )
 
 
@@ -118,18 +116,17 @@ def _git_in(
     clone: workspace.Clone,
     image: str,
     action: str,
-    files: bool,
     leave: Iterable[str] = (),
 ) -> workspace.Inbound:
     """Your commits into the clone with `action` (START or SYNC_GIT): only
     those it doesn't have yet, or all of them when it lost what those build
     on. The caller holds the workspace lock."""
-    inbound = _prepare(clone, True, files, leave)
+    inbound = _prepare(clone, leave)
     try:
         _helper(clone, image, action)
     except _NeedsEverythingError:
         workspace.forget_sent(clone)
-        inbound = _prepare(clone, True, files, leave)
+        inbound = _prepare(clone, leave)
         _helper(clone, image, action)
     workspace.remember_sent(clone, inbound)
     for line in inbound.left_out:
@@ -149,8 +146,9 @@ def fetch(
     quiet: bool = False,
     agent: Agent | None = None,
 ) -> int:
-    """`agbox pull git`: the agent's branches as agbox/<branch> here (in an
-    added project's repository, under Clone.namespace). quiet: the
+    """The first half of `agbox pull`: the agent's branches as
+    agbox/<branch> here (in an added project's repository, under
+    Clone.namespace). quiet: the
     helper's output is not shown, only told through `say` when it fails;
     agent: whose image the helper runs in (None: the folder's default)."""
     image = _ready(config, agent)
@@ -259,21 +257,12 @@ def _note_changes(config: cfg.Config) -> None:
                 )
 
 
-def pull(config: cfg.Config, what: str, prune: bool, yes: bool) -> int:
-    """`agbox pull [git|files]`: the agent's branches, then what it changed
-    in sandbox.copy, stored here once you agree."""
-    if what in ("all", "git"):
-        fetch(config, prune)
-    if what in ("all", "files"):
-        return _pull_files(config, yes, always=what == "files")
-    return 0
-
-
-def _pull_files(config: cfg.Config, yes: bool, always: bool) -> int:
+def pull(config: cfg.Config, prune: bool, yes: bool) -> int:
+    """`agbox pull`: the agent's branches, then what it changed in
+    sandbox.copy, for you to choose what is stored here."""
+    fetch(config, prune)
     clones = [c for c in workspace.clones(config) if c.folder.copy]
     if not clones:
-        if always:
-            _tell("sandbox.copy lists nothing: only commits come out")
         return 0
     image = _ready(config)
     with tempfile.TemporaryDirectory(prefix="agbox-pull-") as folder:
@@ -344,7 +333,7 @@ def _offer(changes: copied.Changes, yes: bool) -> None:
     if len(left) > kept:
         _tell(
             f"{len(left) - kept} file(s) stay in the sandbox only: `agbox pull` asks "
-            "again, `agbox push files --force` replaces them with yours"
+            "again, `agbox push --force` replaces them with yours"
         )
     _tell(f"{clone.label}{len(chosen)} change(s) stored in {clone.root}")
 
@@ -371,13 +360,12 @@ def _size(count: int) -> str:
     return f"{kilobytes:,.0f} KB" if kilobytes >= 1 else f"{count} B"
 
 
-def push(config: cfg.Config, what: str, force: bool = False) -> int:
-    """`agbox push [git|files]`: your commits, sandbox.copy, or both, into
-    each clone now. An entry of sandbox.copy the agent changed is left alone
-    (force: replaced). A running sandbox keeps its checkouts: your newer commits
-    wait at host/<branch> for the agent."""
+def push(config: cfg.Config, force: bool = False) -> int:
+    """`agbox push`: your commits and sandbox.copy into each clone now. An
+    entry of sandbox.copy the agent changed is left alone (force: replaced).
+    A running sandbox keeps its checkouts: your newer commits wait at
+    host/<branch> for the agent."""
     image = _ready(config)
-    git, files = what in ("all", "git"), what in ("all", "files")
     clones = workspace.clones(config)
     workspace.check_repositories(config)
     refused = False
@@ -387,14 +375,11 @@ def push(config: cfg.Config, what: str, force: bool = False) -> int:
             if clone.name is not None and not docker.volume_exists(clone.volume):
                 _tell(f"{clone.label}no clone yet: the next start makes it")
                 continue
-            leave = _agents_entries(clone, image) if files and not force else []
+            leave = _agents_entries(clone, image) if not force else []
             refused = refused or bool(leave)
-            if git:
-                action = workspace.SYNC_GIT if running else workspace.START
-                inbound = _git_in(clone, image, action, files, leave)
-            else:
-                inbound = _prepare(clone, False, files, leave)
-            if files and (running or not git):
+            action = workspace.SYNC_GIT if running else workspace.START
+            inbound = _git_in(clone, image, action, leave)
+            if running:
                 _helper(clone, image, workspace.SYNC_FILES)
             copied.remember_sent(clone, inbound.copied)
     return 1 if refused else 0

@@ -8,9 +8,9 @@ what agbox does not do yet, is in
 
 ## 2026-12-28
 
-- Breaking: `agbox sync` is now `agbox push`, and `agbox fetch` is `agbox pull` (`agbox pull git` for the branches alone). The old names are gone.
+- Breaking: `agbox sync` is now `agbox push`, and `agbox fetch` is `agbox pull`, without the `git` and `files` arguments. The old names are gone.
 - Added: `agbox pull` also brings out what the agent changed in `sandbox.copy`'s files, which no commit holds: it lists the changes, each checked (deletions are not), and stores those you leave checked; `d` shows a file's differences. A file you changed too is kept, with the agent's saved next to it as `NAME.agbox`. This is the one way besides git that something the agent wrote reaches your folder, and only when you say so.
-- Changed: a start and `agbox push` no longer replace a `sandbox.copy` entry the agent changed: they say so and leave it until `agbox pull`, or `agbox push files --force`.
+- Changed: a start and `agbox push` no longer replace a `sandbox.copy` entry the agent changed: they say so and leave it until `agbox pull`, or `agbox push --force`.
 - Added: a start keeps the agent's CLI at its latest version: agbox checks at most once a day and rebuilds the image when there is a newer one; if that fails, it starts the version the image has. `agent.upgrade: false` turns it off. `agbox upgrade` does it now, for this folder. Until now an image kept the version it was first built with: `agbox install` mostly reused Docker's cache.
 - Changed: `sandbox.install` steps run before the agent's CLI is installed, so an upgrade doesn't repeat them; a step can no longer run the agent's CLI. Every image is rebuilt once.
 - Changed: a rebuild removes the image it replaces, unless something still uses it.
