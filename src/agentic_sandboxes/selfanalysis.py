@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The agent checks its own sandbox: on the first start, and after a change.
 
-agbox ships a skill, agbox-self-analysis, that has the agent check the
-sandbox has what the project needs. It starts the agent with that skill on a
-folder's first start, to propose what is missing (see proposal.py), and
-again when the settings changed since the last run, telling it which ones,
-so it checks only what they affect. After you agree to a proposal, agbox
-starts it once more to verify what was applied. What was analysed is kept in
-the folder's state, out of the sandbox's reach.
+agbox ships a skill, agbox-self-analysis, that has the agent check the sandbox
+has what the project needs. It starts the agent with that skill on a folder's
+first start, to propose what is missing (see proposal.py), and again when the
+settings changed since the last run, telling it which ones, so it checks only
+what they affect. After you agree to a proposal, agbox has it go on with its
+last conversation, to verify what was applied. What was analysed is kept in the
+folder's state, out of the sandbox's reach.
 """
 
 from __future__ import annotations

@@ -78,8 +78,10 @@ class Agent:
     install: list[str]
     command: list[str]
     # Added to `command` to go on with this folder's last session
-    # (`agbox resume`).
+    # (`agbox resume`, and after a proposal was applied); a message can follow.
     resume: list[str]
+    # What it exits with, at once, when there is no session to go on with.
+    resume_failed: int
     # Answers with the latest version alone (agentversion.py). Empty: none,
     # and the agent is never upgraded by itself.
     latest_url: str = ""

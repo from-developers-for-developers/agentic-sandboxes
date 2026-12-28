@@ -6,6 +6,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -389,27 +390,40 @@ def drop_token(config: cfg.Config, agent: Agent) -> None:
 
 
 def run(
-    config: cfg.Config, agent: Agent, command: list[str], analyse: bool = False
+    config: cfg.Config,
+    agent: Agent,
+    command: list[str],
+    analyse: bool = False,
+    verify: bool = False,
 ) -> int:
-    """Start `command` in the sandbox. With analyse (the agent itself, no
-    arguments of yours), its first message may be the self-analysis, and
-    once you agree to what the agent proposed for its sandbox, the agent
-    starts again in the rebuilt one to check it, up to ROUNDS times."""
+    """Start `command` in the sandbox. With analyse, its first message may be
+    the self-analysis. With verify, once you agree to what the agent proposed
+    for its sandbox, the agent goes on with its last conversation in the
+    rebuilt one, to check it, up to ROUNDS times. Both only for the agent
+    without arguments of yours."""
     # One left from before (a session without a terminal, or ended early).
     applied = proposals.offer(config)
     rounds = 0
+    # Whether the agent had no conversation to go on with: it starts anew.
+    anew = False
     try:
         while True:
             # From writing the tokens it mounts until its container runs.
             tokens = startlock.Tokens(config)
             try:
-                config, compose, why, label = _ready(config, agent, applied)
+                if anew:  # the proposal is applied, or undone, already
+                    compose = prepare(config, agent)
+                else:
+                    config, compose, why, label = _ready(config, agent, applied)
             except BaseException:
                 tokens.release()
                 raise
-            if not (analyse and agent.skills_dir and config.self_analysis):
+            checks = verify and applied is not None
+            if checks:
+                command = agent.command + ([] if anew else agent.resume)
+            if not ((analyse or checks) and agent.skills_dir and config.self_analysis):
                 why = None
-            if why:
+            if why and not anew:
                 print(
                     f"agbox: the agent starts by checking this sandbox ({label}); "
                     "`agent.self_analysis: false` in agbox.yaml turns it off",
@@ -429,16 +443,33 @@ def run(
                 if requests is not None
                 else []
             )
+            began = time.monotonic()
             try:
                 code = _compose(
                     config, compose, ["run", "--rm", *mount, agent.name, *started]
                 )
+                lasted = time.monotonic() - began
                 progress.note(f"the container exited (code {code})")
             finally:
                 if requests is not None:
                     requests.stop()
                 tokens.release()
                 workspace_cli.after_session(config)
+            if (
+                checks
+                and not anew
+                and code == agent.resume_failed
+                and lasted < RESUME_FAILS_WITHIN
+            ):
+                print(
+                    f"agbox: {agent.title} could not go on with an earlier "
+                    "conversation; starting a new one",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                anew = True
+                continue
+            anew = False
             if rounds == ROUNDS:
                 if proposal.pending(config):
                     print(
@@ -452,7 +483,7 @@ def run(
             if applied is None:
                 return code
             rounds += 1
-            if not analyse:
+            if not verify:
                 print("agbox: the next start uses it", file=sys.stderr)
                 return code
     finally:
@@ -495,6 +526,10 @@ def _new_container(config: cfg.Config, agent: Agent) -> Callable[[], bool]:
 
 # How often in one run the agent starts again after a proposal was applied.
 ROUNDS = 3
+# Seconds from starting the container in which the agent ending with its
+# `resume_failed` code means it had no conversation to go on with; a session
+# that lasted longer was one, however it ended.
+RESUME_FAILS_WITHIN = 60
 
 
 def _ready(

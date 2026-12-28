@@ -125,10 +125,17 @@ def main(argv: list[str] | None = None) -> int:
             return ssh.stop(config)
         if args.command == "resume":
             return sandbox.run(
-                config, agent, agent.command + agent.resume + passthrough
+                config,
+                agent,
+                agent.command + agent.resume + passthrough,
+                verify=not passthrough,
             )
         return sandbox.run(
-            config, agent, agent.command + passthrough, analyse=not passthrough
+            config,
+            agent,
+            agent.command + passthrough,
+            analyse=not passthrough,
+            verify=not passthrough,
         )
     except AgboxError as error:
         print(f"agbox: {error}", file=sys.stderr)

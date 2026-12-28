@@ -18,7 +18,10 @@ CLAUDE = Agent(
     # Where install.sh itself looks.
     latest_url="https://downloads.claude.ai/claude-code-releases/latest",
     command=["claude"],
+    # Without a conversation in the folder (those of `claude -p` don't count)
+    # it says "No conversation found to continue", message or not.
     resume=["--continue"],
+    resume_failed=1,
     env={
         # Keeps the login, settings, plugins and history in one persisted folder.
         "CLAUDE_CONFIG_DIR": "/home/agent/.claude",
