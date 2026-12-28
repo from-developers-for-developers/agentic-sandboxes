@@ -27,7 +27,9 @@ changelog and in [limitations.md](limitations.md):
   `sandbox.mounts` lists, read-only, each refused when it is a link, your
   home or above it, a folder of keys and credentials agbox knows, a system
   folder, a socket, agbox's own or Docker's, or in or holding a folder the
-  sandbox clones, comparing real paths with letter case ignored), no home
+  sandbox clones, comparing real paths with letter case ignored; and two
+  writable ones of agbox's own, the agent's proposal and, with
+  `security.mcp_log`, the log the agent can't reach), no home
   folder, no host credentials, no Docker socket.
   agbox writes the sandbox's compose file itself: no setting passes Docker
   Compose through. `agent.env` never enters the container's environment: it
@@ -82,7 +84,10 @@ changelog and in [limitations.md](limitations.md):
   The proxy adds a
   git token to the git requests of the repositories `git.access` gives it
   only. So are the tokens remote MCP servers' `auth:` gives hosts: the proxy
-  adds each to calls to its host alone, for MCP's methods. No SSH key or
+  adds each to calls to its host alone, for MCP's methods. With
+  `security.mcp_log` its port passes the listed servers' own URLs alone, so
+  no call with a token goes past the log, and the log is in a folder only root
+  may enter, written through a descriptor root opened. No SSH key or
   SSH agent of the user reaches the sandbox: git reaches every remote over
   HTTPS, an SSH one rewritten by rules in the system git config agbox
   writes, and `auth` takes tokens alone (`ssh:` is refused).

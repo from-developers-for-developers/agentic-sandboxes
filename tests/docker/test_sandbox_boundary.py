@@ -312,6 +312,64 @@ exec setpriv --reuid="$3" --regid="$4" --clear-groups -- python3 -I /opt/fetch.p
 """
 
 
+MCP_LOG = """
+set -eu
+# As the entrypoint does it (lock_credentials, take_mcp_log, start_proxy).
+closed=$(dirname "$1")
+chown root:root "$closed"
+chmod 700 "$closed"
+log=$(mktemp "$1/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
+chown "$2:$3" "$log"
+# The proxy's user, which owns neither the folder nor the file, writes...
+setpriv --reuid=65534 --regid=65534 --clear-groups --inh-caps=-all \\
+  --bounding-set=-all -- python3 -I -c 'import os; os.write(3, b"{}\\n")' 3>>"$log"
+# ...and the agent's user, which has the file's own ids, can't get to it.
+if setpriv --reuid="$2" --regid="$3" --clear-groups --inh-caps=-all \\
+  --bounding-set=-all -- sh -c 'cat "$1" || ls "$2" || : >>"$1"' sh "$log" "$1" \\
+  2>/dev/null; then
+  echo "FAILED: the agent's user reaches the log"
+fi
+"""
+
+
+def test_the_mcp_log_is_written_by_the_proxy_out_of_the_agents_reach(
+    image: str,
+) -> None:
+    # Under /tmp, which Docker Desktop shares.
+    folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))
+    try:
+        output = run_docker(
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            *(
+                a
+                for c in ("SETUID", "SETGID", "SETPCAP", "CHOWN", "DAC_OVERRIDE")
+                for a in ("--cap-add", c)
+            ),
+            "--mount",
+            f"type=bind,source={folder},target={generate.MCP_LOG_TARGET}",
+            "--entrypoint",
+            "sh",
+            image,
+            "-c",
+            MCP_LOG,
+            "log",
+            generate.MCP_LOG_TARGET,
+            str(os.getuid()),
+            str(os.getgid()),
+        )
+        assert "FAILED" not in output, output
+        [log] = folder.iterdir()
+        assert log.read_text() == "{}\n"  # yours to read here
+        assert log.stat().st_mode & 0o777 == 0o600
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_the_session_socket_reaches_the_agent_s_user(image: str) -> None:
     # Short, as a socket path must be; under /tmp, which Docker Desktop shares.
     folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))

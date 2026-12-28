@@ -59,6 +59,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "outbound",
         "host_access",  # gone: refused with how to move on (GONE)
         "host_ports",
+        "mcp_log",
+        "mcp_log_mask",
         "hidden",
         "replace",
     ),
@@ -149,6 +151,10 @@ API_PORT = 3131
 # the methods the proxy passes: those of MCP's HTTP transports.
 API_SEND = ("basic", "bearer")
 MCP_METHODS = ("GET", "POST", "DELETE")
+# security.mcp_log: how much of the agent's calls to remote MCP servers the
+# proxy logs (sandbox_mcplog.SHORT and FULL).
+MCP_LOG_OFF = "off"
+MCP_LOG_LEVELS = (MCP_LOG_OFF, "short", "full")
 # The server's host name: lower case, at least two labels.
 API_HOST = re.compile(
     r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+"
@@ -285,6 +291,21 @@ security:
   # The rest of this machine and the local network stay closed. E.g.:
   #   host_ports: [5432, 6379]
   host_ports: {host_ports}
+
+  # Log the agent's calls to the remote MCP servers of `agent.mcp` (`type:
+  # http`), on this machine, where the agent can't read or change the log;
+  # `agbox mcp-log` shows it, and a start says which servers it can't cover:
+  #   off: no log.
+  #   short: when, which server and tool, whether it worked, how long.
+  #   full: the arguments and results too. Values that look like secrets are
+  #     masked (names such as password, token or api_key, and known formats),
+  #     as well as can be: treat the log as secret.
+  mcp_log: {mcp_log}
+
+  # More parameter names whose values `full` masks, besides the built-in
+  # ones; anywhere in a name, whatever its case, `_` and `-`. E.g.:
+  #   mcp_log_mask: [customer_id, iban]
+  mcp_log_mask: {mcp_log_mask}
 
   # Hidden from the agent: matching files and folders of the clone look
   # empty, and `copy` leaves them out. Without "/" a pattern matches at any
@@ -450,6 +471,10 @@ class Config:
     # security.host_ports: the TCP ports of this machine the sandbox reaches
     # (at host.docker.internal), sorted; nothing else of it.
     host_ports: list[int] = field(default_factory=list)
+    # security.mcp_log (one of MCP_LOG_LEVELS), and the parameter names masked
+    # in it besides the built-in ones.
+    mcp_log: str = MCP_LOG_OFF
+    mcp_log_mask: list[str] = field(default_factory=list)
     outbound: str = "strict"
     # Credentials by name: the folder's own and your global settings'.
     auth: dict[str, Auth] = field(default_factory=dict)
@@ -1147,6 +1172,8 @@ def load(
         image=_opt_str(data, "sandbox.image", path),
         services=services,
         host_ports=_host_ports(data, path),
+        mcp_log=_mcp_log(data, path),
+        mcp_log_mask=_mcp_log_mask(data, path),
         outbound=_choice(data, "security.outbound", ("strict", "open"), path),
         auth=auth,
         git_identity=identity,
@@ -1411,6 +1438,8 @@ def render(
     agent_mcp: dict[str, Any] | None = None,
     env: dict[str, str] | None = None,
     host_ports: list[int] | None = None,
+    mcp_log: str = MCP_LOG_OFF,
+    mcp_log_mask: list[str] | None = None,
     self_analysis: bool = True,
     upgrade: bool = True,
     copy: list[str] | None = None,
@@ -1441,6 +1470,8 @@ def render(
             else "    []",
             outbound=outbound,
             host_ports="[" + ", ".join(str(p) for p in host_ports or []) + "]",
+            mcp_log=mcp_log,
+            mcp_log_mask="[" + ", ".join(scalar(n) for n in mcp_log_mask or []) + "]",
             replace=_block(replace or {}, 4, "{}"),
             personal="" if shared else _personal(git_identity, auth, access),
         )
@@ -2154,17 +2185,19 @@ def mcp_token_host(url: str) -> str | None:
     return parts.netloc
 
 
-def mcp_proxied(entry: dict[str, Any]) -> dict[str, Any]:
+def mcp_proxied(entry: dict[str, Any], logged_as: str | None = None) -> dict[str, Any]:
     """An MCP entry as the agent gets it: with `auth`, its URL through the
-    proxy's API port (http://127.0.0.1:PORT/HOST/PATH) and no `auth` key."""
-    if "auth" not in entry:
+    proxy's API port (http://127.0.0.1:PORT/HOST/PATH) and no `auth` key.
+    logged_as: the server's name when its calls are logged (mcplog.servers);
+    they go to /NAME/PATH there, with `auth` or without."""
+    if "auth" not in entry and logged_as is None:
         return entry
     parts = urlsplit(entry["url"])
     target = parts.path or "/"
     if parts.query:
         target += "?" + parts.query
     proxied = {k: v for k, v in entry.items() if k != "auth"}
-    proxied["url"] = f"http://127.0.0.1:{API_PORT}/{parts.netloc}{target}"
+    proxied["url"] = f"http://127.0.0.1:{API_PORT}/{logged_as or parts.netloc}{target}"
     return proxied
 
 
@@ -2427,6 +2460,26 @@ def _host_ports(data: dict[str, Any], path: Path) -> list[int]:
                 "of numbers from 1 to 65535, e.g. [5432, 6379]"
             )
     return sorted(set(ports))
+
+
+def _mcp_log(data: dict[str, Any], path: Path) -> str:
+    """security.mcp_log; YAML reads a bare `off` as false."""
+    if data.get("security.mcp_log") is False:
+        return MCP_LOG_OFF
+    return _choice(data, "security.mcp_log", MCP_LOG_LEVELS, path)
+
+
+def _mcp_log_mask(data: dict[str, Any], path: Path) -> list[str]:
+    """security.mcp_log_mask: parameter names, each with a letter or digit
+    to match by (one without would match every name)."""
+    names = _str_list(data, "security.mcp_log_mask", path)
+    for name in names:
+        if not re.search(r"[A-Za-z0-9]", name):
+            raise ConfigError(
+                f"{path}: `security.mcp_log_mask`: {name!r} is not a parameter "
+                "name: letters and digits, e.g. [customer_id]"
+            )
+    return names
 
 
 def _choice(

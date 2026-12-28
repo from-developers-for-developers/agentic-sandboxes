@@ -118,7 +118,7 @@ start_proxy() {
     setpriv --reuid=agbox-proxy --regid=agbox-proxy --clear-groups \
       --inh-caps=-all --bounding-set=-all \
       -- python3 /usr/local/bin/agbox-proxy serve \
-      </dev/null >/dev/null 2>>/run/agbox-proxy/errors &
+      </dev/null >/dev/null 2>>/run/agbox-proxy/errors 3>>"${mcp_log:-/dev/null}" &
   python3 /usr/local/bin/agbox-proxy wait
 }
 
@@ -173,6 +173,23 @@ take_api_tokens() {
     cp "@API_TOKENS_TARGET@/$n" "/run/agbox-proxy/api/$n"
     chmod 600 "/run/agbox-proxy/api/$n"
   done
+}
+
+# security.mcp_log: what the proxy needs for it, and this session's log. Root
+# makes the file and opens it for the proxy (start_proxy's descriptor 3), which
+# can't enter the folder; it is your user's, so you can read it there.
+take_mcp_log() {
+  if [ ! -s "@MCP_LOG_SETUP_TARGET@" ]; then
+    echo "agbox: the MCP log's settings did not reach the sandbox; not starting" >&2
+    exit 1
+  fi
+  cp "@MCP_LOG_SETUP_TARGET@" /run/agbox-proxy/mcp-log.json
+  chmod 600 /run/agbox-proxy/mcp-log.json
+  mcp_log=$(mktemp "@MCP_LOG_TARGET@/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") &&
+    chown "$(id -u agent):$(id -g agent)" "$mcp_log" || {
+    echo "agbox: the MCP log could not be made; not starting" >&2
+    exit 1
+  }
 }
 
 # The folder's remotes, each over HTTPS, an SSH one too: those with a token go
@@ -242,7 +259,7 @@ start_requests_relay() {
 
 if [ "$(id -u)" = 0 ]; then
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] || [ -n "${AGBOX_GIT_REPOS:-}" ] \
-    || [ -n "${AGBOX_API_HOSTS:-}" ]; then
+    || [ -n "${AGBOX_API_HOSTS:-}" ] || [ -n "${AGBOX_MCP_LOG:-}" ]; then
     lock_credentials
   fi
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
@@ -253,6 +270,10 @@ if [ "$(id -u)" = 0 ]; then
   fi
   if [ -n "${AGBOX_API_HOSTS:-}" ]; then
     take_api_tokens
+  fi
+  mcp_log=
+  if [ -n "${AGBOX_MCP_LOG:-}" ]; then
+    take_mcp_log
   fi
   if [ -n "${AGBOX_GIT_REWRITES:-}" ]; then
     rewrite_git_urls
@@ -267,7 +288,8 @@ if [ "$(id -u)" = 0 ]; then
     echo "agbox: warning: security.host_ports: this machine's address was not found; none of its ports is reachable" >&2
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
-    || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ]; then
+    || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ] \
+    || [ -n "${AGBOX_MCP_LOG:-}" ]; then
     start_proxy
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then

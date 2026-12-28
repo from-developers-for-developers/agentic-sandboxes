@@ -92,7 +92,7 @@ Run `agbox init` again where there are settings. It asks whether to change
 some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
-(`sandbox.install`, `host_values`, `replace`, `agent.settings`, `agent.mcp`
+(`sandbox.install`, `host_values`, `replace`, `mcp_log`, `agent.settings`, `agent.mcp`
 and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`). It shows
 the changes to each file before writing them.
 When your own settings are still in `agbox.yaml`, it offers to move them to
@@ -157,6 +157,8 @@ the top level is refused with what to write instead.
 | --- | --- | --- |
 | `outbound` | `strict` | `strict`: only the domains on your outbound list; `open`: the whole internet. |
 | `host_ports` | `[]` | TCP ports of this machine the sandbox may reach, at `host.docker.internal` (`[5432, 6379]`): those alone; the rest of this machine and the local network stay closed. See [below](#ports-of-this-machine). |
+| `mcp_log` | `off` | `short` or `full`: log the agent's calls to remote MCP servers on this machine. See [below](#a-log-of-the-calls). |
+| `mcp_log_mask` | `[]` | More parameter names whose values a `full` log masks (`[customer_id]`), besides the built-in ones. |
 | `hidden` | `.env`, keys, `secrets/` | Patterns, like `.gitignore`'s: matching files and folders look empty. |
 | `replace` | `{}` | A file shown, read-only, in place of the real one: `.env: .env.agbox`. |
 
@@ -444,6 +446,72 @@ runs, but can never read the token or take it elsewhere. Give the token the
 least it needs. A server started in the sandbox (`command:`) that calls an API
 itself can't get a token this way yet: its secrets stay in `env`, where the
 agent can read them.
+
+### A log of the calls
+
+`security.mcp_log` logs the agent's calls to its remote MCP servers. agbox's
+proxy writes the log, on your machine, where the agent can neither read nor
+change it:
+
+```yaml
+security:
+  mcp_log: full                  # off (the default), short or full
+  mcp_log_mask: [customer_id]    # more names to mask, for full
+```
+
+- `short`: when, the server, the method and tool, the HTTP status, whether
+  the call failed, how long it took and the sizes. No arguments or results.
+- `full`: the arguments and results too, with what looks like a secret
+  masked as `***` first.
+
+```console
+agbox mcp-log                    # the last 50 calls, in every session here
+agbox mcp-log --server jira --last 0   # all calls to one server
+agbox mcp-log --json             # as logged, one JSON object a line
+agbox mcp-log --clear            # remove the log
+```
+
+**What `full` masks**, at any depth, also in JSON inside a text:
+
+- the whole value under a name that holds `password`, `passwd`,
+  `passphrase`, `secret`, `apikey`, `accesskey`, `privatekey`, `credential`,
+  `authorization` or `cookie`, whatever its case, `_` and `-`
+  (`X-API-Key`), or a name of yours in `mcp_log_mask`;
+- the whole value under a name with the word `token`, `auth`, `pwd`, `pin`,
+  `otp` or `session` in it (`access_token`, `accessToken`, but not
+  `max_tokens` or `author`);
+- the same names in a text (`password=…`, `Cookie: …`);
+- the tokens `auth:` gives, and the values of `headers` and `env` in
+  `agent.mcp`, wherever they appear (short ordinary ones, such as `info`,
+  excepted);
+- known formats: GitHub, GitLab, Slack, AWS and Anthropic keys, JWTs,
+  `Bearer …`, private keys, `user:password@` in a URL.
+
+You can add names but not take a built-in one off. This is best effort: a
+secret in plain words, or under a name that doesn't say so, stays. **Treat a
+`full` log as secret.** Headers and URLs are never logged.
+
+**What is logged**: servers with `type: http` and an `https://` URL on a host
+name without a port, with `auth:` or not. Their calls go through the proxy's
+port (`http://127.0.0.1:3131/NAME/PATH`), which passes each server's own URL
+only. The others are not, and each start names them: a server started in the
+sandbox (`command:`), a `type: sse` one, and one of a compose service. Without
+`agent.mcp` for the agent, nothing is (a `.mcp.json` is the agent's to
+change).
+
+**Good to know**:
+
+- An entry is written once the call is over, so logging never holds one up.
+  A request or reply over 1 MiB, or that isn't MCP's JSON, is logged by its
+  size alone; longer contents than 32 KiB are cut, once masked.
+- The log is in `~/.cache/agbox/mcp-log/`, a file per start, readable by you
+  alone. A start removes those older than 30 days, and the oldest past
+  256 MiB. `agbox reset` keeps them, `agbox reset --all` removes them.
+- A session's log holds no more contents past 48 MiB, and ends at 64 MiB,
+  saying so.
+- If the log can't be set up, the sandbox doesn't start. If a write fails
+  later (a full disk), the calls go on, and the next entry says how many are
+  missing.
 
 ## The agent's version
 

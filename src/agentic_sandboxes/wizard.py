@@ -123,9 +123,9 @@ class Answers:
     # Run again: what no step asks about, kept as it was (agent.settings,
     # agent.mcp, agent.env, agent.self_analysis, agent.upgrade, sandbox.install,
     # sandbox.host_values, sandbox.copy, security.host_ports,
-    # security.replace), and agbox.local.yaml's agent.mcp and (as
-    # config.local_kept reads them) agent.env, sandbox.memory and
-    # sandbox.mounts as written.
+    # security.mcp_log, security.mcp_log_mask, security.replace), and
+    # agbox.local.yaml's agent.mcp and (as config.local_kept reads them)
+    # agent.env, sandbox.memory and sandbox.mounts as written.
     kept: dict[str, Any] = field(default_factory=dict)
     local_kept: dict[str, Any] = field(default_factory=dict)
     local_mcp: dict[str, Any] = field(default_factory=dict)
@@ -985,6 +985,8 @@ def current(config: Config) -> Answers:
             "install": list(config.install),
             "host_values": dict(config.host_values),
             "host_ports": list(config.host_ports),
+            "mcp_log": config.mcp_log,
+            "mcp_log_mask": list(config.mcp_log_mask),
             "replace": dict(config.replace),
             "copy": list(config.copy),
             "projects": _written_projects(config),

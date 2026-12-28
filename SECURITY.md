@@ -37,6 +37,8 @@ what the sandbox says it cannot. For example:
   git reaches every remote over HTTPS);
 - with a `token:` in `auth`, reading the token, or having the proxy send it
   with a request to a repository `git.access` doesn't give it;
+- with `security.mcp_log`, reading or changing the log from inside, or using
+  a token of `auth` on an MCP server without the call being logged;
 - reading the agent's token or API key, or having the proxy send it
   anywhere but the agent's API paths.
 
@@ -111,7 +113,7 @@ the services you list to the sandbox's network, and runs containers, all
 named after the folder and a hash of its path. The container drops every
 capability but the few its setup as root takes (switching user,
 `NET_ADMIN` and `NET_RAW` for the firewall rules, and changing the owners
-of the proxy's folders and the session socket's relay); the agent and a
+of the proxy's folders, the MCP log and the session socket's relay); the agent and a
 `docker exec` session as `agent` get none. Nothing in `agbox.local.yaml`
 can add a capability, a privileged mode, the Docker socket or a host
 namespace: agbox writes the compose file itself, and `sandbox.mounts`
@@ -130,6 +132,11 @@ harden it, share only your projects' folders, `~/.cache/agbox`,
 **agbox makes no network requests of its own.** The sandbox reaches what you
 allow it to; building the image fetches the agent's CLI and the packages your
 `install` commands name.
+
+**The MCP log, when you ask for it.** `security.mcp_log` has the proxy log
+the agent's calls to remote MCP servers in `~/.cache/agbox/mcp-log/`, readable
+by you alone. With `full` it holds arguments and results, masked as well as
+can be: treat it as secret.
 
 **State on your machine**: approved settings, build inputs, the remotes
 pinned with their URLs, outbound lists, and the agent's and git's tokens

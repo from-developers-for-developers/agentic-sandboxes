@@ -59,8 +59,8 @@ what happens at a start, and where state is kept.
   opened with `docker exec` none. Started any other way than as root (a
   `docker compose run --user`), the sandbox refuses to start rather than
   run without its network rules.
-- **One folder to propose in**: `/run/agbox/proposal`, the only writable
-  folder of agbox's state, where the agent writes what it proposes for its
+- **One folder to propose in**: `/run/agbox/proposal`, the only
+  folder of agbox's state the agent can write, where it writes what it proposes for its
   sandbox (see below), and agbox's skills: agbox-self-analysis, started by
   agbox, and `/agbox-setup` and `/agbox-security-check` (which checks from
   the inside that the sandbox holds and lists the secrets left readable),
@@ -149,3 +149,7 @@ the proxy's user can read it, and added by the proxy to plain-HTTP calls
 made to its own ports, for the hosts, paths and methods the settings give it.
 A remote MCP server's calls come to port 3131 as `/HOST/PATH`, the URL agbox
 writes into the agent's MCP servers; any other host or method is refused.
+With `security.mcp_log`, the calls of remote servers without a token go there
+too, all as `/NAME/PATH`, and only to each server's own URL. The proxy reads
+a copy of what passes, once it has passed, and appends to a log that root
+opened for it in a folder of your machine only root may enter in the sandbox.

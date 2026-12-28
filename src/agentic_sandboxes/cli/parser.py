@@ -44,6 +44,13 @@ VERBOSE_HELP = (
 )
 
 
+def _count(text: str) -> int:
+    number = int(text)
+    if number < 0:
+        raise ValueError(text)
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="agbox",
@@ -110,6 +117,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
         (
+            "mcp-log",
+            "the agent's calls to remote MCP servers in this folder's sandboxes, "
+            "once security.mcp_log is short or full",
+        ),
+        (
             "reset",
             "stop this folder's sandboxes and remove its image, network and "
             "generated files, so the next start builds afresh (asks first)",
@@ -169,6 +181,21 @@ def build_parser() -> argparse.ArgumentParser:
                 "settings: like a first start",
             )
             sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
+        if name == "mcp-log":
+            sub.add_argument("--server", metavar="NAME", help="this server's only")
+            sub.add_argument(
+                "--last",
+                type=_count,
+                default=50,
+                metavar="N",
+                help="how many calls to show (default: 50; 0: all)",
+            )
+            sub.add_argument(
+                "--json", action="store_true", help="each entry as logged, in JSON"
+            )
+            sub.add_argument(
+                "--clear", action="store_true", help="remove the log instead"
+            )
         if name == "pull":
             sub.add_argument(
                 "--yes",

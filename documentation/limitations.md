@@ -135,6 +135,21 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   what Docker's default network does while you sign in. Its image is agbox's
   own (the default base, its base tools and Claude Code, never a folder's
   image or `sandbox.install`): what that holds sees the token it prints.
+- **The MCP log covers calls to the servers it can, and no more.**
+  `security.mcp_log` doesn't see the servers started in the sandbox
+  (`command:`), `type: sse` ones, those of a compose service or a port, those
+  of a `.mcp.json` when `agent.mcp` doesn't list the agent, or connectors
+  that run on the agent's provider's side. An agent can also call an allowed
+  domain itself, past its MCP servers, with any credential it can read; one
+  given with `auth:` it can't, so that server's calls with that token are
+  all logged. A server that redirects is logged up to the redirect: give its
+  final URL. A call under way when the sandbox stops, and what a server sends
+  on its own stream (`GET`), are not logged or by size alone. An agent can
+  fill a session's log (64 MiB), which its last line then says.
+- **Masking in a `full` MCP log is best effort.** It goes by names and known
+  formats: a secret in plain words, or personal data, stays. The log is a
+  second copy of what the agent exchanged: use `short` unless you need the
+  contents, and `agbox mcp-log --clear` after.
 - **A remote's git token can be used for its repository while the sandbox
   runs.** The agent never reads it, and the proxy adds it to that
   repository's git requests only (fetch and push over HTTPS), so it can't

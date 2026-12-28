@@ -17,7 +17,7 @@ from .. import (
 )
 from .. import config as cfg
 from ..errors import AgboxError
-from . import auth, domains, initialization, sandbox, ssh, sshconnect, token
+from . import auth, domains, initialization, mcplog, sandbox, ssh, sshconnect, token
 from . import projects as projects_cli
 from . import workspace as workspace_cli
 from .parser import build_parser, split_passthrough
@@ -98,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
             return domains.show(config)
         if args.command == "blocked":
             return domains.blocked(config)
+        if args.command == "mcp-log":
+            if args.clear:
+                return mcplog.clear(config)
+            return mcplog.show(config, args.server, args.last, args.json)
         if args.command == "reset":
             return sandbox.reset(config, args.everything, args.yes)
         if args.command == "add-project":

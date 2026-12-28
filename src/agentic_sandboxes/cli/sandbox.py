@@ -20,6 +20,7 @@ from .. import (
     docker,
     generate,
     gitrepos,
+    mcplog,
     outbound,
     progress,
     projects,
@@ -252,6 +253,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
                 [*covered.paths(), *(folder.root for folder in config.folders)],
             ),
             *docker.desktop_warnings(),
+            *mcplog.warnings(config, agent.name),
         ]
     for warning in warnings:
         print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
@@ -372,7 +374,8 @@ def drop_token(config: cfg.Config, agent: Agent) -> None:
     path = generate.credential_file(config, agent)
     git = generate.git_token_folder(config)
     api = generate.api_token_folder(config)
-    if not path.exists() and not git.exists() and not api.exists():
+    log = generate.mcp_log_setup_file(config)
+    if not any(p.exists() for p in (path, git, api, log)):
         return
     with startlock.tokens_unused(config) as unused:
         if not unused:
@@ -387,6 +390,7 @@ def drop_token(config: cfg.Config, agent: Agent) -> None:
             path.unlink(missing_ok=True)
             shutil.rmtree(git, ignore_errors=True)
             shutil.rmtree(api, ignore_errors=True)
+            log.unlink(missing_ok=True)
 
 
 def run(
@@ -607,6 +611,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         lines += [
             f"the agents' homes, with their settings and history: {', '.join(volumes)}",
             f"the approved settings ({approval.store(config)}): asked again",
+            f"the log of its MCP calls, if any ({mcplog.folder(config)})",
             f"the sandbox's own clone(s) ({', '.join(clones)}), with their "
             "uncommitted work and the branches neither fetched nor pushed, and "
             f"its ww state ({workspace.folder(config)})",
@@ -649,6 +654,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     if everything:
         shutil.rmtree(approval.store(config), ignore_errors=True)
         shutil.rmtree(workspace.folder(config), ignore_errors=True)
+        shutil.rmtree(mcplog.folder(config), ignore_errors=True)
         approval.forget_remotes(config)
     for line in failed:
         print(f"agbox: could not remove {line}", file=sys.stderr)

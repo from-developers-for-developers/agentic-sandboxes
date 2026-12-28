@@ -28,6 +28,7 @@ import yaml
 from . import (
     access,
     credentials,
+    mcplog,
     outbound,
     projects,
     proposal,
@@ -50,10 +51,11 @@ from .rules import RULES_NAME
 
 HOME = "/home/agent"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "10"
+IMAGE_FORMAT = "11"
 # The image's label with the version of the agent in it.
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
+MCPLOG_PY = (Path(__file__).with_name("sandbox_mcplog.py")).read_text(encoding="utf-8")
 FETCH_PY = (Path(__file__).with_name("sandbox_fetch.py")).read_text(encoding="utf-8")
 # agbox's own skills, mounted read-only here; the entrypoint copies them where
 # the agent reads skills.
@@ -85,6 +87,11 @@ GIT_TOKENS_TARGET = "/run/agbox-credential/git"
 # The tokens remote MCP servers' `auth:` gives hosts, for the proxy's API port
 # (config.API_PORT).
 API_TOKENS_TARGET = "/run/agbox-credential/api"
+# security.mcp_log: what the proxy needs for it (mcplog.setup), and the folder
+# the entrypoint makes the session's log in. In that folder too: the agent has
+# your user's ids, so only the closed folder keeps the log from it.
+MCP_LOG_SETUP_TARGET = "/run/agbox-credential/mcp-log.json"
+MCP_LOG_TARGET = "/run/agbox-credential/mcp-log"
 # The proxy's DNS responder (sandbox_proxy.DNS_LISTEN).
 DNS_PORT = 3053
 PIDS_LIMIT = 4096
@@ -128,6 +135,8 @@ def _asset(name: str) -> str:
         .replace("@CREDENTIAL_TARGET@", CREDENTIAL_TARGET)
         .replace("@GIT_TOKENS_TARGET@", GIT_TOKENS_TARGET)
         .replace("@API_TOKENS_TARGET@", API_TOKENS_TARGET)
+        .replace("@MCP_LOG_SETUP_TARGET@", MCP_LOG_SETUP_TARGET)
+        .replace("@MCP_LOG_TARGET@", MCP_LOG_TARGET)
     )
 
 
@@ -208,6 +217,7 @@ def write_all(
     _write(state / "setup.sh", SETUP_SH)
     _write(state / "entrypoint.sh", ENTRYPOINT_SH)
     _write(state / "proxy.py", PROXY_PY)
+    _write(state / "mcplog.py", MCPLOG_PY)
     _write(state / "fetch.py", FETCH_PY)
     _write(state / "ssh_session.py", SSH_SESSION_PY)
     _write(state / "workspace.sh", WORKSPACE_SH)
@@ -262,6 +272,11 @@ def write_all(
             credentials.write_private(
                 api_token_folder(config) / str(number), secret + "\n"
             )
+    if mcplog.servers(config, agent.name):
+        mcplog.prepare(config)
+        credentials.write_private(
+            mcp_log_setup_file(config), mcplog.setup(config, agent.name)
+        )
     if dockerfile_text is not None:
         _write(state / f"{agent.name}.Dockerfile", dockerfile_text)
     if git_identity is None:
@@ -327,9 +342,10 @@ def dockerfile(
         "RUN sh /tmp/agbox-setup.sh && rm /tmp/agbox-setup.sh",
         "COPY entrypoint.sh /usr/local/bin/agbox-entrypoint",
         "COPY proxy.py /usr/local/bin/agbox-proxy",
+        "COPY mcplog.py /usr/local/bin/agbox_mcplog.py",
         "COPY fetch.py /usr/local/bin/agbox-fetch",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
-        "/usr/local/bin/agbox-fetch",
+        "/usr/local/bin/agbox-fetch && chmod 644 /usr/local/bin/agbox_mcplog.py",
     ]
     if config.ssh:
         lines += ["", "# agbox enable ssh: what SSH apps connect to", *_ssh_steps()]
@@ -372,7 +388,7 @@ def dockerfile(
         "CMD " + json.dumps(agent.command),
     ]
     body = "\n".join(lines) + "\n"
-    recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + FETCH_PY
+    recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + MCPLOG_PY + FETCH_PY
     if config.ssh:
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
@@ -479,6 +495,12 @@ def api_token_folder(config: Config) -> Path:
     return config.state_dir / "credentials" / "api"
 
 
+def mcp_log_setup_file(config: Config) -> Path:
+    """What the proxy needs to log MCP calls, copied at each start like the
+    tokens and removed with them."""
+    return config.state_dir / "credentials" / "mcp-log.json"
+
+
 def credential_file(config: Config, agent: Agent) -> Path:
     """Where the agent's token waits, on this machine, to be mounted."""
     return config.state_dir / "credentials" / agent.name
@@ -503,9 +525,15 @@ def managed_files(
     servers = config.mcp_servers(agent.name)
     if agent.managed_mcp and servers is not None:
         path = PurePosixPath(agent.managed_mcp)
+        logged = mcplog.servers(config, agent.name)
         files[path.name] = (
             json.dumps(
-                {"mcpServers": {n: mcp_proxied(e) for n, e in servers.items()}},
+                {
+                    "mcpServers": {
+                        name: mcp_proxied(entry, name if name in logged else None)
+                        for name, entry in servers.items()
+                    }
+                },
                 indent=2,
                 sort_keys=True,
             )
@@ -773,6 +801,22 @@ def compose_yaml(
                 "read_only": True,
             }
         )
+    if mcplog.servers(config, agent.name):
+        # Written by root and the proxy alone (see MCP_LOG_TARGET).
+        environment["AGBOX_MCP_LOG"] = config.mcp_log
+        volumes += [
+            {
+                "type": "bind",
+                "source": str(mcp_log_setup_file(config)),
+                "target": MCP_LOG_SETUP_TARGET,
+                "read_only": True,
+            },
+            {
+                "type": "bind",
+                "source": str(mcplog.folder(config)),
+                "target": MCP_LOG_TARGET,
+            },
+        ]
     service = {
         "build": {
             # Absolute: compose runs with the settings folder as its project

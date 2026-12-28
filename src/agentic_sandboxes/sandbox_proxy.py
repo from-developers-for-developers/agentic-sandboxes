@@ -34,7 +34,9 @@ credential header the agent sends is dropped.
 With remote MCP servers given a token (`auth:` on an agent.mcp entry) it
 listens on another port for their calls, in plain HTTP as /HOST/PATH: it sends
 each on to https://HOST/PATH with that host's token, for the methods given
-only.
+only. With security.mcp_log it takes the calls of every remote MCP server it
+can stand in for, with a token or not, as /NAME/PATH, and logs them (see
+sandbox_mcplog.py).
 
   agbox-proxy serve               run the proxy (as its own user, from the entrypoint)
   agbox-proxy wait                return once the proxy accepts connections
@@ -46,6 +48,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import ipaddress
+import json
 import os
 import re
 import select
@@ -57,6 +60,12 @@ import threading
 import time
 from collections.abc import Iterable
 from pathlib import Path
+from urllib.parse import unquote
+
+try:
+    from . import sandbox_mcplog as mcplog
+except ImportError:  # in the sandbox: a script, with the module beside it
+    import agbox_mcplog as mcplog  # type: ignore[import-not-found,no-redef]
 
 LISTEN = ("127.0.0.1", 3128)
 MAX_PORT = 65535
@@ -106,6 +115,10 @@ GIT_TOKENS = "/run/agbox-proxy/git"
 # ("user:token") in API_TOKENS/<n>.
 API_LISTEN = ("127.0.0.1", 3131)
 API_TOKENS = "/run/agbox-proxy/api"
+# security.mcp_log (AGBOX_MCP_LOG: short or full): the servers logged and what
+# to mask (mcplog.setup), and the log, opened by the entrypoint as root.
+MCP_LOG_SETUP = "/run/agbox-proxy/mcp-log.json"
+MCP_LOG_DESCRIPTOR = 3
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
 DNS_TIMEOUT = 5
@@ -522,24 +535,35 @@ def _authority(text: str, default: int) -> tuple[str, int]:
 
 
 def forward_body(
-    client: socket.socket, upstream: socket.socket, start: bytes, length: int
+    client: socket.socket,
+    upstream: socket.socket,
+    start: bytes,
+    length: int,
+    tap: mcplog.Tap | None = None,
 ) -> None:
     """Send exactly `length` bytes of request body; what follows (another
-    request on the same connection) is not sent."""
+    request on the same connection) is not sent. `tap` gets a copy."""
     data = start[:length]
+    if tap is not None:
+        tap(data)
     upstream.sendall(data)
     left = length - len(data)
     while left > 0:
         chunk = client.recv(min(left, 65536))
         if not chunk:
             raise OSError("client closed during the request body")
+        if tap is not None:
+            tap(chunk)
         upstream.sendall(chunk)
         left -= len(chunk)
 
 
-def relay_response(upstream: socket.socket, client: socket.socket) -> None:
+def relay_response(
+    upstream: socket.socket, client: socket.socket, call: mcplog.Call | None = None
+) -> None:
     """Pass the response on, saying the connection closes after it, then close
-    both: the client cannot send a second, unchecked request."""
+    both: the client cannot send a second, unchecked request. `call`: what
+    logs it."""
     try:
         head = b""
         while b"\r\n\r\n" not in head:
@@ -552,6 +576,9 @@ def relay_response(upstream: socket.socket, client: socket.socket) -> None:
                 return
         header, rest = head.split(b"\r\n\r\n", 1)
         lines = header.split(b"\r\n")
+        if call is not None:
+            call.head(lines)
+            call.response(rest)
         kept = [lines[0]] + [
             line
             for line in lines[1:]
@@ -563,6 +590,8 @@ def relay_response(upstream: socket.socket, client: socket.socket) -> None:
             chunk = upstream.recv(65536)
             if not chunk:
                 return
+            if call is not None:
+                call.response(chunk)
             client.sendall(chunk)
     except OSError:
         pass
@@ -734,10 +763,15 @@ class TokenHandler(Handler):
     # would echo the token back, nor CONNECT or OPTIONS.
     methods = ("GET", "POST")  # type: tuple[str, ...]
 
-    def route(self, method: str, path: str) -> tuple[str, str] | None:
+    def route(self, method: str, path: str) -> tuple[str, str | None] | None:
         """(host, the credential's header line) for this request, or None
-        after replying with the refusal."""
+        after replying with the refusal. No credential (a logged MCP server
+        without `auth:`): the client's own headers go as they are."""
         raise NotImplementedError
+
+    def logged(self, method: str, path: str) -> mcplog.Call | None:
+        """What logs this request, once routed; None: nothing does."""
+        return None
 
     def handle(self) -> None:
         client = self.request
@@ -791,15 +825,37 @@ class TokenHandler(Handler):
             self.reply(400, "bad Content-Length")
             return
         length = int(content_length)
+        call = self.logged(method, path)
         # Whatever credential the client sent goes: only the proxy's is sent.
-        headers = [
-            h
-            for h in lines[1:]
-            if not h.lower().startswith(
-                HOP_HEADERS + CREDENTIAL_FIELDS + ("host:", "expect:")
-            )
-        ]
-        headers += ["Host: " + host, credential, "Connection: close"]
+        dropped: tuple[str, ...] = HOP_HEADERS + ("host:", "expect:")
+        if credential is not None:
+            dropped += CREDENTIAL_FIELDS
+        if call is not None:
+            dropped += ("accept-encoding:",)  # an answer the log can read
+        headers = [h for h in lines[1:] if not h.lower().startswith(dropped)]
+        headers += ["Host: " + host, "Connection: close"]
+        if credential is not None:
+            headers.append(credential)
+        request_line = f"{method} {self.upstream_target(target)} {version}"
+        head = "".join(h + "\r\n" for h in [request_line, *headers]) + "\r\n"
+        try:
+            self.forward(host, head, rest, None if chunked else length, call)
+        finally:
+            if call is not None:
+                call.finish()
+
+    def forward(
+        self,
+        host: str,
+        head: str,
+        rest: bytes,
+        length: int | None,
+        call: mcplog.Call | None,
+    ) -> None:
+        """Send the checked request on (`length` None: a chunked body, `rest`
+        its start) and pass the answer back."""
+        client = self.request
+        tap = None if call is None else call.request
         try:
             upstream = self.open_upstream(host)
         except (OSError, ssl.SSLError) as error:
@@ -807,24 +863,16 @@ class TokenHandler(Handler):
             return
         client.settimeout(None)
         try:
-            request_line = f"{method} {self.upstream_target(target)} {version}"
-            upstream.sendall(
-                (
-                    request_line
-                    + "\r\n"
-                    + "".join(h + "\r\n" for h in headers)
-                    + "\r\n"
-                ).encode("latin-1")
-            )
-            if chunked:
-                forward_chunked(client, upstream, rest)
+            upstream.sendall(head.encode("latin-1"))
+            if length is None:
+                forward_chunked(client, upstream, rest, tap)
             else:
-                forward_body(client, upstream, rest, length)
+                forward_body(client, upstream, rest, length, tap)
         except OSError:
             client.close()
             upstream.close()
             return
-        relay_response(upstream, client)
+        relay_response(upstream, client, call)
 
     def upstream_target(self, target: str) -> str:
         """The request target as sent on."""
@@ -925,14 +973,21 @@ class GitHandler(TokenHandler):
 
 class ApiHandler(TokenHandler):
     """One call to a host that gets a token: /HOST/PATH, sent on to
-    https://HOST/PATH with that host's token, for its methods only."""
+    https://HOST/PATH with that host's token, for its methods only. With a
+    log, one call to an MCP server's own endpoint: /NAME/PATH, sent on to the
+    server's host, with its token if `auth:` gives it one."""
 
     port_name = "agbox's API port"
     methods = ("GET", "POST", "DELETE")  # MCP's HTTP calls (config.MCP_METHODS)
     # host -> (Authorization value, the methods it may use)
     apis = {}  # type: dict[str, tuple[str, tuple[str, ...]]]
+    log = None  # type: mcplog.Log | None
+    # With a log: server name -> (host, path, whether it gets the token).
+    servers = {}  # type: dict[str, tuple[str, str, bool]]
 
-    def route(self, method: str, path: str) -> tuple[str, str] | None:
+    def route(self, method: str, path: str) -> tuple[str, str | None] | None:
+        if self.log is not None:
+            return self.route_logged(path)
         host = path.lstrip("/").partition("/")[0].lower()
         api = self.apis.get(host)
         if api is not None and method in api[1]:
@@ -953,8 +1008,29 @@ class ApiHandler(TokenHandler):
             )
         return None
 
+    def route_logged(self, path: str) -> tuple[str, str | None] | None:
+        """A named server's endpoint alone: a call that could name another
+        would be logged as what it isn't, or not at all."""
+        name, slash, rest = path[1:].partition("/")
+        server = self.servers.get(name) if path[:1] == "/" and slash else None
+        if server is not None and unquote("/" + rest) == unquote(server[1]):
+            host, _, token = server
+            return host, "Authorization: " + self.apis[host][0] if token else None
+        self.log_blocked(f"{path[:200]} (API port)")
+        self.reply(
+            403,
+            "agbox's API port: only the MCP servers of agent.mcp go through it "
+            "({}), each at its own URL".format(", ".join(self.servers) or "none"),
+        )
+        return None
+
+    def logged(self, method: str, path: str) -> mcplog.Call | None:
+        if self.log is None:
+            return None
+        return self.log.call(path[1:].partition("/")[0], method)
+
     def upstream_target(self, target: str) -> str:
-        """/HOST/PATH… on the port is /PATH… on the host."""
+        """/HOST/PATH… (or /NAME/PATH…) on the port is /PATH… on the host."""
         return "/" + target.lstrip("/").partition("/")[2]
 
 
@@ -1029,10 +1105,13 @@ class _Reader:
 
 
 def forward_chunked(
-    client: socket.socket, upstream: socket.socket, start: bytes
+    client: socket.socket,
+    upstream: socket.socket,
+    start: bytes,
+    tap: mcplog.Tap | None = None,
 ) -> None:
     """Send one chunked request body, up to its last chunk and trailers; what
-    follows (another request) is not sent."""
+    follows (another request) is not sent. `tap` gets a copy of the body."""
     reader = _Reader(client, start)
     while True:
         line = reader.line()
@@ -1052,6 +1131,8 @@ def forward_chunked(
         data = reader.exactly(size + 2)
         if data[-2:] != b"\r\n":
             raise OSError("a chunk does not end with CRLF")
+        if tap is not None:
+            tap(data[:-2])
         upstream.sendall(data)
 
 
@@ -1102,8 +1183,11 @@ def serve() -> None:
         GitHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(GIT_LISTEN, GitHandler))
     apis = api_hosts()
-    if apis:
+    level = os.environ.get("AGBOX_MCP_LOG", "")
+    if apis or level:
         ApiHandler.apis = api_tokens(apis)
+        if level:
+            ApiHandler.servers, ApiHandler.log = mcp_log(level, ApiHandler.apis)
         ApiHandler.rules = Handler.rules
         ApiHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(API_LISTEN, ApiHandler))
@@ -1189,6 +1273,36 @@ def api_tokens(
     return found
 
 
+def mcp_log(
+    level: str, apis: dict[str, tuple[str, tuple[str, ...]]]
+) -> tuple[dict[str, tuple[str, str, bool]], mcplog.Log]:
+    """The servers to log and their log, from MCP_LOG_SETUP and the file the
+    entrypoint opened; anything missing stops the proxy, and with it the
+    sandbox: no call goes unlogged for it."""
+    if level not in (mcplog.SHORT, mcplog.FULL):
+        sys.exit("agbox: security.mcp_log is neither short nor full")
+    try:
+        os.fstat(MCP_LOG_DESCRIPTOR)
+        setup = json.loads(Path(MCP_LOG_SETUP).read_text(encoding="utf-8"))
+        servers = {
+            str(name): (str(s["host"]), str(s["path"]), bool(s["token"]))
+            for name, s in setup["servers"].items()
+        }
+        names, secrets = list(setup["mask"]), list(setup["secrets"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        sys.exit("agbox: the MCP log could not be set up")
+    if any(token and host not in apis for host, _, token in servers.values()):
+        sys.exit("agbox: the API token of a logged MCP server is missing")
+    for authorization, _ in apis.values():
+        scheme, _, sent = authorization.partition(" ")
+        secrets.append(sent)
+        if scheme == "Basic":
+            pair = base64.b64decode(sent).decode("utf-8", "replace")
+            secrets += [pair, pair.partition(":")[2]]
+    scrubber = mcplog.Scrubber(names, secrets)
+    return servers, mcplog.Log(MCP_LOG_DESCRIPTOR, level, scrubber)
+
+
 def wait(seconds: float = 10) -> None:
     deadline = time.monotonic() + seconds
     while True:
@@ -1199,7 +1313,7 @@ def wait(seconds: float = 10) -> None:
                 socket.create_connection(CREDENTIAL_LISTEN, timeout=1).close()
             if git_repos():
                 socket.create_connection(GIT_LISTEN, timeout=1).close()
-            if api_hosts():
+            if api_hosts() or os.environ.get("AGBOX_MCP_LOG"):
                 socket.create_connection(API_LISTEN, timeout=1).close()
             return
         except OSError:

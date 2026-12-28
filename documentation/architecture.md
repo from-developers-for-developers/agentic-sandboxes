@@ -52,6 +52,8 @@ All under `src/agentic_sandboxes/`:
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
 | `outbound.py` | The outbound list on the host: defaults (and the upload hosts refused by default), per-folder and global changes, `domain:port` entries, and the effective list published for running sandboxes. |
 | `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. Listed domains on ports 443, 80 and 22 (others only as `domain:port`); on 443 the TLS ClientHello's SNI must name the domain asked for. A second port (127.0.0.1:3129) takes the agent's plain-HTTP API calls (`GET`/`POST`, the agent's paths only) and sends them over HTTPS to its API host alone with the token in its kind's header (`AGBOX_CREDENTIAL_HEADER`: `Authorization: Bearer` or `x-api-key`), dropping any credential header the agent sent; without a known kind it doesn't start. For remotes `git.access` gives a token, a third port (127.0.0.1:3130) takes git's smart-HTTP requests for those repositories only (`/HOST/PATH.git/info/refs`, `git-upload-pack`, `git-receive-pack`; compared case-insensitively, without trailing `.git`) and sends them to the host with its token as Basic authorization; the entrypoint points those remotes' URLs there with `url.<port>.insteadOf` in the system git config, an SSH one's too, and every other SSH remote to its repository's HTTPS address (`access.py`). |
+| `sandbox_mcplog.py` | The proxy's log of MCP calls (`security.mcp_log`; standard library only), copied into the image beside it as `agbox_mcplog.py`: reading the calls' JSON once they are over, masking secrets (`Scrubber`), the entries and the log's limits. With it, the proxy's API port takes every logged server's calls as `/NAME/PATH`. |
+| `mcplog.py` | That log on the host: which servers it covers, and why not the others; what the proxy is given for it; where it is kept, and for how long; reading it (`agbox mcp-log`, `cli/mcplog.py`). |
 | `auth.py` | `auth:` entries on the host: a `token:` entry's stored token, or the one read from 1Password (`onepassword.py`). |
 | `access.py` | `git.access`: which token each remote gets (by its name alone), and the sandbox's git setup from it: the proxy's token routes and git's `insteadOf` rewrites, every remote over HTTPS. |
 | `gitrepos.py` | The folder's remotes as git reads them, each named by its repository over HTTPS (an SSH host resolved as your ssh does, `ssh -G`; an SSH URL with a port of its own has none, `Remote.https_unknown`), and the user name a token goes with. |
@@ -134,10 +136,10 @@ on every start:
 | --- | --- |
 | `compose.<agent>.yaml` | The service: mounts, environment (with this terminal's `TERM`, `TERM_PROGRAM`, … when set), networks, user, capabilities, process and memory limits and the read-only `sandbox.mounts` (`agent.env` goes into the agent's managed settings instead, never the container's environment). Nothing is merged over it. |
 | `<agent>.Dockerfile` | The image recipe, ending in its `agbox.recipe` label. |
-| `setup.sh`, `entrypoint.sh`, `proxy.py`, `fetch.py` | Copied into the image. |
+| `setup.sh`, `entrypoint.sh`, `proxy.py`, `mcplog.py`, `fetch.py` | Copied into the image. |
 | `empty` | The empty file mounted over hidden files. |
 | `skills/` | agbox's skills, mounted read-only for the entrypoint to copy where the agent reads them. |
-| `proposal/` | The one folder mounted writable (at `/run/agbox/proposal`): the agent's proposal, read without following links and emptied after you answer. Not written by agbox, so not atomic; `.dockerignore` keeps it out of the build context. |
+| `proposal/` | The one folder the agent can write (at `/run/agbox/proposal`): the agent's proposal, read without following links and emptied after you answer. Not written by agbox, so not atomic; `.dockerignore` keeps it out of the build context. |
 
 ## State on the host
 
@@ -148,6 +150,7 @@ on every start:
 | `~/.config/agbox/domains/` | Outbound changes, global and per folder | `agbox allow` / `agbox deny` |
 | `~/.config/agbox/outbound/<hash>/domains` | The effective list, mounted read-only into the sandbox | agbox, at every change and start |
 | Docker volume `agbox-<folder>-<hash>_<agent>-home` (global: `agbox-global-<agent>-home`) | The agent's settings and history | The agent |
+| `~/.cache/agbox/mcp-log/<hash>/` | With `security.mcp_log`, a log per start of the agent's MCP calls | The sandbox's proxy, through a file root opens; the agent can't enter the folder |
 | Docker volume `agbox-<folder>-<hash>_workspace` (an added project's: `…_workspace-<its folder>-<hash>`) | The agent's clone | The agent; your commits come in through the helper |
 
 `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move these, as usual.
