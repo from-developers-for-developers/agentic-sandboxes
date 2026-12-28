@@ -73,11 +73,16 @@ class Credential:
 class Agent:
     name: str
     title: str
-    install: list[str]  # shell commands, run as root while building the image
+    # Shell commands, run as root while building the image; `{version}` is
+    # the version to install, or `latest`.
+    install: list[str]
     command: list[str]
     # Added to `command` to go on with this folder's last session
     # (`agbox resume`).
     resume: list[str]
+    # Answers with the latest version alone (agentversion.py). Empty: none,
+    # and the agent is never upgraded by itself.
+    latest_url: str = ""
     env: dict[str, str] = field(default_factory=dict)
     # Relative to /home/agent; kept between sessions.
     home_dirs: list[str] = field(default_factory=list)
@@ -112,6 +117,11 @@ class Agent:
     models: str = ""
     # The settings with which it runs everything without asking; init asks.
     all_permissions: dict[str, Any] = field(default_factory=dict)
+
+    def install_command(self, version: str | None = None) -> str:
+        """`install` as one shell command, for a version (None: the latest)."""
+        steps = " && ".join(self.install)
+        return steps.replace("{version}", version or "latest")
 
 
 from .claude import CLAUDE  # noqa: E402

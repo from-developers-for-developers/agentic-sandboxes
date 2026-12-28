@@ -6,6 +6,7 @@ agbox -v …                   also say each step and the docker commands run
 agbox init [AGENT] [--yes]   set up a sandbox here (asks; --yes: defaults)
 agbox init --global          your default sandbox, for folders without their own
 agbox install [AGENT]        build the sandbox image
+agbox upgrade [AGENT]        get the agent's latest version into the image now
 agbox agent [AGENT] [-- …]   start the agent in its sandbox
 agbox resume [AGENT] [-- …]  the same, going on with its last session here
 agbox bash [AGENT] [--new]   a shell in the running sandbox, or a new one
@@ -70,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
     for name, text in (
         ("init", "create agbox.yaml and the sandbox files in this folder"),
         ("install", "build (or rebuild) the sandbox image"),
+        (
+            "upgrade",
+            "rebuild the sandbox image with the agent's latest version now "
+            "(a start does so by itself unless agent.upgrade is false)",
+        ),
         ("agent", "start the agent in its sandbox; arguments after -- go to the agent"),
         (
             "resume",

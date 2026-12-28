@@ -117,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         agent = sandbox.agent_for(config, args.agent)
         if args.command == "install":
             return sandbox.install(config, agent)
+        if args.command == "upgrade":
+            return sandbox.upgrade(config, agent)
         if args.command in ("bash", "shell"):
             return sandbox.bash(config, agent, new=args.new)
         if args.command == "stop":

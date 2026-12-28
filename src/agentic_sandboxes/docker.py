@@ -66,6 +66,16 @@ def image_labels(name: str) -> dict[str, str] | None:
     return json.loads(result.stdout or "null") or {}
 
 
+def remove_replaced(old: str | None, name: str) -> None:
+    """Remove the image `name` was before a rebuild, unless something still
+    uses it or it has a name of its own: each upgrade would leave one."""
+    if old is None or old == image_id(name):
+        return
+    tags = _quiet(["docker", "image", "inspect", old, "--format", "{{.RepoTags}}"])
+    if tags.returncode == 0 and tags.stdout.strip() == "[]":
+        _quiet(["docker", "image", "rm", old])  # refused while a container runs it
+
+
 def memory_total() -> int | None:
     """The memory Docker's containers share (its VM's on macOS), in bytes;
     None when Docker doesn't say."""

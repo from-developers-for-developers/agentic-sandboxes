@@ -86,6 +86,15 @@ def no_1password_app() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def no_version_lookup() -> Iterator[None]:
+    """No test asks the network for an agent's latest version."""
+    from agentic_sandboxes import agentversion
+
+    with patch.object(agentversion, "_fetch", side_effect=OSError("offline")):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def case_sensitive_folders() -> Iterator[None]:
     """Every folder of this machine counts as case-sensitive, as on Linux CI,
     so results do not depend on the disk the tests run on; a test that needs

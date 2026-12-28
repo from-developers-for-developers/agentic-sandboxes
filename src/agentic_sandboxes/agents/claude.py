@@ -8,12 +8,15 @@ CLAUDE = Agent(
     title="Claude Code",
     # The native installer puts a launcher in ~/.local/bin of the user running it;
     # copy the binary to a system path so the unprivileged agent user can run it.
-    # Updates come with `agbox install`, so the self-updater is switched off.
+    # agbox upgrades it with the image (agent.upgrade), so the self-updater is
+    # switched off.
     install=[
-        "curl -fsSL https://claude.ai/install.sh | bash",
+        "curl -fsSL https://claude.ai/install.sh | bash -s {version}",
         "cp -L /root/.local/bin/claude /usr/local/bin/claude",
         "rm -rf /root/.local/bin/claude /root/.local/share/claude",
     ],
+    # Where install.sh itself looks.
+    latest_url="https://downloads.claude.ai/claude-code-releases/latest",
     command=["claude"],
     resume=["--continue"],
     env={

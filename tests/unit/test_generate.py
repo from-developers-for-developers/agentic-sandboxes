@@ -396,13 +396,18 @@ def test_proxy_is_in_the_image_and_the_recipe(root: Path) -> None:
         assert generate.dockerfile(config, CLAUDE, "x")[1] != digest
 
 
-def test_dockerfile_installs_agent_then_config_steps(root: Path) -> None:
+def test_dockerfile_installs_config_steps_then_the_agent(root: Path) -> None:
     config = cfg.load(root)
     config.install = ["pipx install ww", "echo one\necho two"]
     text, _ = generate.dockerfile(config, CLAUDE, "sail-8.4/app")
     assert text.splitlines()[1] == "FROM sail-8.4/app"
-    assert text.index("claude.ai/install.sh") < text.index("RUN pipx install ww")
-    assert text.index("RUN pipx install ww") < text.index("setcap -r")
+    # The agent after them: an upgrade doesn't run them again.
+    assert text.index("RUN pipx install ww") < text.index("claude.ai/install.sh")
+    assert text.index("claude.ai/install.sh") < text.index("setcap -r")
+    assert "install.sh | bash -s latest &&" in text
+    text, _ = generate.dockerfile(config, CLAUDE, "x", version="2.1.358")
+    assert "install.sh | bash -s 2.1.358 &&" in text
+    assert 'LABEL agbox.agent-version="2.1.358"' in text
     assert "RUN <<'AGBOX_STEP'\nset -e\necho one\necho two\nAGBOX_STEP" in text
     assert 'ENV CLAUDE_CONFIG_DIR="/home/agent/.claude"' in text
     assert f'LABEL agbox.image-format="{generate.IMAGE_FORMAT}"' in text

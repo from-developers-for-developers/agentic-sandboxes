@@ -121,7 +121,7 @@ class Answers:
     auth: dict[str, dict[str, Any]] = field(default_factory=dict)
     access: dict[str, str] = field(default_factory=dict)
     # Run again: what no step asks about, kept as it was (agent.settings,
-    # agent.mcp, agent.env, agent.self_analysis, sandbox.install,
+    # agent.mcp, agent.env, agent.self_analysis, agent.upgrade, sandbox.install,
     # sandbox.host_values, sandbox.copy, security.host_ports,
     # security.replace), and agbox.local.yaml's agent.mcp and (as
     # config.local_kept reads them) agent.env, sandbox.memory and
@@ -981,6 +981,7 @@ def current(config: Config) -> Answers:
             "agent_mcp": config.agent_mcp,
             "env": dict(config.env),
             "self_analysis": config.self_analysis,
+            "upgrade": config.upgrade,
             "install": list(config.install),
             "host_values": dict(config.host_values),
             "host_ports": list(config.host_ports),

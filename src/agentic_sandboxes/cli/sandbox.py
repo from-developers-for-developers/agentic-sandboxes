@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .. import (
     access,
+    agentversion,
     approval,
     auth,
     buildguard,
@@ -36,11 +37,62 @@ from . import workspace as workspace_cli
 
 
 def install(config: cfg.Config, agent: Agent) -> int:
+    _check_build(config)
+    return _build(config, agent, _version(config, agent))
+
+
+def upgrade(config: cfg.Config, agent: Agent) -> int:
+    """Rebuild the image with the agent's latest version, whatever
+    agent.upgrade says; the image there is stays when that fails."""
+    _check_build(config)
+    version = agentversion.latest(agent, now=True)
+    if version is None:
+        raise AgboxError(f"{agent.title} has no version agbox can look up")
+    have = _image_version(config, agent)
+    if have == version and _outdated(config, agent, version) is None:
+        print(f"agbox: {agent.title} {version} is the latest: nothing to do")
+        return 0
+    if (code := _build(config, agent, version)) != 0:
+        raise AgboxError(
+            "the build failed; see the output above. The image is as it was"
+        )
+    was = f"{have} -> " if have and have != version else ""
+    print(
+        f"agbox: {agent.title} {was}{version}; sandboxes already running keep "
+        "what they started with"
+    )
+    return code
+
+
+def _check_build(config: cfg.Config) -> None:
     docker.require_docker()
     workspace.check_repositories(config)
     approval.check(config)
     buildguard.check(config, approval.store(config))
-    return _build(config, agent)
+
+
+def _image_version(config: cfg.Config, agent: Agent) -> str | None:
+    """The version of the agent the image was built with, if it says."""
+    labels = docker.image_labels(generate.image_name(config, agent)) or {}
+    return agentversion.checked(labels.get(generate.VERSION_LABEL))
+
+
+def _version(config: cfg.Config, agent: Agent) -> str | None:
+    """The version of the agent the image should have: the latest, or with
+    agent.upgrade off, and when that can't be told, the one it has."""
+    have = _image_version(config, agent)
+    if have and not config.upgrade:
+        return have
+    try:
+        return agentversion.latest(agent)
+    except AgboxError as error:
+        version = have or agentversion.known(agent)
+        print(
+            f"agbox: {approval.shown(str(error))}; "
+            + (f"using {version}" if version else "going on without"),
+            file=sys.stderr,
+        )
+        return version
 
 
 def ssh_client_key(config: cfg.Config) -> str | None:
@@ -64,8 +116,10 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
     return given
 
 
-def _build(config: cfg.Config, agent: Agent) -> int:
-    base, text, _, _ = _recipe(config, agent, build=True)
+def _build(config: cfg.Config, agent: Agent, version: str | None = None) -> int:
+    name = generate.image_name(config, agent)
+    before = docker.image_id(name)
+    base, text, _, _ = _recipe(config, agent, build=True, version=version)
     networks = [docker.services_network(config)] if config.service_names else []
     compose = generate.write_all(
         config,
@@ -77,24 +131,31 @@ def _build(config: cfg.Config, agent: Agent) -> int:
         # No gateways: the services network may not exist before the first
         # start, and prepare() writes the file the sandbox runs from.
     )
-    print(f"agbox: building {generate.image_name(config, agent)} on {base}", flush=True)
-    return _compose(config, compose, ["build", agent.name])
+    print(f"agbox: building {name} on {base}", flush=True)
+    code = _compose(config, compose, ["build", agent.name])
+    if code == 0:
+        docker.remove_replaced(before, name)
+    return code
 
 
 def _recipe(
-    config: cfg.Config, agent: Agent, build: bool
+    config: cfg.Config, agent: Agent, build: bool, version: str | None = None
 ) -> tuple[str, str, str, dict[str, str]]:
     """(base, Dockerfile text, recipe hash, host values) as the image should be now."""
     base = docker.resolve_base(config, build=build)
     values = cfg.read_host_values(config)
     text, digest = generate.dockerfile(
-        config, agent, base, docker.image_id(base), values
+        config, agent, base, docker.image_id(base), values, version
     )
     return base, text, digest, values
 
 
-def _outdated(config: cfg.Config, agent: Agent) -> str | None:
-    """Why the sandbox image must be rebuilt, or None when it is up to date."""
+def _outdated(
+    config: cfg.Config, agent: Agent, version: str | None = None
+) -> str | None:
+    """Why the sandbox image must be rebuilt, or None when it is up to date.
+    version: the agent's version it should have (None: whichever it has, so
+    a new release alone never makes a running sandbox out of date)."""
     labels = docker.image_labels(generate.image_name(config, agent))
     if labels is None:
         return "no sandbox image yet"
@@ -102,9 +163,15 @@ def _outdated(config: cfg.Config, agent: Agent) -> str | None:
         return "the image was built by an older agbox"
     if not (config.state_dir / f"{agent.name}.Dockerfile").is_file():
         return "agbox keeps its generated files outside the folder now"
-    base, _, digest, values = _recipe(config, agent, build=False)
+    have = agentversion.checked(labels.get(generate.VERSION_LABEL))
+    base, _, digest, values = _recipe(config, agent, build=False, version=have)
     if labels.get("agbox.recipe") == digest:
-        return None
+        if version is None or version == have:
+            return None
+        return (
+            f"{agent.title} {have or '(unknown version)'} -> {version} "
+            f"(`agent.upgrade: false` in {cfg.CONFIG_NAME} keeps a version)"
+        )
     changed = [
         f"{name} {labels.get('agbox.value.' + name) or '(none)'} -> {value}"
         for name, value in values.items()
@@ -140,7 +207,8 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         git = _git(config, remotes)
         api_tokens = _api_tokens(config, agent.name)
     with progress.step("checking the sandbox image is up to date"):
-        reason = _outdated(config, agent)
+        version = _version(config, agent)
+        reason = _outdated(config, agent, version)
     if reason:
         print(
             f"agbox: rebuilding the sandbox image: {reason}",
@@ -148,8 +216,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
             flush=True,
         )
         with progress.step("rebuilding the sandbox image"):
-            if _build(config, agent) != 0:
-                raise AgboxError("the rebuild failed; see the output above")
+            _rebuild(config, agent, version)
     outbound.publish(config)  # picks up changed defaults too
     project = generate.project_name(config)
     with progress.step("connecting the sandbox's networks"):
@@ -188,6 +255,22 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     for warning in warnings:
         print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
     return compose
+
+
+def _rebuild(config: cfg.Config, agent: Agent, version: str | None) -> None:
+    """Rebuild the image for a start. When only a newer agent was missing
+    and that fails (no network, say), the start goes on with the one it has."""
+    try:
+        if _build(config, agent, version) != 0:
+            raise AgboxError("the rebuild failed; see the output above")
+    except AgboxError as error:
+        if _outdated(config, agent) is not None:
+            raise
+        print(
+            f"agbox: warning: {agent.title} was not upgraded "
+            f"({approval.shown(str(error))}); starting the version the image has",
+            file=sys.stderr,
+        )
 
 
 def _token(config: cfg.Config, agent: Agent) -> str:

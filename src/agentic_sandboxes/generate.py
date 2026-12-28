@@ -51,6 +51,8 @@ from .rules import RULES_NAME
 HOME = "/home/agent"
 # Bumped when the image and the generated compose file must change together.
 IMAGE_FORMAT = "10"
+# The image's label with the version of the agent in it.
+VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
 FETCH_PY = (Path(__file__).with_name("sandbox_fetch.py")).read_text(encoding="utf-8")
 # agbox's own skills, mounted read-only here; the entrypoint copies them where
@@ -309,10 +311,11 @@ def dockerfile(
     base: str,
     base_id: str | None = None,
     values: dict[str, str] | None = None,
+    version: str | None = None,
 ) -> tuple[str, str]:
     """The Dockerfile and its recipe hash. Everything the image depends on is
-    in the text (base image id, host values), so a changed hash means the
-    image is out of date."""
+    in the text (base image id, host values, the agent's version), so a
+    changed hash means the image is out of date."""
     values = values or {}
     lines = [
         f"# {HEADER}",
@@ -327,9 +330,6 @@ def dockerfile(
         "COPY fetch.py /usr/local/bin/agbox-fetch",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
         "/usr/local/bin/agbox-fetch",
-        "",
-        f"# {agent.title}",
-        "RUN set -e; " + " && ".join(agent.install),
     ]
     if config.ssh:
         lines += ["", "# agbox enable ssh: what SSH apps connect to", *_ssh_steps()]
@@ -342,6 +342,10 @@ def dockerfile(
         lines += ["", f"# sandbox.install: from {CONFIG_NAME}"]
         for command in config.install:
             lines += _run_step(command)
+    # After those, so that an upgrade doesn't run them again.
+    lines += ["", f"# {agent.title}", "RUN set -e; " + agent.install_command(version)]
+    if version:
+        lines.append(f'LABEL {VERSION_LABEL}="{version}"')
     # The agent never holds capabilities, and Linux refuses to start a program
     # that carries file capabilities it cannot get (e.g. Sail's php binary):
     # strip them, so such programs simply run without.
@@ -393,7 +397,7 @@ def setup_dockerfile(agent: Agent) -> tuple[str, str]:
         "USER root",
         "COPY setup.sh /tmp/agbox-setup.sh",
         "RUN sh /tmp/agbox-setup.sh && rm /tmp/agbox-setup.sh",
-        "RUN set -e; " + " && ".join(agent.install),
+        "RUN set -e; " + agent.install_command(),
         *(f"ENV {key}={json.dumps(value)}" for key, value in agent.env.items()),
         f"ENV HOME={HOME}",
         "USER agent",

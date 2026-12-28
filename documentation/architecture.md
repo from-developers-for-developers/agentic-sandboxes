@@ -44,6 +44,7 @@ All under `src/agentic_sandboxes/`:
 | `proposal.py` | What the agent proposes for its sandbox: the writable proposal folder in the folder's state, reading it without following links, the allowlist (`install`, `image`, `services`, `domains`, each with a reason), editing `agbox.yaml`'s text with its comments kept (checked: the result means the old settings plus the proposal, nothing else), approving the new text when the old one was approved, and undoing it when the sandbox won't start. `cli/proposals.py` asks you; `cli/sandbox.py` starts the agent again to verify. |
 | `workspace.py` | The sandbox's workspace, a clone of each folder's repository: the check that a folder is one (`check_repository`), the clone's volume, what it hides (`covered`: the files of the commit checked out, from `git ls-tree`, that `hidden` matches, and `replace`), what goes into it (a bundle of your branches and tags, your remotes, the branch checked out where agbox started, `sandbox.copy`), what comes out (`agbox fetch`: a bundle fetched as `refs/remotes/agbox/*`, read without following links, size-capped, objects checked), and ww's side for the sandbox (its state and task-card folders, `WW_SIDE`). The git work in the volume is `assets/workspace.sh`, run by `cli/workspace.py` in a helper container with no network. |
 | `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings and MCP servers (mounted, not in the image), the git identity. |
+| `agentversion.py` | The latest version of an agent's CLI, asked for at most once a day and kept in agbox's cache. |
 | `docker.py` | Talking to Docker: the base image (including `sandbox.image: service:…`), networks, the services network, running containers, exposure warnings, and Docker Desktop's (file sharing that holds your home folder, an old build). |
 | `approval.py` | Approved copies of the settings, and the prompt when they changed; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
@@ -74,7 +75,8 @@ All under `src/agentic_sandboxes/`:
    hidden paths left out of its context, and a compose service from its
    approved `image` and `build` alone.
 3. Works out the image recipe (base image and its ID, `install`, `host_values`
-   read on the host, agbox's own scripts) and its hash; rebuilds the image when
+   read on the host, agbox's own scripts, the agent's version from
+   `agentversion.py`) and its hash; rebuilds the image when
    the hash, or `IMAGE_FORMAT`, differs from the image's labels, and says why.
 4. Publishes the effective outbound list.
 5. Connects the listed services to the sandbox's private network.

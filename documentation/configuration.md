@@ -136,13 +136,14 @@ the top level is refused with what to write instead.
 | `settings` | `{}` | Settings the agent must run with, per agent, in its own format (see below). |
 | `env` | `{}` | Environment variables for the agent, name: text; `agbox.local.yaml` adds or changes yours by name (see [below](#environment-variables)). |
 | `self_analysis` | `true` | The agent checks its own sandbox on the first start, proposing what is missing, and after a change (see below). |
+| `upgrade` | `true` | Keeps the agent's CLI at its latest version (see [below](#the-agents-version)). |
 
 ### sandbox
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `image` | empty | The base image: empty for a small Debian image, an image name (`python:3.12-slim`), a Dockerfile path (`./docker/dev/Dockerfile`), or `service:app`. |
-| `install` | `[]` | Shell commands run as root while the image is built. |
+| `install` | `[]` | Shell commands run as root while the image is built, before the agent's CLI is installed. |
 | `host_values` | `{}` | Values read on your machine at every start, usable in `install` as `$NAME`. |
 | `services` | `[]` | Compose services of the folder the agent may reach by name. |
 | `copy` | `[]` | Files and folders git doesn't hold, copied into the agent's clone at each start and with `agbox sync files`; what `hidden` matches in them is left out, and a hidden entry refused. |
@@ -443,6 +444,20 @@ runs, but can never read the token or take it elsewhere. Give the token the
 least it needs. A server started in the sandbox (`command:`) that calls an API
 itself can't get a token this way yet: its secrets stay in `env`, where the
 agent can read them.
+
+## The agent's version
+
+The agent's CLI is part of the sandbox image. At a start, agbox asks for its
+latest version (for Claude Code, `downloads.claude.ai`, where its installer
+looks) at most once a day for all your folders together, and rebuilds the
+folder's image when it has another. Your `sandbox.install` steps come before
+the agent in the image, so they don't run again. When the version can't be
+asked for, or the rebuild fails, the start says so and goes on with the
+version the image has. Sandboxes already running keep theirs.
+
+`agent.upgrade: false` keeps the version the image has, until you run
+`agbox upgrade`: it asks at once and rebuilds this folder's image, whatever
+the setting. A first build, and one after `agbox reset`, takes the latest.
 
 ## Hidden and replaced files
 

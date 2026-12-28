@@ -92,5 +92,6 @@ def test_a_build_needs_no_network_to_exist_yet(tmp_path: Path) -> None:
         mock.patch.object(generate, "write_all", return_value=tmp_path / "c.yaml"),
         mock.patch.object(generate, "image_name", return_value="img"),
         mock.patch.object(sandbox, "_compose", return_value=0),
+        mock.patch.object(docker, "image_id", return_value="sha256:a"),
     ):
         assert sandbox._build(config, agent) == 0

@@ -41,6 +41,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "mcp",
         "env",
         "self_analysis",
+        "upgrade",
     ),
     "sandbox": (
         "image",
@@ -218,6 +219,11 @@ agent:
   # a change here it checks what the change affects. `/agbox-setup` in the
   # agent proposes a fix whenever something is missing.
   self_analysis: {self_analysis}
+
+  # At a start, at most once a day, look for a newer version of the agent's
+  # CLI and rebuild the image with it. false: keep the version the image
+  # has; `agbox upgrade` gets the latest when you want it.
+  upgrade: {upgrade}
 
 sandbox:
   # Base image. Empty: a small Debian image with the agent's CLI. Or:
@@ -469,6 +475,7 @@ class Config:
     install: list[str] = field(default_factory=list)
     copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
     self_analysis: bool = True
+    upgrade: bool = True
     # `agbox enable ssh` for this folder (one of SSH_MODES), or None.
     ssh: str | None = None
     # Where agbox.yaml lives when it is not in the folder: your global settings.
@@ -1157,6 +1164,7 @@ def load(
         install=_str_list(data, "sandbox.install", path),
         copy=_copy(data, path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
+        upgrade=_bool(data, "agent.upgrade", path, default=True),
         ssh=ssh_mode(root),
         texts={CONFIG_NAME: text, OVERRIDE_NAME: override_text},
         settings_name=settings_name,
@@ -1403,6 +1411,7 @@ def render(
     env: dict[str, str] | None = None,
     host_ports: list[int] | None = None,
     self_analysis: bool = True,
+    upgrade: bool = True,
     copy: list[str] | None = None,
     projects: list[Any] | None = None,
     shared: bool = False,
@@ -1419,6 +1428,7 @@ def render(
             agent_mcp=_block(agent_mcp or {}, 4, "{}"),
             agent_env=_block(env or {}, 4, "{}"),
             self_analysis="true" if self_analysis else "false",
+            upgrade="true" if upgrade else "false",
             image=f" {scalar(image)}" if image else "",
             install=_block(install or [], 4, "[]"),
             host_values=_block(host_values or {}, 4, "{}"),

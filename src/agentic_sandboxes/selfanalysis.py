@@ -41,7 +41,8 @@ def _settings(config: Config) -> dict[str, Any]:
     """The settings the analysis depends on, as approved."""
     raw = yaml.safe_load(config.texts.get(CONFIG_NAME) or "") or {}
     data = flatten(raw, Path(config.settings_name)) if isinstance(raw, dict) else {}
-    data.pop("agent.self_analysis", None)
+    for key in ("agent.self_analysis", "agent.upgrade"):
+        data.pop(key, None)
     local = config.texts.get(OVERRIDE_NAME)
     for key, value in own_settings(local, Path(config.local_name)).items():
         data[f"{OVERRIDE_NAME}: {key}"] = value

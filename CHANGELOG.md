@@ -8,6 +8,9 @@ what agbox does not do yet, is in
 
 ## 2026-12-28
 
+- Added: a start keeps the agent's CLI at its latest version: agbox checks at most once a day and rebuilds the image when there is a newer one; if that fails, it starts the version the image has. `agent.upgrade: false` turns it off. `agbox upgrade` does it now, for this folder. Until now an image kept the version it was first built with: `agbox install` mostly reused Docker's cache.
+- Changed: `sandbox.install` steps run before the agent's CLI is installed, so an upgrade doesn't repeat them; a step can no longer run the agent's CLI. Every image is rebuilt once.
+- Changed: a rebuild removes the image it replaces, unless something still uses it.
 - Added: `agbox resume` starts the agent where its last session in this folder ended (`claude --continue`).
 
 ## 2026-12-27
