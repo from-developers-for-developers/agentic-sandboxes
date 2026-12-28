@@ -115,7 +115,7 @@ def remove(root: Path, name: str, yes: bool, interactive: bool) -> int:
     text = _edited(before, entries)
     print(
         f"agbox: {name}'s clone stays, but nothing fetches from it once it is "
-        "out: run `agbox fetch` first for what the agent committed there "
+        "out: run `agbox pull` first for what the agent committed there "
         "(adding the same folder back reaches it again)",
         file=sys.stderr,
     )

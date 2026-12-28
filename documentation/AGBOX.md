@@ -31,8 +31,9 @@ the two really differ; one code path for both is better.
 The sandbox holds the project as a clone of the repository of its own, in a
 Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
 
-- **Only commits leave.** Nothing written in the clone reaches the host's
-  folder: not files, not git config or hooks. The user fetches the sandbox's
+- **Only commits leave.** Nothing else written in the clone reaches the host's
+  folder by itself (the user can store changes to `sandbox.copy`'s files with
+  `agbox pull`): not files, not git config or hooks. The user fetches the sandbox's
   branches as `agbox/<branch>` (`feature/foo-123` becomes
   `agbox/feature/foo-123`) or gets them through a push.
 - **Commit on the branch you start on.** It is the one checked out where
@@ -41,7 +42,7 @@ Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
   at a start while you haven't changed the branch; once you have, it stays
   out.
 - **The host's commits are `host/<branch>`.** agbox brings them in at each
-  start (`agbox sync` during a session) and fast-forwards your branch when you
+  start (`agbox push` during a session) and fast-forwards your branch when you
   haven't committed on it; otherwise it says so, and you rebase onto or merge
   `host/<branch>`. The host's other branches are local branches here too
   (`dev`, `main`), kept up to date until you commit on one.

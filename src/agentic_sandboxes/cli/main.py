@@ -106,10 +106,10 @@ def main(argv: list[str] | None = None) -> int:
             )
         if args.command == "projects":
             return projects_cli.show(config)
-        if args.command == "fetch":
-            return workspace_cli.fetch(config, args.prune)
-        if args.command == "sync":
-            return workspace_cli.sync(config, args.what)
+        if args.command == "pull":
+            return workspace_cli.pull(config, args.what, args.prune, args.yes)
+        if args.command == "push":
+            return workspace_cli.push(config, args.what, args.force)
         if args.command == "enable":
             return ssh.enable(config, args.ssh_mode, terminal)
         if args.command == "disable":

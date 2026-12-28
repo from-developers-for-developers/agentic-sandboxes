@@ -64,6 +64,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `agbox/<branch>`, and only when you switch to or merge them do its files
   reach your working tree. Hook managers whose hook code lives in the
   working tree (husky, pre-commit, lefthook) run what such a commit holds.
+- **What you store with `agbox pull` is the agent's work.** The new and
+  changed files of `sandbox.copy` you leave checked are written into your
+  folder, where no git diff shows them later. agbox leaves out hidden files,
+  links, `.git` folders and its own settings, and makes none executable, but
+  doesn't judge what they say: look at a script, a page or an agent's
+  instruction file before something here opens it.
 - **A hidden file is hidden from the moment it matches.** A secret file with a
   name no pattern matches is visible: keep secrets in one hidden folder
   (`secrets/`) and point your app at it. Matches are found with git among
@@ -209,7 +215,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   what it reads in one project can steer it in another.
 - The clone's first start bundles your whole history, and so
   does the start after the clone lost commits it had (`reset --all`, say);
-  later starts send only what is new. `agbox fetch` bundles every branch the
+  later starts send only what is new. `agbox pull` bundles every branch the
   agent made or committed on, however little changed, and the agent's commits
   ask for a fetch (`agbox-fetch`, at most one every 15 seconds after the last
   ended): a very large repository's branches are bundled and checked again

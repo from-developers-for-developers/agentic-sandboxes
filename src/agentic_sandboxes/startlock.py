@@ -11,7 +11,7 @@ terminal session, SSH apps' connections, `agbox stop`, `agbox reset`.
   loses its tokens between writing and mounting them.
 
 - The workspace lock: one helper run on the sandbox's clones at a
-  time (a start's, `agbox sync`'s, a fetch's), since they share its transfer
+  time (a start's, `agbox push`'s, a fetch's), since they share its transfer
   folder.
 
 All live under agbox's cache, beside the folder's state rather than in it,

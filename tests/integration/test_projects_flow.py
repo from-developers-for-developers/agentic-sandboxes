@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Added projects, each a clone of its own, end to end with real git: the
-start, `agbox sync` and `agbox fetch` as the command line runs them, over
+start, `agbox push` and `agbox pull` as the command line runs them, over
 every clone. Docker is the one thing stood in for: each volume is a folder
 here, and the helper script runs on it as the current user, as
 test_workspace_flow.py runs it."""
@@ -20,7 +20,7 @@ from agentic_sandboxes import docker, workspace
 from agentic_sandboxes.agents import AGENTS
 from agentic_sandboxes.cli import workspace as workspace_cli
 from agentic_sandboxes.errors import AgboxError
-from tests.helpers import edit_config, project
+from tests.helpers import ScriptedUI, edit_config, project
 
 CLAUDE = AGENTS["claude"]
 AGENT = {
@@ -86,6 +86,7 @@ class Volumes:
             env={
                 **os.environ,
                 **AGENT,
+                "COPYFILE_DISABLE": "1",  # macOS tar: no ._ files
                 "AGBOX_WORKSPACE": str(clone),
                 "AGBOX_WORKSPACE_IN": binds[workspace.HELPER_IN],
                 "AGBOX_WORKSPACE_OUT": binds[workspace.HELPER_OUT],
@@ -173,13 +174,13 @@ def test_sync_brings_each_project_s_new_commits_in(
     config = sandbox(tmp_path, "path: ../billing")
     workspace_cli.fill(config, CLAUDE)
     commit(billing, "new.txt", "yours\n")
-    assert workspace_cli.sync(config, "git") == 0
+    assert workspace_cli.push(config, "git") == 0
     added = clone_of(volumes, config, "billing")
     assert (added / "new.txt").read_text() == "yours\n"
     # While a session runs, its checkout stays; yours waits at host/<branch>.
     volumes.running = True
     commit(billing, "newer.txt", "yours\n")
-    workspace_cli.sync(config, "git")
+    workspace_cli.push(config, "git")
     assert not (added / "newer.txt").exists()
     assert git(added, "rev-parse", "host/main") == git(billing, "rev-parse", "main")
 
@@ -354,3 +355,244 @@ def test_a_clone_that_lacks_what_a_bundle_builds_on_gets_everything(
     assert "requires" not in git(
         billing, "bundle", "verify", str(_sent_in(config, "billing"))
     )
+
+
+# ---- sandbox.copy, both ways
+
+
+@pytest.fixture
+def docs(tmp_path: Path, volumes: Volumes) -> tuple[cfg.Config, Path, Path]:
+    """A sandbox that copies `docs` in: (settings, docs here, docs there)."""
+    config = sandbox(tmp_path / "work")
+    root = config.root
+    (root / ".git" / "info" / "exclude").write_text("docs/\n")
+    (root / "docs" / "sub").mkdir(parents=True)
+    (root / "docs" / "a.md").write_text("a\n")
+    (root / "docs" / "b.md").write_text("b\n")
+    (root / "docs" / "sub" / "c.md").write_text("c\n")
+    (root / "docs" / ".env").write_text("SECRET=mine\n")
+    edit_config(root, "  copy: []\n", "  copy: [docs]\n")
+    git(root, "commit", "-qam", "copy docs")
+    config = cfg.load(root)
+    workspace_cli.fill(config, CLAUDE)
+    there = volumes.path(workspace.volume_name(config)) / "docs"
+    assert (there / "sub" / "c.md").read_text() == "c\n"
+    assert not (there / ".env").exists()
+    return config, root / "docs", there
+
+
+def pull(config: cfg.Config, *answers: object, yes: bool = False) -> ScriptedUI:
+    """`agbox pull files` in a terminal, its list answered (None: enter)."""
+    ui = ScriptedUI(*answers)
+    with (
+        mock.patch("sys.stdin.isatty", return_value=True),
+        mock.patch("sys.stdout.isatty", return_value=True),
+        mock.patch.object(workspace_cli.tui, "Terminal", return_value=ui),
+    ):
+        assert workspace_cli.pull(config, "files", prune=False, yes=yes) == 0
+    assert ui.answers == []
+    return ui
+
+
+def test_pull_stores_the_checked_files(
+    docs: tuple[cfg.Config, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, here, there = docs
+    (there / "a.md").write_text("agent a\n")
+    (there / "new" / "deep").mkdir(parents=True)
+    (there / "new" / "deep" / "n.sh").write_text("echo\n")
+    (there / "new" / "deep" / "n.sh").chmod(0o755)
+    (there / "b.md").unlink()
+
+    def stop(_: object) -> list[int]:
+        raise workspace_cli.tui.AbortedError
+
+    ui = pull(config, stop)
+    [(_, (options, checked))] = ui.asked
+    assert [o.split("  ")[0] for o in options] == [
+        "docs/a.md",
+        "docs/b.md",
+        "docs/new/deep/n.sh",
+    ]
+    # Checked to begin with, but for what deletes a file of yours.
+    assert checked == [True, False, True]
+    assert (here / "a.md").read_text() == "a\n"  # ctrl-c: nothing stored
+    assert not (here / "new").exists()
+    pull(config, None)
+    assert (here / "a.md").read_text() == "agent a\n"
+    script = here / "new" / "deep" / "n.sh"
+    assert script.read_text() == "echo\n"
+    assert not script.stat().st_mode & 0o111
+    assert (here / "b.md").exists()
+    assert not list(here.rglob(".agbox-*"))
+    # Known on both sides now; the file you kept goes in again.
+    assert workspace_cli.push(config, "files") == 0
+    assert (there / "b.md").exists()
+    capsys.readouterr()
+    pull(config)
+    assert "the agent changed nothing" in capsys.readouterr().err
+
+
+def test_an_unchecked_file_stays_the_agent_s(
+    docs: tuple[cfg.Config, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, here, there = docs
+    (there / "a.md").write_text("agent a\n")
+    (there / "sub" / "c.md").write_text("agent c\n")
+    pull(config, [1])
+    assert (here / "a.md").read_text() == "a\n"
+    assert (here / "sub" / "c.md").read_text() == "agent c\n"
+    assert "1 file(s) stay in the sandbox only" in capsys.readouterr().err
+    # Not lost by a push, and asked about again: that one alone.
+    assert workspace_cli.push(config, "files") == 1
+    assert (there / "a.md").read_text() == "agent a\n"
+    ui = pull(config, None)
+    assert len(ui.asked[0][1][0]) == 1
+    assert (here / "a.md").read_text() == "agent a\n"
+
+
+def test_the_list_shows_a_file_s_differences(
+    docs: tuple[cfg.Config, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, _, there = docs
+    (there / "a.md").write_text("agent\x1b[2J\n")
+    ui: list[ScriptedUI] = []
+
+    def look(_: object) -> list[int]:
+        assert ui[0].look is not None
+        ui[0].look(0)
+        return []
+
+    ui.append(ScriptedUI(look))
+    with (
+        mock.patch("sys.stdin.isatty", return_value=True),
+        mock.patch("sys.stdout.isatty", return_value=True),
+        mock.patch.object(workspace_cli.tui, "Terminal", return_value=ui[0]),
+    ):
+        workspace_cli.pull(config, "files", prune=False, yes=False)
+    out = capsys.readouterr().out
+    assert "-a\n" in out
+    assert "+agent\\x1b[2J" in out
+
+
+def test_deletions_are_made_only_when_checked(
+    docs: tuple[cfg.Config, Path, Path],
+) -> None:
+    config, here, there = docs
+    (there / "b.md").unlink()
+    pull(config, yes=True)
+    assert (here / "b.md").exists()
+    workspace_cli.push(config, "files")
+    (there / "b.md").unlink()
+    pull(config, [0])
+    assert not (here / "b.md").exists()
+
+
+def test_a_file_you_changed_too_is_kept(docs: tuple[cfg.Config, Path, Path]) -> None:
+    config, here, there = docs
+    (there / "a.md").write_text("agent\n")
+    (here / "a.md").write_text("mine\n")
+    pull(config, None)
+    assert (here / "a.md").read_text() == "mine\n"
+    assert (here / "a.md.agbox").read_text() == "agent\n"
+    # Changed while you were being asked: kept as well.
+    workspace_cli.push(config, "files")
+    (there / "b.md").write_text("agent\n")
+
+    def answer(_: object) -> list[int]:
+        (here / "b.md").write_text("mine\n")
+        return [0]
+
+    pull(config, answer)
+    assert (here / "b.md").read_text() == "mine\n"
+    assert (here / "b.md.agbox").read_text() == "agent\n"
+
+
+@pytest.mark.parametrize("running", [True, False])
+def test_the_agent_s_changes_are_not_replaced_without_force(
+    docs: tuple[cfg.Config, Path, Path],
+    volumes: Volumes,
+    running: bool,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config, here, there = docs
+    volumes.running = running
+    (there / "a.md").write_text("agent\n")
+    (here / "b.md").write_text("mine\n")
+    assert workspace_cli.push(config, "files") == 1
+    workspace_cli.fill(config, CLAUDE)
+    assert (there / "a.md").read_text() == "agent\n"
+    assert (there / "b.md").read_text() == "b\n"
+    assert "docs was not copied in: the agent changed 1 file(s)" in (
+        capsys.readouterr().err
+    )
+    workspace_cli.after_session(config)
+    assert "changed 1 file(s) of sandbox.copy" in capsys.readouterr().err
+    assert workspace_cli.push(config, "all", force=True) == 0
+    assert (there / "a.md").read_text() == "a\n"
+    assert (there / "b.md").read_text() == "mine\n"
+
+
+def test_what_the_sandbox_may_not_write_stays_there(
+    docs: tuple[cfg.Config, Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config, here, there = docs
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (there / ".env").write_text("SECRET=agent\n")
+    (there / ".GIT").mkdir()
+    (there / ".GIT" / "config").write_text("[core]\n\tfsmonitor = evil\n")
+    (there / cfg.CONFIG_NAME).write_text("agent: {}\n")
+    (there / "link").symlink_to(outside)
+    (there / "bad\x1b[2Jname").write_text("x\n")
+    (there / "sub" / "ok.md").write_text("ok\n")
+    # Here, a folder of yours that has become a link is not written through.
+    (here / "sub" / "c.md").unlink()
+    (here / "sub").rmdir()
+    (here / "sub").symlink_to(outside)
+    pull(config, yes=True)
+    err = capsys.readouterr().err
+    assert (here / ".env").read_text() == "SECRET=mine\n"
+    assert not (here / ".GIT").exists()
+    assert not (here / cfg.CONFIG_NAME).exists()
+    assert not (here / "link").is_symlink()
+    assert list(outside.iterdir()) == []
+    assert "docs/.GIT: in a git directory" in err
+    assert "\x1b" not in err
+    assert "SECRET" not in err
+
+
+def test_an_archive_that_names_other_paths_is_not_followed(
+    docs: tuple[cfg.Config, Path, Path], tmp_path: Path
+) -> None:
+    import io
+    import tarfile
+
+    from agentic_sandboxes import copied
+
+    config, here, _ = docs
+    clone = workspace.Clone.of(config)
+    copied.prepare(clone)
+    with tarfile.open(clone.transfer / "out" / copied.ARCHIVE_FILE, "w") as archive:
+        for name in ("docs/../evil", "/etc/evil", "README", "docs//x", "docs/fine"):
+            member = tarfile.TarInfo(name)
+            member.size = 2
+            archive.addfile(member, io.BytesIO(b"x\n"))
+    changes = copied.read(clone)
+    new = [c.path for c in changes.found if c.kind == copied.NEW]
+    assert new == ["docs/fine"]
+    copied.store(changes, changes.found)
+    assert (here / "fine").read_text() == "x\n"
+    assert not (here.parent / "evil").exists()
+
+
+def test_without_a_terminal_nothing_is_stored(
+    docs: tuple[cfg.Config, Path, Path],
+) -> None:
+    config, here, there = docs
+    (there / "a.md").write_text("agent\n")
+    with mock.patch("sys.stdin.isatty", return_value=False):
+        workspace_cli.pull(config, "all", prune=False, yes=False)
+    assert (here / "a.md").read_text() == "a\n"

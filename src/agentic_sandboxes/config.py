@@ -167,8 +167,8 @@ SSH_MODES = (SSH_APP_LOGIN, SSH_GATEWAY)
 TEMPLATE = """\
 # agbox: what the agent's sandbox gets. The agent works in a clone of this
 # folder's git repository, its own, in a Docker volume: your commits go in at
-# each start (`agbox sync` during a session), its commits come out as
-# agbox/<branch> branches with `agbox fetch`, or through its pushes. Nothing
+# each start (`agbox push` during a session), its commits come out as
+# agbox/<branch> branches with `agbox pull`, or through its pushes. Nothing
 # else it writes reaches this folder.
 {local_note}# Every change to these files is shown to you before the next start.
 
@@ -250,8 +250,9 @@ sandbox:
   services: {services}
 
   # Files and folders of this folder git doesn't hold (a local config, test
-  # data) copied into the clone at each start and with `agbox sync files`;
-  # never a hidden one (`replace` shows a stand-in).
+  # data) copied into the clone at each start and with `agbox push files`;
+  # never a hidden one (`replace` shows a stand-in). `agbox pull` shows what
+  # the agent changed in them and asks before storing it here.
   copy:{copy}
 
   # Other projects this sandbox holds too, each a clone of its own

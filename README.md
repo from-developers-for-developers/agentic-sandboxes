@@ -11,7 +11,7 @@ What it protects:
 - **Your machine**: the agent works in a clone of the folder's repository,
   not the folder itself, and sees nothing else: not your home folder, your
   SSH keys or your other projects. Nothing it writes reaches your folder
-  but the commits you fetch, and it can't become root.
+  but the commits you fetch and the copied files you choose to store, and it can't become root.
 - **The secrets in the folder**: `.env`, keys and other files you hide look
   empty inside; the agent's login (a Claude token or API key) stays on your
   machine, and so do your git tokens: used for the agent but never
@@ -106,8 +106,8 @@ holds, and list the secrets still readable in it (by place, never value).
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history) and approvals. |
-| `agbox fetch` | The sandbox's branches, as `agbox/<branch>` here. |
-| `agbox sync` | Your commits, your uncommitted work and `sandbox.copy` into the sandbox's clone now. |
+| `agbox pull` | From the sandbox: its branches, as `agbox/<branch>` here, and what the agent changed in `sandbox.copy`, stored once you agree. |
+| `agbox push` | Into the sandbox: your commits, your uncommitted work and `sandbox.copy`, now. What the agent changed in `sandbox.copy` is not replaced without `--force`. |
 | `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
 | `agbox -v` | Say what a slow start is doing: each step with its time, and the docker commands (also `AGBOX_VERBOSE=1`). |
 

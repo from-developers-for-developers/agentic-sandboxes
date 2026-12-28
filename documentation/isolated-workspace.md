@@ -2,7 +2,7 @@
 
 Your folder is not mounted into the sandbox at all. The agent works in a
 clone of the repository of its own, and **only commits leave it**, when you
-fetch them. Nothing it writes can become something your machine later runs:
+fetch them (and files of `sandbox.copy` you choose to store, [below](#files-git-doesnt-hold)). Nothing it writes can become something your machine later runs:
 not git's hooks or config, not a `Makefile`, a hook manager's files or a
 tool's state. If you already work through commits, branches and pull
 requests, this costs you nothing.
@@ -49,7 +49,7 @@ longer needed: remove it.
   clone has them checked out. One the agent committed on is its own, and
   left alone.
 - **Your uncommitted work** reaches the agent's branch at every start and
-  `agbox sync`, as git on your machine finds it where you started agbox:
+  `agbox push`, as git on your machine finds it where you started agbox:
   staged and unstaged changes to the files git's index holds, new files
   you staged included (`git diff HEAD --binary`), as one patch the helper
   applies with `git apply`. Nothing is searched but by git, and nothing of
@@ -69,14 +69,15 @@ longer needed: remove it.
   - Otherwise it stays out and agbox says why, in one line: "your
     uncommitted changes were not brought in: the agent has its own changes
     on dev" (or its own commits, or another branch checked out). During a
-    session (`agbox sync` while it runs) it waits for the next start.
-  - `agbox fetch` doesn't count your uncommitted work, as brought in, among
+    session (`agbox push` while it runs) it waits for the next start.
+  - `agbox pull` doesn't count your uncommitted work, as brought in, among
     the agent's uncommitted changes.
 - **The clone's remotes** get your remotes' URLs, so pushing works as configured
   in `git.access`; a remote whose URL holds a password or token is left out.
 - **`sandbox.copy`** names files and folders git doesn't hold that the agent
   needs (a local configuration, test data). They are copied in at every
-  start, replacing what the agent changed there. Links are not copied, and
+  start and `agbox push`, but for an entry the agent changed something in
+  since (see [below](#files-git-doesnt-hold)). Links are not copied, and
   an entry `security.hidden` matches is refused: show a stand-in with
   `security.replace` instead. Inside an entry, what `hidden` matches is
   left out; only the entries are searched, never the whole folder.
@@ -98,13 +99,14 @@ longer needed: remove it.
 ## Getting the agent's work
 
 ```sh
-agbox fetch            # the sandbox's branches, as agbox/<branch> here
+agbox pull            # the sandbox's branches, as agbox/<branch> here, and its files (below)
+agbox pull git        # only the branches
 git log agbox/feature/foo-123
 git diff dev...agbox/feature/foo-123
 git switch -c feature/foo-123 agbox/feature/foo-123   # take it as yours
 ```
 
-`agbox fetch` has the helper bundle the clone's branches and fetches the
+`agbox pull` has the helper bundle the clone's branches and fetches the
 bundle into your repository with `+refs/heads/*:refs/remotes/agbox/*`:
 
 - only the branches that differ from yours come out: one the agent made or
@@ -122,16 +124,16 @@ bundle into your repository with `+refs/heads/*:refs/remotes/agbox/*`:
   left on them).
 
 agbox also fetches when a session ends, so `agbox/<branch>` is up to date
-once you are back at your prompt; if that fails, it warns, and `agbox fetch`
+once you are back at your prompt; if that fails, it warns, and `agbox pull`
 tries again (the commits stay in the clone meanwhile). It never prunes on its
-own. `agbox fetch` works whether or not a session runs. Uncommitted changes
-in the sandbox are not fetched; `agbox fetch` says how many there are. The
+own. `agbox pull` works whether or not a session runs. Uncommitted changes
+in the sandbox are not fetched; `agbox pull` says how many there are. The
 agent can also push its branches itself, where `git.access` lets it.
 
 ### Fetched as the agent commits
 
 While a session runs in your terminal, the sandbox can ask agbox for a fetch
-now: `agbox-fetch` inside runs the same fetch as `agbox fetch` here and
+now: `agbox-fetch` inside runs the same fetch as `agbox pull` here and
 answers what came out (`ok`, then git's lines), or why it didn't. The
 clone has a `post-commit` hook that runs it in the background after each
 commit, so `agbox/<branch>` follows the agent's commits without waiting for
@@ -150,19 +152,48 @@ the session's end.
   least 15 seconds after the last one ended, so a burst of commits makes a
   fetch or two.
 - Nothing is shown in your terminal, which the agent's session holds.
-- The hook is added at each start and `agbox sync` (or `sync git`) when
+- The hook is added at each start and `agbox push` (or `push git`) when
   the clone has no `post-commit` hook and no `core.hooksPath` of its own (a
   project's hook manager): the agent's own hooks are never replaced. Delete
   its `agbox-fetch` line to stop it; a removed hook is added back.
 - Only a session in a terminal takes requests: a sandbox for SSH apps has no
   agbox waiting for it, and `agbox-fetch` there says so.
 
+### Files git doesn't hold
+
+What the agent changes in `sandbox.copy`'s files and folders is in no commit.
+`agbox pull` (or `agbox pull files`) lists it, for you to choose what is
+stored here: each new or changed file is checked, space unchecks one, `d`
+shows its differences, enter stores the checked ones and ctrl-c none.
+An unchecked file stays in the sandbox, and the next `agbox pull` asks again.
+`--yes` stores every new and changed file without asking.
+
+- agbox remembers what it last copied in (a hash per file, with its data on
+  your machine); what differs from that is the agent's.
+- A file you changed too is never replaced: the agent's is saved next to it
+  as `NAME.agbox`.
+- What the agent deleted is in the list unchecked: checking it deletes your
+  file. Never with `--yes`.
+- Never stored: what `security.hidden` or `security.replace` covers, anything
+  in a `.git` folder, links, agbox's own settings and rules file, and files git
+  holds (commits bring those). New files are never executable.
+- Until you pull, a start and `agbox push` leave an entry the agent changed
+  as it is, and say so: your newer version of it waits too. `agbox push files
+  --force` replaces it with yours. Files the agent only deleted go in again.
+- When a session ends, agbox says how many files the agent changed; it stores
+  none by itself, and nothing in the sandbox can ask for it.
+
+Read what you store as you would a stranger's file: a script, a document that
+runs macros or an agent's instruction file acts on your machine once
+something there opens it.
+
 ## Giving the agent your newer work
 
 ```sh
-agbox sync             # your commits and sandbox.copy, now
-agbox sync git         # only your commits
-agbox sync files       # only sandbox.copy
+agbox push             # your commits and sandbox.copy, now
+agbox push git         # only your commits
+agbox push files       # only sandbox.copy
+agbox push files --force   # replacing what the agent changed there too
 ```
 
 During a session the agent's checkout is never touched: your new commits

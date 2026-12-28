@@ -39,7 +39,9 @@ changelog and in [limitations.md](limitations.md):
   work going in: yours go in as a git bundle and a patch git makes on the
   host and `git apply` applies in the clone, the agent's come out as `agbox/<branch>` refs, every object
   checked by git; nothing the agent writes reaches the folder, its git
-  config or hooks. Every folder the sandbox clones is the top of a git
+  config or hooks, but for files of `sandbox.copy` you agree to store in
+  `agbox pull` (never a hidden one, one in a git directory, a link or agbox's
+  own, and nothing the sandbox can ask for). Every folder the sandbox clones is the top of a git
   repository with a commit, or the sandbox does not start. A folder of
   repositories (not one itself, with projects) is not cloned or mounted at
   all, but for its rules file; its `hidden` applies in each project, matched
@@ -66,7 +68,7 @@ changelog and in [limitations.md](limitations.md):
   `sandbox.image`, `sandbox.services` and domains, and applies it only after
   the user agreed on the host. The one request the agent can make of the
   agbox waiting for its session is `agbox-fetch`'s, through a socket of that
-  session's own: a fetch as `agbox fetch` makes it, with no arguments, and
+  session's own: a fetch as `agbox pull` makes it, with no arguments, and
   rate-limited. The agent's login is kept on the host only (no setting
   puts it in the sandbox): the agent's token, and the git tokens of `auth`,
   are readable by the proxy's user alone, never by the agent. The proxy adds

@@ -7,7 +7,8 @@ that runs a coding agent in a container which works in its own clone of one
 folder's git repository and sees nothing else of the machine. Everything it generates is derived from the settings,
 regenerated on every start, and never edited by hand; what the agent must not
 change is kept outside its reach, or read-only inside it, and only commits
-cross between the clone and your repository.
+cross between the clone and your repository (and `sandbox.copy`'s files, out
+only as you choose).
 
 ## System shape
 
@@ -42,9 +43,10 @@ All under `src/agentic_sandboxes/`:
 | `hidden.py` | Matching `hidden` patterns (`.gitignore`-like) against a list of paths (`match`: the files of a commit, letter case told apart), or a folder of this machine (`resolve`: a Dockerfile's build context, ignoring case on a disk that does); installed code (node_modules, vendor, Python and conda environments) is not searched. |
 | `selfanalysis.py` | When the agent starts with the agbox-self-analysis skill (`assets/skills/`): on a folder's first start (to propose what is missing), after a proposal was applied (to verify it), and after its settings changed, naming the changes; what was analysed is kept in the folder's state. The agbox-setup skill, which only you start, proposes a fix for what fails; both share `assets/skills/proposal.md`. |
 | `proposal.py` | What the agent proposes for its sandbox: the writable proposal folder in the folder's state, reading it without following links, the allowlist (`install`, `image`, `services`, `domains`, each with a reason), editing `agbox.yaml`'s text with its comments kept (checked: the result means the old settings plus the proposal, nothing else), approving the new text when the old one was approved, and undoing it when the sandbox won't start. `cli/proposals.py` asks you; `cli/sandbox.py` starts the agent again to verify. |
-| `workspace.py` | The sandbox's workspace, a clone of each folder's repository: the check that a folder is one (`check_repository`), the clone's volume, what it hides (`covered`: the files of the commit checked out, from `git ls-tree`, that `hidden` matches, and `replace`), what goes into it (a bundle of your branches and tags, your remotes, the branch checked out where agbox started, `sandbox.copy`), what comes out (`agbox fetch`: a bundle fetched as `refs/remotes/agbox/*`, read without following links, size-capped, objects checked), and ww's side for the sandbox (its state and task-card folders, `WW_SIDE`). The git work in the volume is `assets/workspace.sh`, run by `cli/workspace.py` in a helper container with no network. |
+| `workspace.py` | The sandbox's workspace, a clone of each folder's repository: the check that a folder is one (`check_repository`), the clone's volume, what it hides (`covered`: the files of the commit checked out, from `git ls-tree`, that `hidden` matches, and `replace`), what goes into it (a bundle of your branches and tags, your remotes, the branch checked out where agbox started, `sandbox.copy`), what comes out (`agbox pull`: a bundle fetched as `refs/remotes/agbox/*`, read without following links, size-capped, objects checked), and ww's side for the sandbox (its state and task-card folders, `WW_SIDE`). The git work in the volume is `assets/workspace.sh`, run by `cli/workspace.py` in a helper container with no network. |
 | `generate.py` | Everything written for Docker: the Dockerfile with its recipe hash, the compose file, the mounts that hide and replace paths, the managed agent settings and MCP servers (mounted, not in the image), the git identity. |
 | `agentversion.py` | The latest version of an agent's CLI, asked for at most once a day and kept in agbox's cache. |
+| `copied.py` | What the agent changed in `sandbox.copy`: compares the clone's files (a tar archive the helper writes, read and never extracted) with the hashes of what was last copied in, and stores the changes here once you agree (`agbox pull`). |
 | `docker.py` | Talking to Docker: the base image (including `sandbox.image: service:…`), networks, the services network, running containers, exposure warnings, and Docker Desktop's (file sharing that holds your home folder, an old build). |
 | `approval.py` | Approved copies of the settings, and the prompt when they changed; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
@@ -153,8 +155,9 @@ on every start:
 ## Design decisions
 
 - **A clone, not the folder.** The agent works in a clone of the folder's
-  repository in a Docker volume; only commits cross, as git bundles, so
-  nothing it writes becomes something your machine runs.
+  repository in a Docker volume; only commits cross, as git bundles, and
+  the `sandbox.copy` files you choose to store, so nothing else it writes
+  becomes something your machine runs.
 - **Same path inside as outside.** The clone is mounted at the folder's host
   path, so absolute paths and sibling folders resolve the same.
 - **Hiding by mounting over.** A hidden file is an empty read-only file

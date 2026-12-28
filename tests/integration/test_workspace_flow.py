@@ -104,7 +104,7 @@ def fetch(config: cfg.Config, clone: Path, prune: bool = False) -> str | None:
     )
     helper(config, clone, workspace.EXPORT)
     bundle = workspace.outbound_bundle(workspace.Clone.of(config))
-    if bundle is None:  # as `agbox fetch` does
+    if bundle is None:  # as `agbox pull` does
         if prune:
             workspace.drop_fetched(workspace.Clone.of(config))
         return None

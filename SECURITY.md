@@ -24,7 +24,8 @@ what the sandbox says it cannot. For example:
   widening the list from inside;
 - changing anything in your folder on your machine (its files, settings,
   `.git/hooks`, `.git/config`): only commits come out, as `agbox/<branch>`
-  refs, when you fetch them; changing the agent's managed settings, or
+  refs, when you fetch them, and files of `sandbox.copy` you choose to store
+  in `agbox pull`; changing the agent's managed settings, or
   getting the host to run or build something it wrote without the user
   approving it;
 - having agbox apply a proposal the user did not agree to, or one that
@@ -74,7 +75,9 @@ uncommitted changes to the files git's index holds go in as a patch git
 makes on your machine, less what `security.hidden` matches or
 `security.replace` covers; untracked files stay out. The agent's commits
 come out only when fetched, as `agbox/<branch>` refs, every object checked
-by git; nothing it writes reaches your folder, its git config or hooks, so
+by git; nothing else it writes reaches your folder, its git config or hooks, but
+for files of `sandbox.copy` you choose to store in `agbox pull` (never a
+hidden one, a link, one in a `.git` folder or agbox's own settings), so
 git on your machine runs nothing the agent wrote.
 
 **No SSH keys.** Git in the sandbox reaches every remote over HTTPS, an SSH
@@ -135,7 +138,7 @@ transfers to and from the clone, and, while a sandbox runs, copies of the
 tokens it uses, in `~/.cache/agbox/`; the clone itself in a Docker volume.
 agbox writes nothing into the folder but what `agbox init` writes there
 (`agbox.yaml`, `agbox.local.yaml`, `.gitignore`, `AGBOX-RULES.md`, the
-agents' instruction files) and the `agbox/<branch>` refs `agbox fetch`
+agents' instruction files) and the `agbox/<branch>` refs `agbox pull`
 brings. None of the state holds the contents of a hidden file, except what
 your committed history holds in the clone.
 

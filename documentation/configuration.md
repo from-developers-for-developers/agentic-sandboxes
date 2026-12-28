@@ -146,7 +146,7 @@ the top level is refused with what to write instead.
 | `install` | `[]` | Shell commands run as root while the image is built, before the agent's CLI is installed. |
 | `host_values` | `{}` | Values read on your machine at every start, usable in `install` as `$NAME`. |
 | `services` | `[]` | Compose services of the folder the agent may reach by name. |
-| `copy` | `[]` | Files and folders git doesn't hold, copied into the agent's clone at each start and with `agbox sync files`; what `hidden` matches in them is left out, and a hidden entry refused. |
+| `copy` | `[]` | Files and folders git doesn't hold, copied into the agent's clone at each start and with `agbox push files`; `agbox pull` brings back what the agent changed in them, once you agree (see [isolated-workspace.md](isolated-workspace.md#files-git-doesnt-hold)); what `hidden` matches in them is left out, and a hidden entry refused. |
 | `projects` | `[]` | Other projects this sandbox holds too, each a clone of its own at its own path with the same protections, and the compose services of each it may reach; see [projects.md](projects.md). `agbox add-project PATH` adds one. |
 | `memory` | empty | `agbox.local.yaml` only: the sandbox's memory limit (`16g`, `512m`); empty: three quarters of Docker's. |
 | `mounts` | `[]` | `agbox.local.yaml` only: folders of this machine the agent may read, each read-only at its own path (see [below](#folders-of-this-machine-sandboxmounts)). |

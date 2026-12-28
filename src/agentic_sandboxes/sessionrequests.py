@@ -6,7 +6,7 @@ rather than when the session ends.
 The session's agbox listens on a Unix socket of its own, in the folder's
 state, mounted into that session's container alone: no network, no port, and
 a request can only be about the sandbox it comes from. The one request is
-`fetch`, with no arguments; the fetch it runs is `agbox fetch`'s, with its
+`fetch`, with no arguments; the fetch it runs is `agbox pull`'s, with its
 limits (only refs/remotes/agbox/*, every object checked, no checkout).
 Requests while a fetch runs make one more after it, and a fetch starts at
 least MIN_INTERVAL after the last one ended, so a commit loop can't keep this
@@ -192,7 +192,7 @@ class Server:
                 answer = f"failed: {error}"
             except Exception:  # noqa: BLE001 - nothing of this machine's told
                 answer = (
-                    "failed: the fetch failed; `agbox fetch` on your machine says why"
+                    "failed: the fetch failed; `agbox pull` on your machine says why"
                 )
             last = time.monotonic()  # the interval is from a fetch's end
             with self._changed:

@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
 # agbox's workspace helper (see workspace.py): the git work in the volume that
 # holds the sandbox's clone. agbox runs it in a container of the
 # sandbox's image with no network, the volume mounted at the folder's path
@@ -9,7 +10,8 @@
 #                uncommitted work in, copy sandbox.copy
 #   sync-git     take your commits in, leaving the agent's checkout alone
 #   sync-files   copy sandbox.copy again
-#   export       bundle the agent's branches for `agbox fetch`
+#   export-files the files of sandbox.copy as they are in the clone
+#   export       bundle the agent's branches for `agbox pull`
 #
 # Started as root only to hand a new volume to the agent's user; everything
 # else runs as that user. Lines for you go to out/report, one per line.
@@ -365,6 +367,21 @@ copy_in() {
   report "copied $(wc -l <"$in/copy-list" | tr -d ' ') sandbox.copy entr(ies) in"
 }
 
+# As one archive, which agbox reads and never extracts.
+export_files() {
+  [ -s "$in/copy-list" ] || return 0
+  set --
+  while read -r entry; do
+    [ -n "$entry" ] || continue
+    if [ -e "./$entry" ] || [ -L "./$entry" ]; then
+      set -- "$@" "./$entry"
+    fi
+  done <"$in/copy-list"
+  [ $# -gt 0 ] || return 0
+  # 1: a file changed while it was read (the agent may be at work).
+  tar -cf "$out/copy.tar" "$@" || [ $? = 1 ]
+}
+
 export_out() {
   if [ ! -d .git ]; then
     report "the sandbox has no clone yet: start it once"
@@ -417,6 +434,7 @@ case "$action" in
     fi
     ;;
   sync-files) copy_in ;;
+  export-files) export_files ;;
   export) export_out ;;
   *) echo "workspace.sh: unknown action: $action" >&2; exit 2 ;;
 esac

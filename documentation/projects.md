@@ -58,7 +58,7 @@ inside it, for you to uncheck any (see
 - `sandbox.copy` and `security.replace` are refused there: there is no clone
   of the folder to copy into or show a stand-in in. Give them in each
   project's own `agbox.yaml`;
-- `agbox fetch`, `agbox sync`, `agbox stop` and the fetch when a session ends
+- `agbox pull`, `agbox push`, `agbox stop` and the fetch when a session ends
   work on the projects' clones; the folder has no branches of its own.
 
 A start needs at least one project: a folder that is not a repository and
@@ -73,7 +73,8 @@ repositories: `sandbox.projects` is for a folder's own `agbox.yaml`.
 The same as the main project, worked out from its own folder:
 
 - a clone of its own, so nothing the agent writes there reaches your folder
-  but the commits you fetch (see below);
+  but the commits you fetch and the `copy` files you choose to store (see
+  below);
 - the main project's `hidden` patterns, matched in its clone, so its
   committed `.env` and keys look empty;
 - its `AGBOX-RULES.md` read-only;
@@ -147,14 +148,15 @@ the code itself has to change there.
 Each added project is cloned like the main folder (see
 [isolated-workspace.md](isolated-workspace.md)): its repository goes into a
 Docker volume of its own, mounted at its path, and nothing the agent writes
-there reaches your folder but the commits you fetch. So each added folder
+there reaches your folder but the commits you fetch and the `copy` files you
+choose to store with `agbox pull`. So each added folder
 must be the top of a git repository with a commit; `agbox add-project`
 checks, and so does every start.
 
-- A start or `agbox sync` takes each project's branches in, following the
+- A start or `agbox push` takes each project's branches in, following the
   branch checked out in its folder; its `sandbox.copy` comes from its own
   `agbox.yaml`.
-- `agbox fetch`, and the fetch when a session ends or the agent commits,
+- `agbox pull`, and the fetch when a session ends or the agent commits,
   bring every clone's branches out. An added project's arrive in its own
   repository as `agbox-<main folder>-<hash>/<branch>`
   (`agbox-shop-3f9a1c/feature/x` in billing's; the hash is of the main
@@ -167,7 +169,7 @@ checks, and so does every start.
   starts a new one.
 - A project added while a session runs gets its clone at the next start.
 - A project taken out keeps its clone, but nothing fetches from it any more:
-  `agbox fetch` before `agbox remove-project`, or add it back (same folder)
+  `agbox pull` before `agbox remove-project`, or add it back (same folder)
   to reach it again. `agbox reset --all` removes every clone of the sandbox,
   one of a project taken out included.
 - ww's side of the sandbox is the main project's alone.

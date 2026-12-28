@@ -3,7 +3,7 @@
 """agbox-fetch, installed in the sandbox image as /usr/local/bin/agbox-fetch.
 
 In an isolated workspace, asks agbox on your machine to fetch the sandbox's
-branches now, as `agbox fetch` there would (agbox/<branch>, every clone's),
+branches now, as `agbox pull` there would (agbox/<branch>, every clone's),
 rather than when the session ends. It can ask for that and nothing else:
 the request has no arguments, and agbox decides what a fetch does. The
 clone's post-commit hook runs it after each commit, in the background.
@@ -41,7 +41,7 @@ MAX_ANSWER = 64 * 1024
 UNAVAILABLE = (
     "agbox-fetch: no agbox on your machine takes requests for this session "
     "(only an isolated workspace's session in a terminal does); its branches "
-    "are fetched when the session ends, or with `agbox fetch` there"
+    "are fetched when the session ends, or with `agbox pull` there"
 )
 
 

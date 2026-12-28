@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -99,8 +99,13 @@ class ScriptedUI:
         return default if answer is None else int(answer)
 
     def checkbox(
-        self, options: Sequence[str], checked: Sequence[bool], need_one: bool = False
+        self,
+        options: Sequence[str],
+        checked: Sequence[bool],
+        need_one: bool = False,
+        look: Callable[[int], None] | None = None,
     ) -> list[int]:
+        self.look = look
         answer = self._next("checkbox", (options, checked))
         return [i for i, c in enumerate(checked) if c] if answer is None else answer
 

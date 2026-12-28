@@ -1,16 +1,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The sandbox's workspace from the command line: the clone made or brought up
-to date before a start, `agbox sync` and `agbox fetch` (see workspace.py)."""
+to date before a start, `agbox push` and `agbox pull` (see workspace.py)."""
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable
+import tempfile
+import termios
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
-from .. import approval, docker, generate, progress, startlock, workspace
+from .. import (
+    approval,
+    copied,
+    docker,
+    generate,
+    progress,
+    startlock,
+    tui,
+    workspace,
+)
 from .. import config as cfg
 from ..agents import Agent
 from ..errors import AgboxError
@@ -38,13 +50,16 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     with startlock.workspace(config):
         running = _running(config)
         for clone in clones:
-            if running and docker.volume_exists(clone.volume):
-                inbound = _git_in(clone, image, workspace.SYNC_GIT, files=True)
+            exists = docker.volume_exists(clone.volume)
+            leave = _agents_entries(clone, image) if exists else []
+            if running and exists:
+                inbound = _git_in(clone, image, workspace.SYNC_GIT, True, leave)
                 _helper(clone, image, workspace.SYNC_FILES)
             else:
                 # A project added since the sandbox started gets its clone
                 # now; the running session sees it at its next start.
-                inbound = _git_in(clone, image, workspace.START, files=True)
+                inbound = _git_in(clone, image, workspace.START, True, leave)
+            copied.remember_sent(clone, inbound.copied)
             for line in inbound.skipped:
                 print(
                     f"agbox: warning: {clone.label}remote {approval.shown(line)}",
@@ -53,23 +68,68 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     _hint_ww(config)
 
 
-def _prepare(clone: workspace.Clone, git: bool, files: bool) -> workspace.Inbound:
+def _changes(
+    clone: workspace.Clone, image: str, say: Say = _tell, quiet: bool = False
+) -> copied.Changes:
+    """What the agent changed in sandbox.copy's entries. The caller holds the
+    workspace lock."""
+    copied.prepare(clone)
+    _helper(clone, image, workspace.EXPORT_FILES, say, quiet)
+    return copied.read(clone)
+
+
+def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
+    """The sandbox.copy entries to leave as they are in the clone: copying
+    them in again would lose what the agent changed there."""
+    if not clone.folder.copy:
+        return []
+    try:
+        changes = _changes(clone, image)
+    except (AgboxError, OSError) as error:
+        _tell(
+            f"warning: {clone.label}sandbox.copy was not copied in: what the agent "
+            f"changed there can't be told ({approval.shown(str(error))}); "
+            "`agbox push files --force` replaces it"
+        )
+        return list(clone.folder.copy)
+    finally:
+        shutil.rmtree(clone.transfer / "out", ignore_errors=True)
+    for entry in changes.changed_entries:
+        count = sum(c.kind != copied.DELETED for c in changes.by_entry[entry])
+        _tell(
+            f"{clone.label}{approval.shown(entry)} was not copied in: the agent "
+            f"changed {count} file(s) there. `agbox pull` shows them and asks "
+            "whether to store them here; `agbox push files --force` replaces them "
+            "with yours"
+        )
+    return changes.changed_entries
+
+
+def _prepare(
+    clone: workspace.Clone, git: bool, files: bool, leave: Iterable[str] = ()
+) -> workspace.Inbound:
     with progress.step(f"workspace: {clone.label}preparing what goes in"):
-        return workspace.prepare_inbound(clone, _start(clone), git=git, files=files)
+        return workspace.prepare_inbound(
+            clone, _start(clone), git=git, files=files, leave=leave
+        )
 
 
 def _git_in(
-    clone: workspace.Clone, image: str, action: str, files: bool
+    clone: workspace.Clone,
+    image: str,
+    action: str,
+    files: bool,
+    leave: Iterable[str] = (),
 ) -> workspace.Inbound:
     """Your commits into the clone with `action` (START or SYNC_GIT): only
     those it doesn't have yet, or all of them when it lost what those build
     on. The caller holds the workspace lock."""
-    inbound = _prepare(clone, git=True, files=files)
+    inbound = _prepare(clone, True, files, leave)
     try:
         _helper(clone, image, action)
     except _NeedsEverythingError:
         workspace.forget_sent(clone)
-        inbound = _prepare(clone, git=True, files=files)
+        inbound = _prepare(clone, True, files, leave)
         _helper(clone, image, action)
     workspace.remember_sent(clone, inbound)
     for line in inbound.left_out:
@@ -89,7 +149,7 @@ def fetch(
     quiet: bool = False,
     agent: Agent | None = None,
 ) -> int:
-    """`agbox fetch`: the agent's branches as agbox/<branch> here (in an
+    """`agbox pull git`: the agent's branches as agbox/<branch> here (in an
     added project's repository, under Clone.namespace). quiet: the
     helper's output is not shown, only told through `say` when it fails;
     agent: whose image the helper runs in (None: the folder's default)."""
@@ -160,44 +220,188 @@ def after_session(config: cfg.Config) -> None:
     """When a session ends: what the agent committed, fetched as
     agbox/<branch> here (Clone.namespace in an added project's), so it is
     there once you are back at your prompt. A
-    failure only warns: `agbox fetch` tries again, and the commits stay in the
+    failure only warns: `agbox pull` tries again, and the commits stay in the
     clone meanwhile."""
     try:
         fetch(config, prune=False, hint=False)
     except (AgboxError, OSError, subprocess.SubprocessError) as error:
         print(
             "agbox: warning: the sandbox's branches were not fetched "
-            f"({approval.shown(str(error))}); `agbox fetch` tries again",
+            f"({approval.shown(str(error))}); `agbox pull` tries again",
             file=sys.stderr,
         )
+    if any(clone.folder.copy for clone in workspace.clones(config)):
+        try:
+            _note_changes(config)
+        except (AgboxError, OSError, subprocess.SubprocessError) as error:
+            _tell(
+                "warning: what the agent changed in sandbox.copy can't be told "
+                f"({approval.shown(str(error))}); `agbox pull` tries again"
+            )
 
 
-def sync(config: cfg.Config, what: str) -> int:
-    """`agbox sync [git|files]`: your commits, sandbox.copy, or both, into
-    each clone now. A running sandbox keeps its checkouts: your newer commits
+def _note_changes(config: cfg.Config) -> None:
+    """Say, without asking, that the agent changed files no commit brings."""
+    image = _ready(config)
+    with startlock.workspace(config):
+        for clone in workspace.clones(config):
+            if not clone.folder.copy or not docker.volume_exists(clone.volume):
+                continue
+            try:
+                count = len(_changes(clone, image).found)
+            finally:
+                shutil.rmtree(clone.transfer / "out", ignore_errors=True)
+            if count:
+                _tell(
+                    f"{clone.label}the agent changed {count} file(s) of sandbox.copy, "
+                    "which no commit brings: `agbox pull` shows them and asks "
+                    "whether to store them here"
+                )
+
+
+def pull(config: cfg.Config, what: str, prune: bool, yes: bool) -> int:
+    """`agbox pull [git|files]`: the agent's branches, then what it changed
+    in sandbox.copy, stored here once you agree."""
+    if what in ("all", "git"):
+        fetch(config, prune)
+    if what in ("all", "files"):
+        return _pull_files(config, yes, always=what == "files")
+    return 0
+
+
+def _pull_files(config: cfg.Config, yes: bool, always: bool) -> int:
+    clones = [c for c in workspace.clones(config) if c.folder.copy]
+    if not clones:
+        if always:
+            _tell("sandbox.copy lists nothing: only commits come out")
+        return 0
+    image = _ready(config)
+    with tempfile.TemporaryDirectory(prefix="agbox-pull-") as folder:
+        found = []
+        # Not held while you decide: a start would wait for your answer.
+        with startlock.workspace(config):
+            for clone in clones:
+                if not docker.volume_exists(clone.volume):
+                    continue
+                try:
+                    changes = _changes(clone, image)
+                    copied.keep(changes, Path(folder))
+                finally:
+                    shutil.rmtree(clone.transfer / "out", ignore_errors=True)
+                found.append(changes)
+        for changes in found:
+            _offer(changes, yes)
+        if not any(changes.found for changes in found):
+            _tell("the agent changed nothing in sandbox.copy")
+    return 0
+
+
+def _offer(changes: copied.Changes, yes: bool) -> None:
+    """Show the agent's changes in one clone, for you to choose what is
+    stored: all but the deletions to begin with."""
+    clone = changes.clone
+    for line in changes.left_out:
+        _tell(f"{clone.label}left in the sandbox: {approval.shown(line)}")
+    if not changes.found:
+        return
+    # A file you changed and it deleted: yours stays, there is no question.
+    asked = [c for c in changes.found if c.kind != copied.DELETED or not c.yours_too]
+    options = [_option(change) for change in asked]
+    checked = [change.kind != copied.DELETED for change in asked]
+    _tell(f"{clone.label}the agent changed these files of sandbox.copy:")
+    if yes or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.stderr.writelines(f"  {option}\n" for option in options)
+        if not yes:
+            _tell("nothing stored: run `agbox pull` in a terminal, or with --yes")
+            return
+        chosen = [change for change, on in zip(asked, checked, strict=True) if on]
+    else:
+        ui = tui.Terminal()
+        ui.write(
+            f"   Checked files are stored in {clone.root}; ctrl-c: none.\n"
+            "   ↑/↓ move · space toggle · enter store"
+        )
+        # An enter typed before the list was there doesn't answer it.
+        with contextlib.suppress(termios.error, OSError, ValueError):
+            termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
+        try:
+            picked = ui.checkbox(
+                options, checked, look=lambda i: _show_difference(changes, asked[i])
+            )
+        except (tui.AbortedError, KeyboardInterrupt):
+            _tell("nothing stored; the files stay in the sandbox")
+            return
+        chosen = [asked[i] for i in picked]
+    for line in copied.store(changes, chosen):
+        _tell(approval.shown(line))
+    left = [c for c in asked if c not in chosen]
+    kept = sum(c.kind == copied.DELETED for c in left)
+    if kept:
+        _tell(
+            f"{kept} file(s) the agent deleted are kept here, and go in again with "
+            "the next start or `agbox push`"
+        )
+    if len(left) > kept:
+        _tell(
+            f"{len(left) - kept} file(s) stay in the sandbox only: `agbox pull` asks "
+            "again, `agbox push files --force` replaces them with yours"
+        )
+    _tell(f"{clone.label}{len(chosen)} change(s) stored in {clone.root}")
+
+
+def _option(change: copied.Change) -> str:
+    """One change as the list shows it: the path first."""
+    if change.kind == copied.DELETED:
+        what = "deleted: checking it deletes yours"
+    else:
+        what = f"{change.kind}, {_size(change.size)}"
+    if change.yours_too:
+        what += f"; you changed it too, so it is saved as NAME{copied.BESIDE}"
+    return f"{approval.shown(change.path)}  {what}"
+
+
+def _show_difference(changes: copied.Changes, change: copied.Change) -> None:
+    for line in copied.difference(changes, change):
+        print(f"   {approval.shown(line)}")
+    print(flush=True)
+
+
+def _size(count: int) -> str:
+    kilobytes = count / 1024
+    return f"{kilobytes:,.0f} KB" if kilobytes >= 1 else f"{count} B"
+
+
+def push(config: cfg.Config, what: str, force: bool = False) -> int:
+    """`agbox push [git|files]`: your commits, sandbox.copy, or both, into
+    each clone now. An entry of sandbox.copy the agent changed is left alone
+    (force: replaced). A running sandbox keeps its checkouts: your newer commits
     wait at host/<branch> for the agent."""
     image = _ready(config)
     git, files = what in ("all", "git"), what in ("all", "files")
     clones = workspace.clones(config)
     workspace.check_repositories(config)
+    refused = False
     with startlock.workspace(config):
         running = _running(config)
         for clone in clones:
             if clone.name is not None and not docker.volume_exists(clone.volume):
                 _tell(f"{clone.label}no clone yet: the next start makes it")
                 continue
+            leave = _agents_entries(clone, image) if files and not force else []
+            refused = refused or bool(leave)
             if git:
                 action = workspace.SYNC_GIT if running else workspace.START
-                _git_in(clone, image, action, files=files)
+                inbound = _git_in(clone, image, action, files, leave)
             else:
-                _prepare(clone, git=False, files=files)
+                inbound = _prepare(clone, False, files, leave)
             if files and (running or not git):
                 _helper(clone, image, workspace.SYNC_FILES)
-    return 0
+            copied.remember_sent(clone, inbound.copied)
+    return 1 if refused else 0
 
 
 def _ready(config: cfg.Config, agent: Agent | None = None) -> str:
-    """The image the helper runs in, for `agbox fetch` or `agbox sync` on a
+    """The image the helper runs in, for `agbox pull` or `agbox push` on a
     clone that exists."""
     docker.require_docker()
     from .sandbox import agent_for  # sandbox imports this module

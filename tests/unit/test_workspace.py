@@ -228,7 +228,7 @@ def test_a_failed_fetch_at_session_end_only_warns(
     workspace_cli.after_session(cfg.load(root))
     err = capsys.readouterr().err
     assert "were not fetched" in err
-    assert "`agbox fetch` tries again" in err
+    assert "`agbox pull` tries again" in err
     assert "\x1b" not in err
 
 

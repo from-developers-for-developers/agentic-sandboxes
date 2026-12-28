@@ -111,7 +111,7 @@ def test_an_unexpected_failure_tells_nothing_of_this_machine(
     code, text = sandbox_fetch.ask(str(server.path))
     assert code == 1
     assert "/Users/you" not in text
-    assert "`agbox fetch` on your machine says why" in text
+    assert "`agbox pull` on your machine says why" in text
 
 
 def test_the_session_s_end_answers_whoever_waits(

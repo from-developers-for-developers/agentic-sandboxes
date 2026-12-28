@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A few terminal widgets for `agbox init`: menus and checkboxes driven by
-the arrow keys, text prompts, and some decoration. Standard library only.
+"""A few terminal widgets for `agbox init` and `agbox pull`: menus and
+checkboxes driven by the arrow keys, text prompts, and some decoration.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import shutil
 import sys
 import termios
 import tty
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TextIO
 
 BANNER = r"""
@@ -24,6 +25,8 @@ BANNER = r"""
 # Below this, a terminal's reported width is not believable.
 MIN_COLUMNS = 20
 DEFAULT_COLUMNS = 80
+# Lines of the screen a list leaves for what is around it.
+ROWS_KEPT = 6
 
 
 class AbortedError(Exception):
@@ -92,17 +95,33 @@ class Terminal:
             self.write(self.accent(" │ ") + line.ljust(width - 2) + self.accent(" │"))
         self.write(self.accent(" ╰" + "─" * width + "╯"))
 
+    def _window(self, rows: list[str], cursor: int) -> list[str]:
+        """The rows around the cursor that fit the screen: a redraw can't go
+        back to a line that scrolled away."""
+        height = shutil.get_terminal_size((DEFAULT_COLUMNS, 24)).lines
+        room = max((height if height > 0 else 24) - ROWS_KEPT, 3)
+        if len(rows) <= room:
+            return rows
+        first = min(max(cursor - room // 2, 0), len(rows) - room)
+        above, below = first, len(rows) - room - first
+        return [
+            self.dim(f"    ↑ {above} more" if above else ""),
+            *rows[first : first + room],
+            self.dim(f"    ↓ {below} more" if below else ""),
+        ]
+
     # ---- questions
     def select(self, options: Sequence[str], default: int = 0) -> int:
         cursor = default
 
         def lines() -> list[str]:
-            return [
+            rows = [
                 (self.accent("  ❯ ● ") + self.bold(_fit(o, 6)))
                 if i == cursor
                 else ("    ○ " + _fit(o, 6))
                 for i, o in enumerate(options)
             ]
+            return self._window(rows, cursor)
 
         with _Live(self) as live:
             live.draw(lines())
@@ -119,8 +138,13 @@ class Terminal:
                 live.draw(lines())
 
     def checkbox(
-        self, options: Sequence[str], checked: Sequence[bool], need_one: bool = False
+        self,
+        options: Sequence[str],
+        checked: Sequence[bool],
+        need_one: bool = False,
+        look: Callable[[int], None] | None = None,
     ) -> list[int]:
+        """The options checked at enter. look: what `d` shows of one."""
         cursor = 0
         state = list(checked)
         message = ""
@@ -135,8 +159,10 @@ class Terminal:
                     f"  {pointer} {mark} "
                     + (self.bold(option) if i == cursor else option)
                 )
+            rows = self._window(rows, cursor)
+            keys = "    a: all/none" + ("   d: differences" if look else "")
             rows.append(
-                self.dim("    a: all/none")
+                self.dim(f"{keys}   {sum(state)} of {len(state)} checked")
                 + (f"   {self.warn(message)}" if message else "")
             )
             return rows
@@ -154,17 +180,19 @@ class Terminal:
                     state[cursor] = not state[cursor]
                 elif key == "a":
                     state = [not all(state)] * len(state)
+                elif key == "d" and look is not None:
+                    live.clear()
+                    look(cursor)
                 elif key == "enter":
                     if need_one and not any(state):
                         message = "choose at least one"
                     else:
                         live.clear()
                         chosen = [o for o, s in zip(options, state, strict=True) if s]
-                        self.done(
-                            ", ".join(_plain(o) for o in chosen)
-                            if chosen
-                            else self.dim("none")
-                        )
+                        names = ", ".join(_plain(o) for o in chosen)
+                        if _fit(names, 5) != names:
+                            names = f"{len(chosen)} of {len(options)}"
+                        self.done(names if chosen else self.dim("none"))
                         return [i for i, s in enumerate(state) if s]
                 live.draw(lines())
 

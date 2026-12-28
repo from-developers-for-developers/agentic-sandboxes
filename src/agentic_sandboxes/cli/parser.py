@@ -16,8 +16,9 @@ agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
-agbox fetch [--prune]        the sandbox's branches, as agbox/<branch> here
-agbox sync [all|git|files]   your commits and sandbox.copy into the sandbox's clone
+agbox pull [git|files]       the agent's commits, as agbox/<branch> here, and its files
+                             of sandbox.copy (asks before storing them)
+agbox push [git|files]       your commits and sandbox.copy into the sandbox's clone
 agbox token [set|setup|clear] [AGENT]  the agent's token, kept on this machine
 agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
 agbox disable ssh            stop that
@@ -96,15 +97,16 @@ def build_parser() -> argparse.ArgumentParser:
         ("deny", "take these domains off the outbound list; applies at once"),
         ("domains", "the outbound list in effect for this folder"),
         (
-            "fetch",
-            "the sandbox's branches here as agbox/<branch> (an added project's "
-            "under agbox-<this folder>-<hash>/): commits only, never your "
-            "branches, tags or files",
+            "pull",
+            "from the sandbox: what the agent changed in sandbox.copy (shown, and "
+            "stored here once you agree), and its branches as agbox/<branch> "
+            "(an added project's under agbox-<this folder>-<hash>/), never your "
+            "branches or tags",
         ),
         (
-            "sync",
-            "your commits (as host/<branch>) and sandbox.copy into the sandbox's "
-            "clone now",
+            "push",
+            "into the sandbox: your commits (as host/<branch>) and sandbox.copy, "
+            "but for what the agent changed there since",
         ),
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
         (
@@ -167,7 +169,21 @@ def build_parser() -> argparse.ArgumentParser:
                 "settings: like a first start",
             )
             sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
-        if name == "fetch":
+        if name == "pull":
+            sub.add_argument(
+                "what",
+                nargs="?",
+                default="all",
+                choices=["all", "git", "files"],
+                help="git: the agent's branches; files: sandbox.copy; "
+                "all (default): both",
+            )
+            sub.add_argument(
+                "--yes",
+                "-y",
+                action="store_true",
+                help="store the files without asking (what the agent deleted stays)",
+            )
             sub.add_argument(
                 "--prune",
                 action="store_true",
@@ -187,7 +203,12 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "remove-project":
             sub.add_argument("name", help="the project's name here")
             sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
-        if name == "sync":
+        if name == "push":
+            sub.add_argument(
+                "--force",
+                action="store_true",
+                help="replace what the agent changed in sandbox.copy too",
+            )
             sub.add_argument(
                 "what",
                 nargs="?",
@@ -246,8 +267,8 @@ def build_parser() -> argparse.ArgumentParser:
             "blocked",
             "reset",
             "auth",
-            "fetch",
-            "sync",
+            "pull",
+            "push",
             "add-project",
             "remove-project",
             "projects",

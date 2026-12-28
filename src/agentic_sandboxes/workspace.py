@@ -4,13 +4,14 @@
 The folder is not mounted at all. The agent works in a clone of its
 repository kept in a Docker volume, mounted at the folder's own path. Nothing
 it writes there reaches this machine: not its files, not its git config or
-hooks. Only commits cross, as git bundles:
+hooks. Only commits cross, as git bundles (and sandbox.copy's files, out only
+as you choose: copied.py):
 
-- yours go in at every start and with `agbox sync`: a bundle of your branches
+- yours go in at every start and with `agbox push`: a bundle of your branches
   and tags, fetched into the clone as `host/<branch>`; the branch checked out
   where agbox started is the agent's too, brought up to date when it can be
   without touching the agent's work;
-- the agent's come out with `agbox fetch`: a bundle of its branches, fetched
+- the agent's come out with `agbox pull`: a bundle of its branches, fetched
   here as `refs/remotes/agbox/<branch>` (never your own branches or tags),
   every object checked by git as it arrives.
 
@@ -65,6 +66,7 @@ START = "start"
 SYNC_GIT = "sync-git"
 SYNC_FILES = "sync-files"
 EXPORT = "export"
+EXPORT_FILES = "export-files"
 
 INBOUND_BUNDLE = "host.bundle"
 # Every branch and tag of yours, "<object> <ref>" a line: the bundle holds
@@ -88,7 +90,7 @@ UNCOMMITTED_PATCH = "uncommitted.patch"
 MAX_UNCOMMITTED_BYTES = 256 * 2**20
 # Paths a single `git diff` names, at most.
 _PATHS_PER_DIFF = 500
-# What `agbox fetch` takes from the sandbox: its branches, as agbox/<branch>.
+# What `agbox pull` takes from the sandbox: its branches, as agbox/<branch>.
 SANDBOX_NAMESPACE = "agbox"
 # Big enough for any source repository; a bundle larger than this is refused
 # rather than fetched.
@@ -236,7 +238,7 @@ def make_folders(config: Config) -> None:
 
 @dataclass(frozen=True)
 class Inbound:
-    """What a start or `agbox sync` sends in."""
+    """What a start or `agbox push` sends in."""
 
     branch: str | None  # checked out where agbox started (None: detached)
     # The objects your branches and tags point at, sent: the clone has them
@@ -434,11 +436,13 @@ def checked_out(config: Config, start: Path) -> tuple[str | None, str]:
     return branch or None, head
 
 
-def prepare_inbound(clone: Clone, start: Path, git: bool, files: bool) -> Inbound:
+def prepare_inbound(
+    clone: Clone, start: Path, git: bool, files: bool, leave: Iterable[str] = ()
+) -> Inbound:
     """Write what the helper takes in: with `git`, a bundle of your branches
     and tags, the remotes, the branch checked out where agbox started and
     what you haven't committed there; with `files`, the sandbox.copy
-    entries. Returns what it wrote."""
+    entries but those of `leave`. Returns what it wrote."""
     config = clone.folder
     inbound = _fresh(clone.transfer / "in")
     _fresh(clone.transfer / "out")
@@ -470,7 +474,7 @@ def prepare_inbound(clone: Clone, start: Path, git: bool, files: bool) -> Inboun
         left_out = uncommitted(clone, start, inbound / UNCOMMITTED_PATCH)
     copied: list[str] = []
     if files:
-        copied = _copy_in(clone, inbound / COPY_DIR)
+        copied = _copy_in(clone, inbound / COPY_DIR, set(leave))
         _write(inbound / COPY_LIST, "".join(f"{entry}\n" for entry in copied))
     return Inbound(branch, sent, head, remotes, skipped, copied, left_out)
 
@@ -648,7 +652,7 @@ def uncommitted(clone: Clone, start: Path, patch: Path) -> list[str]:
         {*(f.casefold() for f in hidden_files), *replaced},
         [d.casefold() for d in (*hidden_dirs, *replaced)],
     )
-    kept = [rel for rel in candidates if not _is_covered(rel.casefold(), *covering)]
+    kept = [rel for rel in candidates if not is_covered(rel.casefold(), *covering)]
     if not kept:
         return left_out
     _diff(top, kept, patch)
@@ -776,7 +780,7 @@ def mountpoints(config: Config, found: Covered) -> list[str]:
     return sorted(p for p in found_paths if "\n" not in p)
 
 
-def _copy_in(clone: Clone, target: Path) -> list[str]:
+def _copy_in(clone: Clone, target: Path, leave: set[str]) -> list[str]:
     """Copy sandbox.copy's files and folders under `target`: regular files
     only (no links), nothing `hidden` matches, nothing `replace` shows a
     stand-in for. Only the entries are searched, never the whole folder.
@@ -792,13 +796,13 @@ def _copy_in(clone: Clone, target: Path) -> list[str]:
     found = []
     for entry in config.copy:
         source = config.root / entry
-        if not os.path.lexists(source):
+        if entry in leave or not os.path.lexists(source):
             continue
         _no_link_on_the_way(config.root, source, entry)
         files, folders = _listing(config.root, source)
         hidden_files, hidden_dirs = hidden_in(clone, files, folders)
         hiding = (set(hidden_files) | replaced, hidden_dirs)
-        if _is_covered(Path(entry).as_posix(), *hiding):
+        if is_covered(Path(entry).as_posix(), *hiding):
             raise ConfigError(
                 f"`sandbox.copy`: {entry} is hidden from the agent; show a stand-in "
                 "with `security.replace` instead"
@@ -806,13 +810,20 @@ def _copy_in(clone: Clone, target: Path) -> list[str]:
         if not source.is_dir() and not source.is_file():
             continue
         for rel in files:
-            if not _is_covered(rel, *hiding):
+            if not is_covered(rel, *hiding):
                 _copy_file(config.root / rel, target / rel)
         found.append(entry)
     return found
 
 
-def _is_covered(rel: str, files: set[str], dirs: list[str]) -> bool:
+def held(root: Path, entries: list[str]) -> set[str]:
+    """The files git holds among sandbox.copy's entries: its index's."""
+    if not entries:
+        return set()
+    return set(_listed(root, ["ls-files", "-z", "--", *entries]))
+
+
+def is_covered(rel: str, files: set[str], dirs: list[str]) -> bool:
     return rel in files or any(rel == d or rel.startswith(f"{d}/") for d in dirs)
 
 
@@ -898,7 +909,7 @@ def outbound_bundle(clone: Clone) -> Path | None:
 
 
 def drop_fetched(clone: Clone) -> list[str]:
-    """`agbox fetch --prune` when the sandbox has nothing of its own: every
+    """`agbox pull --prune` when the sandbox has nothing of its own: every
     refs/remotes/agbox/<branch> (or its added project's prefix) goes.
     Returns the branches dropped."""
     prefix = f"refs/remotes/{clone.namespace}/"
