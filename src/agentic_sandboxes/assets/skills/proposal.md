@@ -32,5 +32,6 @@ domains:    # allowed on the outbound list (subdomains included)
   those are what is needed, tell the user what to change and why instead.
 - When the file is written, say in a few lines what you proposed and tell
   the user to type `/exit`: agbox then shows the proposal on their machine,
-  asks, and on a yes applies it, rebuilds the sandbox and starts you again
-  to check the result. Nothing changes if they say no.
+  asks, and on a yes applies it, rebuilds the sandbox and goes on with
+  this conversation there, for you to check the result. Nothing changes if
+  they say no.

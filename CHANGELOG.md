@@ -15,6 +15,7 @@ what agbox does not do yet, is in
 - Changed: `sandbox.install` steps run before the agent's CLI is installed, so an upgrade doesn't repeat them; a step can no longer run the agent's CLI. Every image is rebuilt once.
 - Changed: a rebuild removes the image it replaces, unless something still uses it.
 - Added: `agbox resume` starts the agent where its last session in this folder ended (`claude --continue`).
+- Changed: after you accept what the agent proposed for its sandbox, also one left from before, the agent goes on with its last conversation, with the check as its next message, instead of starting a new one; without one to go on with, it starts a new one. After `agbox resume` it now starts again too, instead of stopping.
 
 ## 2026-12-27
 

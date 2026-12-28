@@ -495,9 +495,10 @@ agbox: apply them and rebuild the sandbox? [y/N]
 
 On a yes, agbox adds them to `agbox.yaml` itself (keeping your comments,
 each line with its reason as a comment), allows the domains, rebuilds the
-sandbox and starts the agent again to check the result; it can propose
-again what still fails, up to three rounds in one run. If the sandbox won't
-start with the change, `agbox.yaml` goes back as it was and the agent is
+sandbox and starts the agent again, going on with its last conversation, to
+check the result (in a new one if there is none to go on with); it can
+propose again what still fails, up to three rounds in one run.
+`agbox resume` does the same. If the sandbox won't start with the change, `agbox.yaml` goes back as it was and the agent is
 told so; the error stays in your terminal (it can quote files the agent may
 not see), and the agent asks you for it. On a no, nothing changes. A
 proposal holds only additions to `sandbox.install` and `sandbox.services`, a
@@ -505,7 +506,10 @@ new `sandbox.image` (an image by name, or a Dockerfile in the folder), and
 domains:
 anything else (`host_values`, `security`, `auth`, `git`, `agbox.local.yaml`)
 is refused whole, and what is already there is left out. A proposal left
-when there was no terminal is asked about at the next start.
+when there was no terminal is asked about at the next start; on a yes, that
+start goes on with the last conversation too. When you start the agent with
+arguments of your own, agbox applies the proposal but doesn't start the
+agent again.
 
 Later, whenever something the work needs is missing, type `/agbox-setup`
 (with what fails, such as `/agbox-setup php is missing`) in the agent: it
@@ -529,7 +533,8 @@ After you change `agbox.yaml` or `agbox.local.yaml` yourself, the next start
 runs the self-analysis again, told which settings changed; it then only
 reports. `agent.self_analysis: false` turns the automatic runs off. They
 never run when you start the agent with arguments of your own
-(`agbox agent -- …`) or go on with a session (`agbox resume`).
+(`agbox agent -- …`); `agbox resume` runs one only to check a proposal you
+accepted.
 
 ## agbox.local.yaml: your own settings, and this machine's
 

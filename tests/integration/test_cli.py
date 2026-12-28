@@ -33,6 +33,7 @@ def test_agbox_alone_starts_the_default_agent_with_passthrough(root: Path) -> No
     assert run.call_args_list[1].args[2] == [*CLAUDE.command, "--resume"]
     # Only the agent alone may start with the self-analysis, not your command.
     assert [call.kwargs["analyse"] for call in run.call_args_list] == [True, False]
+    assert [call.kwargs["verify"] for call in run.call_args_list] == [True, False]
 
 
 def test_resume_goes_on_with_the_last_session(root: Path) -> None:
@@ -44,6 +45,8 @@ def test_resume_goes_on_with_the_last_session(root: Path) -> None:
     assert run.call_args_list[1].args[2] == [*resumed, "--fork-session"]
     # The session is yours to go on with: no self-analysis is put into it.
     assert not any(call.kwargs.get("analyse") for call in run.call_args_list)
+    # But a proposal you accept is checked, unless the arguments are yours.
+    assert [call.kwargs["verify"] for call in run.call_args_list] == [True, False]
 
 
 def test_the_agents_exit_code_is_agboxs(root: Path) -> None:

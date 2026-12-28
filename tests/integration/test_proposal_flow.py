@@ -18,6 +18,8 @@ from agentic_sandboxes.errors import AgboxError
 from tests.helpers import project
 
 INSTALL = "install: [{command: make, why: the build uses it}]\n"
+RESUMED = [*CLAUDE.command, *CLAUDE.resume]
+VERIFIES = "/agbox-self-analysis agbox applied your proposal"
 
 
 @pytest.fixture
@@ -40,14 +42,18 @@ def terminal() -> Iterator[mock.MagicMock]:
 
 class Sessions:
     """Stands in for the agent's sessions: each writes the next proposal
-    (None: none) and records the command it was started with."""
+    (None: none) and records the command it was started with. Going on with
+    a conversation ends with the code `resumed`."""
 
-    def __init__(self, *texts: str | None) -> None:
+    def __init__(self, *texts: str | None, resumed: int = 0) -> None:
         self.texts = list(texts)
+        self.resumed = resumed
         self.commands: list[list[str]] = []
 
     def __call__(self, config: cfg.Config, compose: Path, args: list[str]) -> int:
         self.commands.append(args[3:])
+        if self.resumed and CLAUDE.resume[0] in args:
+            return self.resumed
         text = self.texts.pop(0) if self.texts else None
         if text is not None:
             folder = proposal.folder(config)
@@ -61,6 +67,9 @@ def start(
     sessions: Sessions,
     answers: list[str],
     prepare: Callable[..., Path] | None = None,
+    command: list[str] = CLAUDE.command,
+    analyse: bool = True,
+    verify: bool = True,
 ) -> int:
     with (
         mock.patch.object(sandbox, "prepare", prepare or (lambda c, a: Path("x"))),
@@ -69,7 +78,9 @@ def start(
         mock.patch.object(sandbox.workspace_cli, "after_session"),
         mock.patch("builtins.input", side_effect=answers),
     ):
-        return sandbox.run(cfg.load(root), CLAUDE, CLAUDE.command, analyse=True)
+        return sandbox.run(
+            cfg.load(root), CLAUDE, command, analyse=analyse, verify=verify
+        )
 
 
 def test_a_yes_applies_it_and_the_agent_verifies_it(
@@ -84,7 +95,8 @@ def test_a_yes_applies_it_and_the_agent_verifies_it(
     assert approval.approved_settings(config) == config.texts[cfg.CONFIG_NAME]
     first, second = sessions.commands
     assert first[-1] == selfanalysis.prompt(selfanalysis.FIRST)
-    assert second[-1].startswith("/agbox-self-analysis agbox applied your proposal")
+    assert second[:-1] == RESUMED  # in the same conversation
+    assert second[-1].startswith(VERIFIES)
     assert not proposal.pending(config)
 
 
@@ -143,3 +155,81 @@ def test_it_stops_starting_the_agent_again_after_the_rounds(
     start(root, sessions, ["y"] * sandbox.ROUNDS)
     assert len(sessions.commands) == sandbox.ROUNDS + 1
     assert proposal.pending(cfg.load(root))  # asked about at the next start
+
+
+def leave(root: Path) -> None:
+    """A proposal from a session before this run."""
+    folder = proposal.folder(cfg.load(root))
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / proposal.FILE_NAME).write_text(INSTALL)
+
+
+@pytest.mark.parametrize("command", [CLAUDE.command, RESUMED])
+def test_a_leftover_proposal_is_verified_in_the_last_conversation(
+    root: Path, terminal: None, command: list[str]
+) -> None:
+    leave(root)
+    sessions = Sessions()
+    start(root, sessions, ["y"], command=command, analyse=command != RESUMED)
+    ((*started, message),) = sessions.commands
+    assert started == RESUMED
+    assert message.startswith(VERIFIES)
+
+
+def test_a_resumed_session_goes_on_after_a_yes(root: Path, terminal: None) -> None:
+    sessions = Sessions(INSTALL, None)
+    start(root, sessions, ["y"], command=RESUMED, analyse=False)
+    first, second = sessions.commands
+    assert first == RESUMED  # no self-analysis put into your session
+    assert second[:-1] == RESUMED
+    assert second[-1].startswith(VERIFIES)
+
+
+def test_your_own_arguments_are_not_started_again(root: Path, terminal: None) -> None:
+    command = [*CLAUDE.command, "--model", "opus"]
+    sessions = Sessions(INSTALL)
+    start(root, sessions, ["y"], command=command, analyse=False, verify=False)
+    assert sessions.commands == [command]
+    assert cfg.load(root).install == ["make"]
+
+
+def test_without_the_self_analysis_it_goes_on_with_no_message(
+    root: Path, terminal: None
+) -> None:
+    settings = root / cfg.CONFIG_NAME
+    text = settings.read_text()
+    assert "self_analysis: true" in text
+    settings.write_text(text.replace("self_analysis: true", "self_analysis: false"))
+    approval.approve(cfg.load(root), pins=False)
+    sessions = Sessions(INSTALL, None)
+    start(root, sessions, ["y"])
+    assert sessions.commands == [CLAUDE.command, RESUMED]
+
+
+@pytest.mark.parametrize("starts", [True, False])
+def test_without_a_conversation_the_check_starts_a_new_one(
+    root: Path, terminal: None, starts: bool
+) -> None:
+    def prepare(config: cfg.Config, agent: object) -> Path:
+        if config.install and not starts:
+            raise AgboxError("no")
+        return Path("x")
+
+    leave(root)
+    sessions = Sessions(resumed=CLAUDE.resume_failed)
+    assert start(root, sessions, ["y"], prepare) == 0
+    first, second = sessions.commands
+    assert first[:-1] == RESUMED
+    assert second == [*CLAUDE.command, first[-1]]  # the same message, once
+    assert cfg.load(root).install == (["make"] if starts else [])
+
+
+@pytest.mark.parametrize(("code", "within"), [(130, 60), (1, 0)])
+def test_a_conversation_that_ended_badly_is_not_started_anew(
+    root: Path, terminal: None, code: int, within: int
+) -> None:
+    leave(root)
+    sessions = Sessions(resumed=code)
+    with mock.patch.object(sandbox, "RESUME_FAILS_WITHIN", within):
+        assert start(root, sessions, ["y"]) == code
+    assert len(sessions.commands) == 1
