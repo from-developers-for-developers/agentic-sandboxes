@@ -238,6 +238,48 @@ def test_the_git_token_is_offered_with_what_to_make(home: Path, tmp_path: Path) 
     assert any("repository or project access token" in line for line in written)
 
 
+def refusing_keychain(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+    assert argv[0] == "security"  # nothing else runs, `op` above all
+    return subprocess.CompletedProcess(argv, 128, "", "User canceled\n")
+
+
+def test_a_refusing_keychain_is_noted_and_no_token_asked_for(
+    home: Path, tmp_path: Path
+) -> None:
+    notes: list[str] = []
+    ui = ScriptedUI()
+    ui.note = notes.append  # type: ignore[method-assign]
+    with (
+        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch("subprocess.run", side_effect=refusing_keychain),
+        mock.patch("getpass.getpass") as asked,
+    ):
+        initialization._offer_token(ui, "claude")  # type: ignore[arg-type]
+        initialization._offer_git_token(ui, cfg.Auth("bb", "f", tmp_path))  # type: ignore[arg-type]
+    asked.assert_not_called()
+    assert len(notes) == 2 and all("Keychain" in note for note in notes)
+
+
+def test_a_refused_service_account_leaves_init_its_answers(home: Path) -> None:
+    notes: list[str] = []
+    ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", initialization.ON_THIS_MACHINE)
+    ui.note = notes.append  # type: ignore[method-assign]
+    answers = wizard.Answers(
+        agents=["claude"], git=[wizard.GitChoice(ORIGIN, token=True)]
+    )
+    with (
+        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch.object(onepassword, "_app", return_value=False),
+        mock.patch("shutil.which", return_value="/bin/op"),
+        mock.patch("subprocess.run", side_effect=refusing_keychain),
+    ):
+        initialization._set_up_git(ui, answers)  # type: ignore[arg-type]
+    assert ui.answers == []
+    assert answers.auth == {"example": {"token": "stored"}}
+    # When looking for 1Password, and when it was picked all the same.
+    assert len(notes) == 2 and all("Keychain" in note for note in notes)
+
+
 def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
     home: Path, tmp_path: Path
 ) -> None:

@@ -392,7 +392,15 @@ def _set_up_git(ui: tui.Terminal, answers: wizard.Answers) -> None:
             name = wizard.token_name(choice.remote)
             remotes.setdefault(name, []).append(choice.remote)
             answers.access[choice.remote.name] = name
-    use_1password = bool(remotes) and onepassword.available()
+    use_1password = False
+    if remotes:
+        try:
+            use_1password = onepassword.available()
+        except AgboxError as error:
+            # Nothing is written yet: your answers are not lost for it. 1Password
+            # is still offered; using it needs the entry, and says so again.
+            ui.note(f"⚠ {approval.shown(str(error))}")
+            use_1password = True
     for name, given in remotes.items():
         entry = _from_1password(ui, given) if use_1password else None
         answers.auth[name] = entry or {"token": cfg.TOKEN_STORED}
@@ -555,13 +563,23 @@ def _offer_tokens(ui: tui.Terminal, answers: wizard.Answers) -> None:
         ui.write()
 
 
+def _is_stored(ui: tui.Terminal, name: str) -> bool | None:
+    """Whether a token is stored; None when the Keychain won't say, which is
+    noted: the settings are written by then, and init goes on to finish them."""
+    try:
+        return credentials.load(name) is not None
+    except AgboxError as error:
+        ui.note(f"⚠ {approval.shown(str(error))}")
+        return None
+
+
 def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
     """The agent's token: made with its CLI on this machine when it is here,
     else in a throwaway container of agbox's own sign-in image (`agbox token
     setup`); or pasted (a token or an API key)."""
     agent = known_agent(agent_name)
     credential = agent.credential
-    if credential is None or credentials.load(agent.name) is not None:
+    if credential is None or _is_stored(ui, agent.name) is not False:
         return
     later = f"Before starting: {credential.how_to_get}."
     setup = " ".join(credential.setup)
@@ -611,7 +629,10 @@ def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth, alone: bool = False) -> 
         if shutil.which("op") is None:
             ui.note(f"Before the first start: {onepassword.SETUP}.")
         return
-    if credentials.load(entry.token_name) is not None:
+    stored = _is_stored(ui, entry.token_name)
+    if stored is None:
+        return
+    if stored:
         ui.done(f"the token of `{entry.name}` is stored already")
         return
     ui.write(f"   The token of `{entry.name}`, kept on this machine;")

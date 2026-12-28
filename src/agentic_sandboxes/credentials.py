@@ -23,6 +23,11 @@ from pathlib import Path
 from .config import app_name, config_home
 from .errors import AgboxError
 
+# `security`'s exit status for an entry that is not there: the low byte of
+# errSecItemNotFound (-25300). Any other failure says nothing about whether
+# there is one.
+NOT_FOUND = 44
+
 
 def keychain_service() -> str:
     """The Keychain entries' service: agbox's own, or a second install's."""
@@ -75,8 +80,24 @@ def store(agent: str, token: str) -> None:
     write_private(_file(agent), token + "\n")
 
 
+def _refused(action: str, agent: str, reason: str) -> AgboxError:
+    return AgboxError(
+        f"could not {action} the token `{agent}` (service `{keychain_service()}`) "
+        f"in the macOS Keychain: {reason}. Unlock the Keychain or allow access "
+        "when it asks, then try again"
+    )
+
+
+def _reason(result: subprocess.CompletedProcess[str]) -> str:
+    """Why `security` failed; never its output, which may hold the token."""
+    said = result.stderr.strip().rstrip(".")
+    return said or f"`security` failed (exit status {result.returncode})"
+
+
 def load(agent: str) -> str | None:
-    """The stored token, or None."""
+    """The stored token; None only when there is none. A Keychain that won't
+    give it is an error: taken for "none", it would have callers fall back to
+    something wider (1Password's app instead of a service account)."""
     if _keychain():
         result = subprocess.run(
             [
@@ -91,8 +112,14 @@ def load(agent: str) -> str | None:
             capture_output=True,
             text=True,
         )
-        token = result.stdout.strip() if result.returncode == 0 else ""
-        return token or None
+        if result.returncode == NOT_FOUND:
+            return None
+        if result.returncode != 0:
+            raise _refused("read", agent, _reason(result))
+        token = result.stdout.strip()
+        if not token:  # never stored so: `checked` refuses it
+            raise _refused("read", agent, "it gave an empty one")
+        return token
     path = _file(agent)
     if not path.is_file():
         return None
@@ -100,7 +127,8 @@ def load(agent: str) -> str | None:
 
 
 def clear(agent: str) -> bool:
-    """Remove the stored token; whether there was one."""
+    """Remove the stored token; whether there was one. A Keychain that won't
+    remove it is an error: the token is still there."""
     if _keychain():
         result = subprocess.run(
             [
@@ -114,6 +142,8 @@ def clear(agent: str) -> bool:
             capture_output=True,
             text=True,
         )
+        if result.returncode not in (0, NOT_FOUND):
+            raise _refused("remove", agent, _reason(result))
         return result.returncode == 0
     path = _file(agent)
     existed = path.is_file()

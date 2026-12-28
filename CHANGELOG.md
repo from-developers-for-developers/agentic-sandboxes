@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-28
 
+- Fixed: when the macOS Keychain is locked or refuses access, agbox says so instead of taking the token for not stored, and no longer reads through the 1Password app in place of your stored service account. `38d78a2`
 - Breaking: `agbox sync` is now `agbox push`, and `agbox fetch` is `agbox pull`, without the `git` and `files` arguments. The old names are gone.
 - Added: `agbox pull` also brings out what the agent changed in `sandbox.copy`'s files, which no commit holds: it lists the changes, each checked (deletions are not), and stores those you leave checked; `d` shows a file's differences. A file you changed too is kept, with the agent's saved next to it as `NAME.agbox`. This is the one way besides git that something the agent wrote reaches your folder, and only when you say so.
 - Changed: a start and `agbox push` no longer replace a `sandbox.copy` entry the agent changed: they say so and leave it until `agbox pull`, or `agbox push --force`.

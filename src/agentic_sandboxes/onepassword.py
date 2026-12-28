@@ -53,7 +53,8 @@ _read: dict[str, str] = {}
 
 def available() -> bool:
     """Whether you use 1Password here: its app is installed, or `op` has an
-    account to read with. Asks 1Password for no secret."""
+    account to read with. Asks 1Password for no secret. An AgboxError when
+    the Keychain won't say whether a service account is stored."""
     if _app() or credentials.load(SERVICE_ACCOUNT) is not None:
         return True
     op = shutil.which("op")

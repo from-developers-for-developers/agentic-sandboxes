@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import stat
 import subprocess
+from collections.abc import Callable
 from unittest import mock
 
 import pytest
@@ -69,6 +70,56 @@ def test_a_keychain_refusal_is_reported() -> None:
         pytest.raises(AgboxError, match="User canceled"),
     ):
         credentials.store("claude", "sk-ant-oat01-abc")
+
+
+# `security`'s exit status is the low byte of the Keychain's OSStatus.
+NOT_FOUND = 44  # errSecItemNotFound, -25300
+REFUSALS = [
+    (36, "User interaction is not allowed."),  # locked, with no one to ask
+    (51, "The user name or passphrase you entered is not correct."),
+    (128, "User canceled the operation."),  # its dialog closed
+]
+
+
+def _security(code: int, stderr: str) -> mock.MagicMock:
+    return mock.MagicMock(
+        return_value=subprocess.CompletedProcess([], code, "made-up-secret\n", stderr)
+    )
+
+
+def test_an_entry_the_keychain_has_not_is_none() -> None:
+    with (
+        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch("subprocess.run", _security(NOT_FOUND, "could not be found")),
+    ):
+        assert credentials.load("claude") is None
+        assert credentials.clear("claude") is False
+
+
+@pytest.mark.parametrize(("code", "reason"), REFUSALS)
+@pytest.mark.parametrize("action", [credentials.load, credentials.clear])
+def test_a_refused_entry_is_not_a_missing_one(
+    action: Callable[[str], object], code: int, reason: str
+) -> None:
+    with (
+        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch("subprocess.run", _security(code, reason)),
+        pytest.raises(AgboxError, match="Keychain") as stopped,
+    ):
+        action("claude")
+    message = str(stopped.value)
+    assert "claude" in message and "try again" in message
+    assert "made-up-secret" not in message
+
+
+def test_an_empty_answer_of_the_keychain_is_not_a_missing_entry() -> None:
+    answer = subprocess.CompletedProcess([], 0, "\n", "")
+    with (
+        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch("subprocess.run", return_value=answer),
+        pytest.raises(AgboxError, match="Keychain"),
+    ):
+        credentials.load("claude")
 
 
 @pytest.mark.usefixtures("no_keychain")
