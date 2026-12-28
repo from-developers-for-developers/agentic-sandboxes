@@ -15,6 +15,7 @@ CLAUDE = Agent(
         "rm -rf /root/.local/bin/claude /root/.local/share/claude",
     ],
     command=["claude"],
+    resume=["--continue"],
     env={
         # Keeps the login, settings, plugins and history in one persisted folder.
         "CLAUDE_CONFIG_DIR": "/home/agent/.claude",

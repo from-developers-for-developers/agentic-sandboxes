@@ -514,7 +514,7 @@ After you change `agbox.yaml` or `agbox.local.yaml` yourself, the next start
 runs the self-analysis again, told which settings changed; it then only
 reports. `agent.self_analysis: false` turns the automatic runs off. They
 never run when you start the agent with arguments of your own
-(`agbox agent -- …`).
+(`agbox agent -- …`) or go on with a session (`agbox resume`).
 
 ## agbox.local.yaml: your own settings, and this machine's
 

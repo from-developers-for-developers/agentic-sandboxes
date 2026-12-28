@@ -97,6 +97,7 @@ holds, and list the secrets still readable in it (by place, never value).
 | Command | What it does |
 | --- | --- |
 | `agbox` | Start the agent here (sets the folder up the first time). |
+| `agbox resume` | Start the agent where its last session here ended. For an older one: `agbox agent -- --resume`, which lists them. |
 | `agbox allow DOMAIN` | Let the sandbox reach a domain; applies at once. `agbox blocked` lists what was refused. |
 | `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). |
 | `agbox auth set NAME` | Store a git token on this machine (also asked for at the first start). |

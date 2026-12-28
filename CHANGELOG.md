@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-28
+
+- Added: `agbox resume` starts the agent where its last session in this folder ended (`claude --continue`).
+
 ## 2026-12-27
 
 - Changed: `agbox init` asks only about secret-looking files git holds, since the sandbox gets no others; the default patterns, and those of such files outside git, are still hidden, without a question.

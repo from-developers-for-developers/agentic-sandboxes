@@ -33,8 +33,8 @@ def main(argv: list[str] | None = None) -> int:
         os.environ[progress.VARIABLE] = "1"
     if not args.command:  # `agbox` alone: start the agent
         args.command, args.agent = "agent", None
-    if passthrough and args.command != "agent":
-        parser.error("arguments after -- are only for `agbox agent`")
+    if passthrough and args.command not in ("agent", "resume"):
+        parser.error("arguments after -- are only for `agbox agent` and `agbox resume`")
 
     start = Path(args.directory) if args.directory else Path.cwd()
     if not start.is_dir():
@@ -121,6 +121,10 @@ def main(argv: list[str] | None = None) -> int:
             return sandbox.bash(config, agent, new=args.new)
         if args.command == "stop":
             return ssh.stop(config)
+        if args.command == "resume":
+            return sandbox.run(
+                config, agent, agent.command + agent.resume + passthrough
+            )
         return sandbox.run(
             config, agent, agent.command + passthrough, analyse=not passthrough
         )

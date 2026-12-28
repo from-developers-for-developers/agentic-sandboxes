@@ -35,6 +35,17 @@ def test_agbox_alone_starts_the_default_agent_with_passthrough(root: Path) -> No
     assert [call.kwargs["analyse"] for call in run.call_args_list] == [True, False]
 
 
+def test_resume_goes_on_with_the_last_session(root: Path) -> None:
+    with mock.patch.object(sandbox, "run", return_value=3) as run:
+        assert agbox(root, "resume") == 3
+        assert agbox(root, "resume", "claude", "--", "--fork-session") == 3
+    resumed = [*CLAUDE.command, "--continue"]
+    assert run.call_args_list[0].args[1:] == (CLAUDE, resumed)
+    assert run.call_args_list[1].args[2] == [*resumed, "--fork-session"]
+    # The session is yours to go on with: no self-analysis is put into it.
+    assert not any(call.kwargs.get("analyse") for call in run.call_args_list)
+
+
 def test_the_agents_exit_code_is_agboxs(root: Path) -> None:
     with mock.patch.object(sandbox, "run", return_value=3):
         assert agbox(root) == 3

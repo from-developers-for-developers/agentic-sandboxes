@@ -7,6 +7,7 @@ agbox init [AGENT] [--yes]   set up a sandbox here (asks; --yes: defaults)
 agbox init --global          your default sandbox, for folders without their own
 agbox install [AGENT]        build the sandbox image
 agbox agent [AGENT] [-- …]   start the agent in its sandbox
+agbox resume [AGENT] [-- …]  the same, going on with its last session here
 agbox bash [AGENT] [--new]   a shell in the running sandbox, or a new one
 agbox approve                accept changed sandbox settings
 agbox allow DOMAIN… [--global]  let strict sandboxes reach it (applies at once)
@@ -70,6 +71,11 @@ def build_parser() -> argparse.ArgumentParser:
         ("init", "create agbox.yaml and the sandbox files in this folder"),
         ("install", "build (or rebuild) the sandbox image"),
         ("agent", "start the agent in its sandbox; arguments after -- go to the agent"),
+        (
+            "resume",
+            "start the agent where its last session in this folder ended; "
+            "arguments after -- go to the agent",
+        ),
         (
             "bash",
             "a shell in the agent's running sandbox, or in a new one if none runs "

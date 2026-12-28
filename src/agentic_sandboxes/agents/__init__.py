@@ -75,6 +75,9 @@ class Agent:
     title: str
     install: list[str]  # shell commands, run as root while building the image
     command: list[str]
+    # Added to `command` to go on with this folder's last session
+    # (`agbox resume`).
+    resume: list[str]
     env: dict[str, str] = field(default_factory=dict)
     # Relative to /home/agent; kept between sessions.
     home_dirs: list[str] = field(default_factory=list)
