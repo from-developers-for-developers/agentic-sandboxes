@@ -1,9 +1,7 @@
-# agbox: what the agent's sandbox gets. Only this folder is mounted into it.
-# Shared: commit it. Your own settings (agent.login, auth, git) and plain
-# Docker Compose additions (under `compose:`, e.g. a higher mem_limit) go in
-# agbox.local.yaml, kept out of git. Compose settings there that take a
-# protection away (privileged, cap_add, the Docker socket, …) are named when
-# you approve them.
+# agbox: what the agent's sandbox gets: its own clone of this folder.
+# Shared: commit it. Your own settings and this machine's (agent.mcp,
+# agent.env, sandbox.memory, sandbox.mounts, auth, git) go in
+# agbox.local.yaml, kept out of git.
 # Every change to these files is shown to you before the next start.
 
 agent:
@@ -19,7 +17,9 @@ agent:
   #       model: opus
   #       permissions:
   #         deny: ["Bash(git push:*)"]   # never push
-  settings: {}
+  settings:
+    claude:
+      model: opus
 
   # At the first start the agent checks the sandbox has what this project
   # needs and proposes what to add (tools, image, services, domains): agbox
@@ -29,7 +29,11 @@ agent:
   self_analysis: true
 
 sandbox:
-  workspace: isolated
+  # Files and folders git doesn't hold, copied into the clone at each start and
+  # by `agbox push`; `agbox pull` offers what the agent changed there.
+  copy:
+    - ww
+    - documentation/plans
 
   # Base image. Empty: a small Debian image with the agent's CLI. Or:
   #   image: python:3.12-slim          an image by name (Debian/Ubuntu or Alpine)
@@ -58,9 +62,6 @@ sandbox:
   # can use: it should hold nothing hidden from the agent.
   services: []
 
-  # Or join a whole Docker network (all its containers).
-  network:
-
 security:
   # Where the sandbox may connect on the internet:
   #   strict: only the domains on your outbound list (Claude, git hosts,
@@ -69,10 +70,6 @@ security:
   #     `agbox domains`, `agbox blocked`.
   #   open: the whole internet.
   outbound: strict
-
-  # Let the sandbox reach this machine (host.docker.internal, published
-  # ports) and the local network.
-  host_access: false
 
   # Hidden from the agent: matching files and folders look empty. Without "/"
   # a pattern matches at any depth; with "/" from this folder; a trailing "/"
