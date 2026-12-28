@@ -66,8 +66,9 @@ same, paste `user:token`.
 - **`token: stored`** a token kept in the macOS Keychain (elsewhere
   `~/.config/agbox`), asked for at the first start in a terminal, or set with
   `agbox auth set NAME` (the token, after a user name where the host needs
-  one). A token is kept per folder (`auth:` in your global
-  settings: one for all folders).
+  one). A token is kept per folder (`auth:` in your global settings: one for
+  all folders). When the Keychain is locked or refuses access, agbox says so,
+  rather than going on as if no token were stored.
 - **`token: "op://vault/item/field"`** a token read from 1Password at each
   start instead (a secret reference, as `op read` takes it), so it is kept in
   1Password alone and changed there. The field holds `user:token`, or the
@@ -107,7 +108,9 @@ same, paste `user:token`.
   agbox then gives the account's token to each `op` it runs, in that
   process's environment alone (not to the sandbox, not to your shell), with
   the 1Password app turned off for it: it never asks you to approve, and an
-  item outside the account's vaults stops the start instead.
+  item outside the account's vaults stops the start instead. So does a
+  Keychain that is locked or won't give the account's token: agbox doesn't
+  read through the app in its place.
 
   Either way, a start reads all the references it takes with one
   `op inject`, so `op` signs in to 1Password (or asks the app) once, not

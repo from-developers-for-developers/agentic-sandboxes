@@ -8,7 +8,7 @@ import io
 import json
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -167,6 +167,37 @@ def test_a_service_account_reads_instead_of_the_app(tmp_path: Path) -> None:
     assert environment["OP_SERVICE_ACCOUNT_TOKEN"] == ACCOUNT
     # Never the app's approval of the whole account in its place.
     assert environment["OP_BIOMETRIC_UNLOCK_ENABLED"] == "false"
+
+
+@pytest.mark.parametrize(
+    "action",
+    [
+        lambda: onepassword.read("op://V/A/x"),
+        lambda: onepassword.read_all(["op://V/A/x", "op://V/B/x"]),
+        lambda: onepassword.items("Dev"),
+        lambda: onepassword.create("Dev", "agbox", "made-up-secret"),
+    ],
+    ids=["read", "read_all", "items", "create"],
+)
+def test_a_refused_service_account_never_falls_back_to_the_app(
+    action: Callable[[], object],
+) -> None:
+    ran: list[str] = []
+
+    def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        ran.append(argv[0])
+        if argv[0] == "security":
+            return subprocess.CompletedProcess(argv, 128, "", "User canceled\n")
+        return subprocess.CompletedProcess(argv, 0, "[]", "")
+
+    with (
+        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch("shutil.which", return_value="/usr/local/bin/op"),
+        mock.patch("subprocess.run", side_effect=run),
+        pytest.raises(AgboxError, match="Keychain"),
+    ):
+        action()
+    assert ran == ["security"]  # no `op`: the app would open your whole account
 
 
 def test_without_a_service_account_op_gets_agbox_s_environment(

@@ -16,6 +16,7 @@ what agbox does not do yet, is in
 - Changed: a rebuild removes the image it replaces, unless something still uses it.
 - Added: `agbox resume` starts the agent where its last session in this folder ended (`claude --continue`).
 - Changed: after you accept what the agent proposed for its sandbox, also one left from before, the agent goes on with its last conversation, with the check as its next message, instead of starting a new one; without one to go on with, it starts a new one. After `agbox resume` it now starts again too, instead of stopping.
+- Fixed: a macOS Keychain that is locked or refuses access is no longer taken for one without the token. With a 1Password service account stored, agbox went on through the 1Password app, whose approval covers your whole account; now it stops, names the entry and says to unlock the Keychain or allow access. `agbox token clear` and `agbox auth clear` no longer say that no token was stored when the Keychain refused to remove it, and `agbox init` notes the refusal and goes on, without asking for that token.
 
 ## 2026-12-27
 
