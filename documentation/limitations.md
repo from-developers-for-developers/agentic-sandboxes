@@ -10,9 +10,16 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   using a hosted model at all; agbox only decides what it can read.
 - **What the agent sees can leave through what it may reach.** The outbound
   list narrows that to known services (with `security.outbound: open`, to anywhere).
-  An allowed domain is still a way out: with GitHub allowed, an agent with
-  credentials could push code there, and those may be someone else's (a
-  token planted in a page or file it reads). Keep only what you could afford
+  An allowed domain is still a way out, the ones allowed by default included:
+  the list limits where connections go, not what they carry. It doesn't take
+  a credential of yours: a page or file the agent reads can plant someone
+  else's token or API key, with which it could push code to their repository
+  on `github.com`, `gitlab.com` or `bitbucket.org`, publish it on `npmjs.org`,
+  or send it to their account at `anthropic.com`. agbox's token ports drop
+  the credentials the agent sends, but a connection of its own through the
+  proxy is encrypted, and nothing in it is seen or dropped.
+  `agbox egress-log` shows how much went where, afterwards: it can give a leak
+  away, not stop one. Keep only what you could afford
   to lose inside: hide secrets, give it a repository-scoped key, and don't
   sign it in to services it doesn't need.
 - **The proxy checks the name a TLS connection asks for, not what is sent in
@@ -146,6 +153,16 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   final URL. A call under way when the sandbox stops, and what a server sends
   on its own stream (`GET`), are not logged or by size alone. An agent can
   fill a session's log (64 MiB), which its last line then says.
+- **The egress log counts bytes, and only the proxy's.** It exists with
+  `security.outbound: strict` alone, and holds each connection's destination
+  and size, never what was sent: a small leak looks like any other request,
+  and one to the agent's own API like its ordinary work. What doesn't go
+  through the proxy's connections is not in it: a service of
+  `sandbox.services` or a port of `security.host_ports` reached directly, and
+  DNS lookups. What a connection sends in the seconds before
+  the sandbox stops may be missing from its count. An agent can fill a
+  session's log (64 MiB) with connections, which `agbox egress-log` then says,
+  and enough large logs push out older ones.
 - **Masking in a `full` MCP log is best effort.** It goes by names and known
   formats: a secret in plain words, or personal data, stays. The log is a
   second copy of what the agent exchanged: use `short` unless you need the

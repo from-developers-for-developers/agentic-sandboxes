@@ -1,30 +1,22 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The log of the agent's MCP calls on this machine (security.mcp_log): which
-servers it covers, what the sandbox's proxy needs to write it, and reading it.
-
-Each start gets a file of its own, made by the entrypoint as root in a folder
-only root may enter in the sandbox, and appended to by the proxy
-(sandbox_mcplog.py). The folder is beside agbox's state for the project, not
-in it: `agbox reset` leaves the log, `agbox reset --all` removes it.
+servers it covers, what the sandbox's proxy needs to write it
+(sandbox_mcplog.py), and reading it. How it is kept: sessionlogs.py.
 """
 
 from __future__ import annotations
 
 import json
-import os
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from .config import MCP_LOG_OFF, Config, ConfigError, cache_dir, mcp_token_host
+from . import sessionlogs
+from .config import MCP_LOG_OFF, Config, cache_dir, mcp_token_host
 from .sandbox_mcplog import is_sensitive
+from .sessionlogs import KEPT_BYTES, KEPT_DAYS
 
-# How long a session's log is kept, and how much one folder's logs may take:
-# a start removes the oldest past either.
-KEPT_DAYS = 30
-KEPT_BYTES = 256 * 1024 * 1024
 # A header's or a variable's value is masked wherever it appears when it is
 # this long: a shorter one (`true`, `info`) would mask ordinary words, unless
 # its name says it is a secret.
@@ -108,49 +100,18 @@ def setup(config: Config, agent: str) -> str:
 
 
 def prepare(config: Config) -> None:
-    """The log's folder, made before Docker would, without what is too old or
-    too much."""
-    path = folder(config)
-    if path.is_symlink():
-        raise ConfigError(f"{path} is a symbolic link; remove it and start again")
-    path.mkdir(mode=0o700, parents=True, exist_ok=True)
-    path.chmod(0o700)
-    kept = 0
-    oldest = time.time() - KEPT_DAYS * 24 * 3600
-    for file in reversed(files(config)):
-        info = file.stat()
-        kept += info.st_size
-        if info.st_mtime < oldest or kept > KEPT_BYTES:
-            file.unlink(missing_ok=True)
+    sessionlogs.prepare(folder(config), KEPT_DAYS, KEPT_BYTES)
 
 
 def files(config: Config) -> list[Path]:
-    """Every session's log, the oldest first (they are named by their start)."""
-    path = folder(config)
-    if path.is_symlink() or not path.is_dir():
-        return []
-    return sorted(f for f in path.iterdir() if f.is_file() and not f.is_symlink())
+    return sessionlogs.files(folder(config))
 
 
 def entries(config: Config) -> Iterator[dict[str, Any]]:
-    """The entries logged, the oldest session first; a line cut short is
-    passed over."""
+    """The entries logged, the oldest session first."""
     for file in files(config):
-        descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(descriptor, encoding="utf-8", errors="replace") as lines:
-            for line in lines:
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(entry, dict):
-                    yield entry
+        yield from sessionlogs.entries(file)
 
 
 def clear(config: Config) -> int:
-    """Remove the logs; how many there were. A running session's goes too:
-    what it logs from then on is lost."""
-    found = files(config)
-    for file in found:
-        file.unlink(missing_ok=True)
-    return len(found)
+    return sessionlogs.clear(folder(config))

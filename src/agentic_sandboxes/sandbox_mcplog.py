@@ -390,13 +390,13 @@ class Call:
         return dict(entry, note="; ".join(notes)) if notes else entry
 
 
-class Log:
-    """The session's log file, opened by the entrypoint and appended to."""
+class LogFile:
+    """A session's log file, opened by the entrypoint and appended to, a JSON
+    object a line, up to LOG_LIMIT. Also the proxy's log of what is sent out
+    (sandbox_proxy.Egress)."""
 
-    def __init__(self, descriptor: int, level: str, scrubber: Scrubber) -> None:
+    def __init__(self, descriptor: int) -> None:
         self.descriptor = descriptor
-        self.level = level
-        self.scrubber = scrubber
         self.lock = threading.Lock()
         self.written = 0
         # Entries that could not be written: the next that can says how many.
@@ -404,29 +404,25 @@ class Log:
         self.cut_short = False
         self.full = False
 
-    def call(self, server: str, http: str) -> Call:
-        return Call(self, server, http)
+    def trimmed(self, entry: dict) -> dict:
+        """The entry as written, once the log has grown."""
+        return entry
 
     def write(self, entries: list) -> None:
-        """Append the entries; one that can't be is counted, and the calls go
-        on."""
+        """Append the entries; one that can't be is counted, and what is
+        logged goes on."""
         with self.lock:
             for entry in entries:
                 if self.full:
                     return
-                if self.written > CONTENTS_UNTIL and (
-                    entry.pop("arguments", None) is not None
-                    or entry.pop("result", None) is not None
-                ):
-                    entry.pop("result", None)
-                    entry["contents"] = "left out: this session's log is large"
+                entry = self.trimmed(entry)
                 if self.missed:
                     entry["missed"] = self.missed
                 if self.written > LOG_LIMIT:
                     self.full = True
                     entry = {
                         "time": entry["time"],
-                        "note": "the log is full: no later call of this session "
+                        "note": "the log is full: nothing later in this session "
                         "is logged",
                     }
                 self._append(entry)
@@ -446,6 +442,27 @@ class Log:
             self.cut_short = False
             self.missed = 0
         self.written += done
+
+
+class Log(LogFile):
+    """The session's log of MCP calls."""
+
+    def __init__(self, descriptor: int, level: str, scrubber: Scrubber) -> None:
+        super().__init__(descriptor)
+        self.level = level
+        self.scrubber = scrubber
+
+    def call(self, server: str, http: str) -> Call:
+        return Call(self, server, http)
+
+    def trimmed(self, entry: dict) -> dict:
+        if self.written > CONTENTS_UNTIL and (
+            entry.pop("arguments", None) is not None
+            or entry.pop("result", None) is not None
+        ):
+            entry.pop("result", None)
+            entry["contents"] = "left out: this session's log is large"
+        return entry
 
 
 # What takes a copy of the bytes that pass: Call.request, Call.response.

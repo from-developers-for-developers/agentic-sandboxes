@@ -282,7 +282,8 @@ security:
   #   strict: only the domains on your outbound list (Claude, git hosts,
   #     package registries to start with), kept on this machine where neither
   #     the agent nor a commit can widen it: `agbox allow DOMAIN`,
-  #     `agbox domains`, `agbox blocked`.
+  #     `agbox domains`, `agbox blocked`. A listed domain can receive anything
+  #     the agent can read; `agbox egress-log` shows how much went where.
   #   open: the whole internet.
   outbound: {outbound}
 

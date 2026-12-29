@@ -17,7 +17,17 @@ from .. import (
 )
 from .. import config as cfg
 from ..errors import AgboxError
-from . import auth, domains, initialization, mcplog, sandbox, ssh, sshconnect, token
+from . import (
+    auth,
+    domains,
+    egresslog,
+    initialization,
+    mcplog,
+    sandbox,
+    ssh,
+    sshconnect,
+    token,
+)
 from . import projects as projects_cli
 from . import workspace as workspace_cli
 from .parser import build_parser, split_passthrough
@@ -98,6 +108,10 @@ def main(argv: list[str] | None = None) -> int:
             return domains.show(config)
         if args.command == "blocked":
             return domains.blocked(config)
+        if args.command == "egress-log":
+            if args.clear:
+                return egresslog.clear(config)
+            return egresslog.show(config, args.last, args.json)
         if args.command == "mcp-log":
             if args.clear:
                 return mcplog.clear(config)

@@ -38,6 +38,9 @@ only. With security.mcp_log it takes the calls of every remote MCP server it
 can stand in for, with a token or not, as /NAME/PATH, and logs them (see
 sandbox_mcplog.py).
 
+In a strict sandbox it logs every connection it makes, on all of its ports:
+where to and how many bytes each way, never what they were (see Egress).
+
   agbox-proxy serve               run the proxy (as its own user, from the entrypoint)
   agbox-proxy wait                return once the proxy accepts connections
   agbox-proxy connect HOST PORT   tunnel stdin/stdout through it (ssh ProxyCommand)
@@ -60,6 +63,7 @@ import threading
 import time
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Union
 from urllib.parse import unquote
 
 try:
@@ -119,6 +123,10 @@ API_TOKENS = "/run/agbox-proxy/api"
 # to mask (mcplog.setup), and the log, opened by the entrypoint as root.
 MCP_LOG_SETUP = "/run/agbox-proxy/mcp-log.json"
 MCP_LOG_DESCRIPTOR = 3
+# Strict outbound: the log of the connections made, opened by the entrypoint
+# as root, and how often the counts of those still open are written.
+EGRESS_LOG_DESCRIPTOR = 4
+EGRESS_INTERVAL = 5
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
 DNS_TIMEOUT = 5
@@ -246,9 +254,126 @@ def split_host_port(text: str, default: int) -> tuple[str, int]:
         return host, -1
 
 
+def _now() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+class Egress:
+    """The log of the connections the proxy makes: where to, through which of
+    its ports, and the bytes sent and received; never a path, a header or
+    what was sent.
+
+    A connection gets a line when it opens, one every EGRESS_INTERVAL while
+    its counts change, and one when it closes, each with its totals so far
+    under the same `id`: one held open until the sandbox is killed is logged
+    too, but for its last seconds."""
+
+    def __init__(self, log: mcplog.LogFile) -> None:
+        self.log = log
+        self.lock = threading.Lock()
+        self.last_id = 0
+        self.open: dict[int, Counted] = {}
+
+    def opened(
+        self, upstream: socket.socket, host: str, port: int, via: str
+    ) -> Counted:
+        with self.lock:
+            self.last_id += 1
+            connection = Counted(self, upstream, self.last_id, host, port, via)
+            self.open[connection.id] = connection
+            self.log.write([connection.entry("open")])
+        return connection
+
+    def closed(self, connection: Counted) -> None:
+        with self.lock:
+            if self.open.pop(connection.id, None) is not None:
+                self.log.write([connection.entry("closed")])
+
+    def update(self) -> None:
+        """Write the counts that changed since they were last written."""
+        with self.lock:
+            self.log.write([c.entry("open") for c in self.open.values() if c.changed()])
+
+    def keep_updating(self) -> None:
+        while True:
+            time.sleep(EGRESS_INTERVAL)
+            self.update()
+
+
+class Counted:
+    """A connection to a server, counting what passes. Bytes are counted
+    before they are sent, so none leaves uncounted."""
+
+    def __init__(
+        self,
+        egress: Egress,
+        sock: socket.socket,
+        number: int,
+        host: str,
+        port: int,
+        via: str,
+    ) -> None:
+        self.egress = egress
+        self.sock = sock
+        self.id = number
+        self.host = host
+        self.port = port
+        self.via = via
+        self.sent = 0
+        self.received = 0
+        self.written = (0, 0)
+
+    def entry(self, state: str) -> dict:
+        self.written = (self.sent, self.received)
+        return {
+            "time": _now(),
+            "id": self.id,
+            "host": self.host,
+            "port": self.port,
+            "via": self.via,
+            "sent": self.written[0],
+            "received": self.written[1],
+            "state": state,
+        }
+
+    def changed(self) -> bool:
+        return self.written != (self.sent, self.received)
+
+    def sendall(self, data: bytes) -> None:
+        self.sent += len(data)
+        self.sock.sendall(data)
+
+    def recv(self, size: int) -> bytes:
+        data = self.sock.recv(size)
+        self.received += len(data)
+        return data
+
+    def settimeout(self, seconds: float | None) -> None:
+        self.sock.settimeout(seconds)
+
+    def fileno(self) -> int:
+        return self.sock.fileno()
+
+    def close(self) -> None:
+        self.sock.close()
+        self.egress.closed(self)
+
+
+# A connection to a server, counted or (outbound: open) not.
+Upstream = Union[socket.socket, Counted]
+
+
 class Handler(socketserver.BaseRequestHandler):
     rules: Rules  # set by serve()
+    egress = None  # type: Egress | None  # set by serve(), for every port
     log_lock = threading.Lock()
+
+    def counted(
+        self, upstream: socket.socket, host: str, port: int, via: str
+    ) -> Upstream:
+        if self.egress is None:
+            return upstream
+        return self.egress.opened(upstream, host.lower().rstrip("."), port, via)
 
     def handle(self) -> None:
         client = self.request
@@ -339,10 +464,11 @@ class Handler(socketserver.BaseRequestHandler):
                 )
             return
         try:
-            upstream = socket.create_connection((address, port), timeout=15)
+            made = socket.create_connection((address, port), timeout=15)
         except OSError as error:
             self.reply(502, f"could not connect to {host}:{port} ({error})")
             return
+        upstream = self.counted(made, host, port, "tunnel" if tunnel else "http")
         client.settimeout(None)
         upstream.settimeout(None)
         try:
@@ -536,7 +662,7 @@ def _authority(text: str, default: int) -> tuple[str, int]:
 
 def forward_body(
     client: socket.socket,
-    upstream: socket.socket,
+    upstream: Upstream,
     start: bytes,
     length: int,
     tap: mcplog.Tap | None = None,
@@ -559,7 +685,7 @@ def forward_body(
 
 
 def relay_response(
-    upstream: socket.socket, client: socket.socket, call: mcplog.Call | None = None
+    upstream: Upstream, client: socket.socket, call: mcplog.Call | None = None
 ) -> None:
     """Pass the response on, saying the connection closes after it, then close
     both: the client cannot send a second, unchecked request. `call`: what
@@ -600,10 +726,11 @@ def relay_response(
         upstream.close()
 
 
-def splice(a: socket.socket, b: socket.socket) -> None:
+def splice(a: socket.socket, b: Upstream) -> None:
+    both: list[Upstream] = [a, b]
     try:
         while True:
-            ready, _, _ = select.select([a, b], [], [], IDLE_LIMIT)
+            ready, _, _ = select.select(both, [], [], IDLE_LIMIT)
             if not ready:
                 return
             for sock in ready:
@@ -759,6 +886,7 @@ class TokenHandler(Handler):
     # reachable (a denied one stays denied).
     strict = False
     port_name = "agbox's credential port"
+    via = "agent API"  # as the egress log names the port
     # What may go through at all; `route` may narrow it. Never TRACE, which
     # would echo the token back, nor CONNECT or OPTIONS.
     methods = ("GET", "POST")  # type: tuple[str, ...]
@@ -857,10 +985,11 @@ class TokenHandler(Handler):
         client = self.request
         tap = None if call is None else call.request
         try:
-            upstream = self.open_upstream(host)
+            made = self.open_upstream(host)
         except (OSError, ssl.SSLError) as error:
             self.reply(502, f"could not connect to {host} ({error})")
             return
+        upstream = self.counted(made, host, HTTPS_PORT, self.via)
         client.settimeout(None)
         try:
             upstream.sendall(head.encode("latin-1"))
@@ -928,6 +1057,7 @@ class GitHandler(TokenHandler):
     included, are rewritten to it in the sandbox's git config."""
 
     port_name = "agbox's git port"
+    via = "git"
     repos = ()  # type: tuple[tuple[str, str], ...]
     tokens = {}  # type: dict[tuple[str, str], str]  # entry -> "Basic …"
 
@@ -978,6 +1108,7 @@ class ApiHandler(TokenHandler):
     server's host, with its token if `auth:` gives it one."""
 
     port_name = "agbox's API port"
+    via = "MCP"
     methods = ("GET", "POST", "DELETE")  # MCP's HTTP calls (config.MCP_METHODS)
     # host -> (Authorization value, the methods it may use)
     apis = {}  # type: dict[str, tuple[str, tuple[str, ...]]]
@@ -1106,7 +1237,7 @@ class _Reader:
 
 def forward_chunked(
     client: socket.socket,
-    upstream: socket.socket,
+    upstream: Upstream,
     start: bytes,
     tap: mcplog.Tap | None = None,
 ) -> None:
@@ -1152,6 +1283,10 @@ def serve() -> None:
         os.environ.get("AGBOX_LOCAL_NETS", "").split(),
         os.environ.get("AGBOX_BLOCKED_IPS", "").split(),
     )
+    if os.environ.get("AGBOX_OUTBOUND") == "strict":
+        # On the class every port's handler shares.
+        Handler.egress = egress_log()
+        threading.Thread(target=Handler.egress.keep_updating, daemon=True).start()
     dns = Dns(upstream_dns(), bool(os.environ.get("AGBOX_HOST_PORTS", "").split()))
     DnsUdpHandler.dns = DnsTcpHandler.dns = dns
     servers: list[socketserver.BaseServer] = [
@@ -1195,6 +1330,16 @@ def serve() -> None:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     with Server(LISTEN, Handler) as server:
         server.serve_forever()
+
+
+def egress_log() -> Egress:
+    """The log on the file the entrypoint opened; without it the proxy stops,
+    and with it the sandbox."""
+    try:
+        os.fstat(EGRESS_LOG_DESCRIPTOR)
+    except OSError:
+        sys.exit("agbox: the egress log could not be set up")
+    return Egress(mcplog.LogFile(EGRESS_LOG_DESCRIPTOR))
 
 
 def git_repos() -> list[tuple[str, str]]:

@@ -61,6 +61,9 @@ def isolated_agbox_home(tmp_path: Path) -> Iterator[Path]:
     with patch.dict(os.environ, environment):
         os.environ.pop("NO_COLOR", None)
         os.environ.pop("AGBOX_INSTANCE", None)  # the plain agbox, unless a test says
+        # Set where the tests run in a strict sandbox: the proxy's serve() would
+        # take descriptor 4, here pytest-xdist's own pipe, for its egress log.
+        os.environ.pop("AGBOX_OUTBOUND", None)
         yield tmp_path
 
 

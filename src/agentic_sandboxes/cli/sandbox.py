@@ -18,6 +18,7 @@ from .. import (
     buildguard,
     credentials,
     docker,
+    egress,
     generate,
     gitrepos,
     mcplog,
@@ -612,6 +613,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             f"the agents' homes, with their settings and history: {', '.join(volumes)}",
             f"the approved settings ({approval.store(config)}): asked again",
             f"the log of its MCP calls, if any ({mcplog.folder(config)})",
+            f"the log of its connections, if any ({egress.folder(config)})",
             f"the sandbox's own clone(s) ({', '.join(clones)}), with their "
             "uncommitted work and the branches neither fetched nor pushed, and "
             f"its ww state ({workspace.folder(config)})",
@@ -655,6 +657,7 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         shutil.rmtree(approval.store(config), ignore_errors=True)
         shutil.rmtree(workspace.folder(config), ignore_errors=True)
         shutil.rmtree(mcplog.folder(config), ignore_errors=True)
+        shutil.rmtree(egress.folder(config), ignore_errors=True)
         approval.forget_remotes(config)
     for line in failed:
         print(f"agbox: could not remove {line}", file=sys.stderr)

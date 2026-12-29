@@ -100,13 +100,14 @@ holds, and list the secrets still readable in it (by place, never value).
 | `agbox resume` | Start the agent where its last session here ended. For an older one: `agbox agent -- --resume`, which lists them. |
 | `agbox upgrade` | Get the agent's latest version into this folder's image now. A start does it by itself, checking once a day, unless `agent.upgrade: false`. |
 | `agbox allow DOMAIN` | Let the sandbox reach a domain; applies at once. `agbox blocked` lists what was refused. |
+| `agbox egress-log` | Where the sandbox's connections went and how much was sent, the most first (with `outbound: strict`). |
 | `agbox mcp-log` | The agent's calls to remote MCP servers, once `security.mcp_log` is `short` or `full`. |
 | `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). |
 | `agbox auth set NAME` | Store a git token on this machine (also asked for at the first start). |
 | `agbox auth 1password set` | Read `op://` tokens with a 1Password service account, which reads only its own vaults, instead of through the 1Password app. |
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
-| `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history), approvals and MCP log. |
+| `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history), approvals and logs. |
 | `agbox pull` | From the sandbox: its branches, as `agbox/<branch>` here, and what the agent changed in `sandbox.copy`, stored once you agree. |
 | `agbox push` | Into the sandbox: your commits, your uncommitted work and `sandbox.copy`, now. What the agent changed in `sandbox.copy` is not replaced without `--force`. |
 | `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |

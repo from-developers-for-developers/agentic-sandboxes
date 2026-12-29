@@ -132,7 +132,9 @@ and is refused: build that image yourself and name it in `sandbox.image`.
 With `security.outbound: strict`, the sandbox reaches the internet only
 through a small proxy inside it, and only for domains on your list. The
 firewall lets nothing else out, so a tool that ignores the proxy fails rather
-than slips past it. HTTPS is not decrypted: the proxy sees which domain a
+than slips past it. The proxy logs where each of its connections went and how
+many bytes passed, on your machine, out of the agent's reach
+(`agbox egress-log`). HTTPS is not decrypted: the proxy sees which domain a
 connection is for, not what is sent, and checks that the TLS handshake asks
 for that same domain, so a connection to an allowed server can't be turned to
 another site it hosts. git over SSH doesn't leave the sandbox: every SSH

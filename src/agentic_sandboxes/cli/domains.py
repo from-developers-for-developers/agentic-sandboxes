@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime
 import subprocess
+import sys
 
 from .. import approval, docker, generate, outbound
 from .. import config as cfg
@@ -21,6 +22,13 @@ def change(config: cfg.Config, names: list[str], allow: bool, global_: bool) -> 
         print(
             f"agbox: note: outbound is `{config.outbound}` in {cfg.CONFIG_NAME}; the "
             "list applies when it is strict"
+        )
+    if allow:
+        print(
+            f"agbox: warning: {', '.join(changed)} can now receive anything the "
+            "agent can read: agbox checks where a connection goes, not what is "
+            "sent. `agbox egress-log` shows how much was",
+            file=sys.stderr,
         )
     return 0
 

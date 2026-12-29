@@ -118,7 +118,8 @@ start_proxy() {
     setpriv --reuid=agbox-proxy --regid=agbox-proxy --clear-groups \
       --inh-caps=-all --bounding-set=-all \
       -- python3 /usr/local/bin/agbox-proxy serve \
-      </dev/null >/dev/null 2>>/run/agbox-proxy/errors 3>>"${mcp_log:-/dev/null}" &
+      </dev/null >/dev/null 2>>/run/agbox-proxy/errors 3>>"${mcp_log:-/dev/null}" \
+      4>>"${egress_log:-/dev/null}" &
   python3 /usr/local/bin/agbox-proxy wait
 }
 
@@ -192,6 +193,16 @@ take_mcp_log() {
   }
 }
 
+# Strict outbound: this session's log of the connections the proxy makes, made
+# and handed over like the MCP log (start_proxy's descriptor 4).
+take_egress_log() {
+  egress_log=$(mktemp "@EGRESS_LOG_TARGET@/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") &&
+    chown "$(id -u agent):$(id -g agent)" "$egress_log" || {
+    echo "agbox: the egress log could not be made; not starting" >&2
+    exit 1
+  }
+}
+
 # The folder's remotes, each over HTTPS, an SSH one too: those with a token go
 # to the proxy's git port, the others to their repository's HTTPS address. In
 # the system's git config, which the agent can't change (it can only send a URL
@@ -258,8 +269,9 @@ start_requests_relay() {
 }
 
 if [ "$(id -u)" = 0 ]; then
-  if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] || [ -n "${AGBOX_GIT_REPOS:-}" ] \
-    || [ -n "${AGBOX_API_HOSTS:-}" ] || [ -n "${AGBOX_MCP_LOG:-}" ]; then
+  if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
+    || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ] \
+    || [ -n "${AGBOX_MCP_LOG:-}" ]; then
     lock_credentials
   fi
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
@@ -274,6 +286,10 @@ if [ "$(id -u)" = 0 ]; then
   mcp_log=
   if [ -n "${AGBOX_MCP_LOG:-}" ]; then
     take_mcp_log
+  fi
+  egress_log=
+  if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
+    take_egress_log
   fi
   if [ -n "${AGBOX_GIT_REWRITES:-}" ]; then
     rewrite_git_urls

@@ -15,6 +15,8 @@ agbox allow DOMAIN… [--global]  let strict sandboxes reach it (applies at once
 agbox deny DOMAIN… [--global]   take it off the outbound list (applies at once)
 agbox domains                the outbound list in effect here
 agbox blocked                what running sandboxes were refused
+agbox egress-log             where strict sandboxes' connections went, and bytes sent
+agbox mcp-log                the agent's calls to remote MCP servers (security.mcp_log)
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
 agbox pull                   the agent's commits, as agbox/<branch> here, and its files
                              of sandbox.copy (asks before storing them)
@@ -117,6 +119,11 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
         (
+            "egress-log",
+            "where the connections of this folder's strict sandboxes went, and how "
+            "much was sent and received; never what",
+        ),
+        (
             "mcp-log",
             "the agent's calls to remote MCP servers in this folder's sandboxes, "
             "once security.mcp_log is short or full",
@@ -181,6 +188,19 @@ def build_parser() -> argparse.ArgumentParser:
                 "settings: like a first start",
             )
             sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
+        if name == "egress-log":
+            sub.add_argument(
+                "--last",
+                type=_count,
+                metavar="N",
+                help="the last N connections, one a line, not the totals (0: all)",
+            )
+            sub.add_argument(
+                "--json", action="store_true", help="each connection, in JSON"
+            )
+            sub.add_argument(
+                "--clear", action="store_true", help="remove the log instead"
+            )
         if name == "mcp-log":
             sub.add_argument("--server", metavar="NAME", help="this server's only")
             sub.add_argument(

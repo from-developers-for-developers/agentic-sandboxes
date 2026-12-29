@@ -312,9 +312,10 @@ exec setpriv --reuid="$3" --regid="$4" --clear-groups -- python3 -I /opt/fetch.p
 """
 
 
-MCP_LOG = """
+SESSION_LOG = """
 set -eu
-# As the entrypoint does it (lock_credentials, take_mcp_log, start_proxy).
+# As the entrypoint does it (lock_credentials, take_mcp_log or
+# take_egress_log, start_proxy).
 closed=$(dirname "$1")
 chown root:root "$closed"
 chmod 700 "$closed"
@@ -332,8 +333,11 @@ fi
 """
 
 
-def test_the_mcp_log_is_written_by_the_proxy_out_of_the_agents_reach(
-    image: str,
+@pytest.mark.parametrize(
+    "target", [generate.MCP_LOG_TARGET, generate.EGRESS_LOG_TARGET]
+)
+def test_a_log_is_written_by_the_proxy_out_of_the_agents_reach(
+    image: str, target: str
 ) -> None:
     # Under /tmp, which Docker Desktop shares.
     folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))
@@ -351,14 +355,14 @@ def test_the_mcp_log_is_written_by_the_proxy_out_of_the_agents_reach(
                 for a in ("--cap-add", c)
             ),
             "--mount",
-            f"type=bind,source={folder},target={generate.MCP_LOG_TARGET}",
+            f"type=bind,source={folder},target={target}",
             "--entrypoint",
             "sh",
             image,
             "-c",
-            MCP_LOG,
+            SESSION_LOG,
             "log",
-            generate.MCP_LOG_TARGET,
+            target,
             str(os.getuid()),
             str(os.getgid()),
         )

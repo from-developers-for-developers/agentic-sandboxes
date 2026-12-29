@@ -28,6 +28,7 @@ import yaml
 from . import (
     access,
     credentials,
+    egress,
     mcplog,
     outbound,
     projects,
@@ -51,7 +52,7 @@ from .rules import RULES_NAME
 
 HOME = "/home/agent"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "11"
+IMAGE_FORMAT = "12"
 # The image's label with the version of the agent in it.
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
@@ -92,6 +93,8 @@ API_TOKENS_TARGET = "/run/agbox-credential/api"
 # your user's ids, so only the closed folder keeps the log from it.
 MCP_LOG_SETUP_TARGET = "/run/agbox-credential/mcp-log.json"
 MCP_LOG_TARGET = "/run/agbox-credential/mcp-log"
+# Strict outbound: the folder of the egress log (egress.py), closed likewise.
+EGRESS_LOG_TARGET = "/run/agbox-credential/egress-log"
 # The proxy's DNS responder (sandbox_proxy.DNS_LISTEN).
 DNS_PORT = 3053
 PIDS_LIMIT = 4096
@@ -137,6 +140,7 @@ def _asset(name: str) -> str:
         .replace("@API_TOKENS_TARGET@", API_TOKENS_TARGET)
         .replace("@MCP_LOG_SETUP_TARGET@", MCP_LOG_SETUP_TARGET)
         .replace("@MCP_LOG_TARGET@", MCP_LOG_TARGET)
+        .replace("@EGRESS_LOG_TARGET@", EGRESS_LOG_TARGET)
     )
 
 
@@ -272,6 +276,8 @@ def write_all(
             credentials.write_private(
                 api_token_folder(config) / str(number), secret + "\n"
             )
+    if config.outbound == "strict":
+        egress.prepare(config)
     if mcplog.servers(config, agent.name):
         mcplog.prepare(config)
         credentials.write_private(
@@ -861,14 +867,20 @@ def compose_yaml(
         for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
             environment[name] = proxy
         environment["NO_PROXY"] = environment["no_proxy"] = no_proxy
-        volumes.append(
+        volumes += [
             {
                 "type": "bind",
                 "source": str(outbound.published_dir(config)),
                 "target": outbound.MOUNT_TARGET,
                 "read_only": True,
-            }
-        )
+            },
+            # Written by root and the proxy alone (see EGRESS_LOG_TARGET).
+            {
+                "type": "bind",
+                "source": str(egress.folder(config)),
+                "target": EGRESS_LOG_TARGET,
+            },
+        ]
     if config.host_ports:
         # This machine's name on Linux too (Docker Desktop has it already).
         service["extra_hosts"] = [f"{HOST_NAME}:host-gateway"]

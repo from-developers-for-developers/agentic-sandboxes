@@ -237,6 +237,7 @@ agbox allow laravel.com          # for this folder
 agbox allow --global sentry.io   # for every folder
 agbox deny npmjs.org             # also takes a default off, or a subdomain of an allowed one
 agbox blocked                    # what the running sandbox was refused
+agbox egress-log                 # where its connections went, and how much was sent
 ```
 
 Changes apply at once in running sandboxes. The list lives on your machine in
@@ -246,8 +247,11 @@ it to ask you for `agbox allow …`.
 
 Good to know:
 
-- **An allowed domain is still a way out.** With GitHub allowed, an agent with
-  credentials could push code there. The list narrows where things can go.
+- **An allowed domain is still a way out**, a default one too. The list limits
+  where connections go, not what they carry: an agent that follows planted
+  instructions could push your code to someone else's GitHub repository with a
+  token planted along with them. `agbox allow` reminds you of it; see
+  [limitations.md](limitations.md).
 - **Web search still works**: Claude's search runs on Anthropic's side. Opening
   a page on an unlisted site (docs, a forum) needs `agbox allow`.
 - **Services** are reachable directly. Building the image
@@ -255,6 +259,35 @@ Good to know:
 - **DNS answers only for services**: every other name is "not found", so a
   lookup can't carry data out; tools reach websites through the proxy.
 - Claude's telemetry and error reports are switched off in the sandbox.
+
+### What was sent where
+
+With `outbound: strict`, the proxy logs every connection it makes on this
+machine, out of the agent's reach: the time, the domain and port, and the
+bytes sent and received. Never a path, a header or any content.
+
+```console
+agbox egress-log                 # totals per destination, the most sent first
+agbox egress-log --last 50       # the last 50 connections (0: all)
+agbox egress-log --json          # every connection, one JSON object a line
+agbox egress-log --clear         # remove the log
+```
+
+`via` tells how a connection was made. `tunnel` and `http` are the agent's own,
+with whatever credential it holds; `agent API`, `git` and `MCP` went through
+agbox's ports, with your tokens and to their hosts only. So a push to a remote
+in `git.access` is `git`, and much sent to `github.com` in a `tunnel` is worth
+a look. It shows a leak after the fact, and prevents none.
+
+- A connection is logged when it opens, every 5 seconds while bytes pass, and
+  when it closes.
+- The log is in `~/.cache/agbox/egress-log/`, a file per start, readable by you
+  alone, kept like [the MCP log](#a-log-of-the-calls): 30 days, 256 MiB for the
+  folder and 64 MiB for a session. `agbox reset` keeps it, `agbox reset --all`
+  removes it.
+- If the log can't be set up, the sandbox doesn't start. If a write fails later
+  (a full disk), connections go on, and `agbox egress-log` says how many lines
+  are missing.
 
 ## Ports of this machine
 

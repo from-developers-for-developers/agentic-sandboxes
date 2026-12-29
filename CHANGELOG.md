@@ -6,6 +6,11 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-29
+
+- Added: with `outbound: strict`, the proxy logs each connection it makes (time, domain, port, bytes each way, never contents) on this machine, out of the agent's reach. `agbox egress-log` shows the totals per destination. It can reveal a leak through an allowed domain, not prevent one. Every image is rebuilt once.
+- Changed: `agbox allow` warns that the domain can receive anything the agent can read.
+
 ## 2026-12-28
 
 - Added: `security.mcp_log: short` or `full` (off by default) logs the agent's calls to remote MCP servers out of its reach; `full` adds arguments and results, secrets masked as well as can be. `agbox mcp-log` shows it. Every image is rebuilt once. `067d6b4`
