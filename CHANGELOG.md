@@ -8,8 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-29
 
-- Added: with `outbound: strict`, the proxy logs each connection it makes (time, domain, port, bytes each way, never contents) on this machine, out of the agent's reach. `agbox egress-log` shows the totals per destination. It can reveal a leak through an allowed domain, not prevent one. Every image is rebuilt once.
-- Changed: `agbox allow` warns that the domain can receive anything the agent can read.
+- Added: with `outbound: strict`, each connection's destination and bytes are logged out of the agent's reach, never contents; `agbox egress-log` shows them. `agbox allow` warns that the domain can receive anything the agent can read. Every image is rebuilt once. `2314771`
 
 ## 2026-12-28
 
