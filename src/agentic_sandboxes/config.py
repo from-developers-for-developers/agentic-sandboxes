@@ -2,14 +2,15 @@
 """agbox.yaml: only what is needed to bootstrap the sandbox, shared by
 everyone who works in the folder.
 
-agbox.local.yaml holds your own settings (agent.mcp, agent.env, auth, git),
-which win over agbox.yaml's, and those of this machine alone (sandbox.memory,
-sandbox.mounts). agbox writes the sandbox's compose file itself: no setting
-passes Docker Compose through.
+agbox.local.yaml holds your own settings (agent.mcp, agent.env,
+security.api_tokens, auth, git), which win over agbox.yaml's, and those of
+this machine alone (sandbox.memory, sandbox.mounts). agbox writes the
+sandbox's compose file itself: no setting passes Docker Compose through.
 """
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import errno
 import hashlib
@@ -21,7 +22,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 import yaml
 
@@ -60,6 +61,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "outbound",
         "host_access",  # gone: refused with how to move on (GONE)
         "host_ports",
+        "api_tokens",
         "mcp_log",
         "mcp_log_mask",
         "hidden",
@@ -81,7 +83,7 @@ GONE = (
 # What agbox.local.yaml holds: your own settings, which win over
 # agbox.yaml's, and this machine's (MACHINE), which only it holds.
 MACHINE = ("sandbox.memory", "sandbox.mounts")
-OWN = ("agent.mcp", "agent.env", *MACHINE, "auth", "git")
+OWN = ("agent.mcp", "agent.env", *MACHINE, "security.api_tokens", "auth", "git")
 # agbox.local.yaml's `compose:`, gone (see migrate_local), and Docker
 # Compose's own top-level keys, which a file from before `compose:` had at
 # its top.
@@ -152,6 +154,41 @@ API_PORT = 3131
 # the methods the proxy passes: those of MCP's HTTP transports.
 API_SEND = ("basic", "bearer")
 MCP_METHODS = ("GET", "POST", "DELETE")
+# security.api_tokens: what an entry holds, the methods the proxy may pass
+# with a token (never TRACE, which echoes the request back), the variables
+# that get the placeholder when `env` isn't given, and that placeholder.
+TOOL_KEYS = ("auth", "send", "header", "methods", "paths", "env")
+TOOL_SEND = ("bearer", "basic")
+TOOL_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
+GITHUB_API = "api.github.com"
+TOOL_ENV = {GITHUB_API: ("GH_TOKEN",)}
+TOOL_PLACEHOLDER = "agbox-placeholder-the-proxy-adds-the-token"
+# Headers the token can't go in: the proxy sets or drops them, or they say
+# where a request goes or how long it is.
+TOOL_HEADERS_REFUSED = (
+    "connection",
+    "content-length",
+    "cookie",
+    "expect",
+    "host",
+    "keep-alive",
+    "proxy-authorization",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+)
+# What makes tools trust the certificate the proxy shows for those hosts
+# (assets/certificate.sh): the system's bundle, with it added, for those that
+# don't read it by themselves, and the certificate alone for Node.
+TOOL_CA_FILE = "/usr/local/share/ca-certificates/agbox-sandbox.crt"
+CA_BUNDLE = "/etc/ssl/certs/ca-certificates.crt"
+TOOL_CA_ENV = {
+    "NODE_EXTRA_CA_CERTS": TOOL_CA_FILE,
+    "REQUESTS_CA_BUNDLE": CA_BUNDLE,
+    "SSL_CERT_FILE": CA_BUNDLE,
+}
 # security.mcp_log: how much of the agent's calls to remote MCP servers the
 # proxy logs (sandbox_mcplog.SHORT and FULL).
 MCP_LOG_OFF = "off"
@@ -308,6 +345,24 @@ security:
   #   host_ports: [5432, 6379]
   host_ports: {host_ports}
 
+  # Tokens for command-line tools and scripts that call an API over HTTPS
+  # (gh, glab, curl, ...), by the API's host name. Each is one of `auth`: it
+  # stays on this machine, and agbox's proxy adds it to the requests for that
+  # host, which it opens to do so; the tool holds a placeholder. The agent can
+  # do whatever the token allows: give it as little as it needs. Needs
+  # `outbound: strict`, and the host on the outbound list. For each host:
+  #   auth: the token's name.
+  #   send: bearer (the default; the token alone) or basic (user:token); or
+  #   header: PRIVATE-TOKEN  the header the token goes in, by itself.
+  #   methods: [GET]   only these (all by default).
+  #   paths: [/repos/me/app]  adds the token only below these.
+  #   env: [GITLAB_TOKEN]  variables that get the placeholder, for a tool
+  #        that wants a token to be set (GH_TOKEN for api.github.com).
+  # agbox.local.yaml can add yours. E.g.:
+  #   api_tokens:
+  #     api.github.com: {{auth: github}}
+  api_tokens:{api_tokens}
+
   # Log the agent's calls to the remote MCP servers of `agent.mcp` (`type:
   # http`), on this machine, where the agent can't read or change the log;
   # `agbox mcp-log` shows it, and a start says which servers it can't cover:
@@ -418,6 +473,17 @@ sandbox:
   mounts:{mounts}
 """
 
+LOCAL_SECURITY = """\
+
+security:
+  # Your own tokens for command-line tools, on top of agbox.yaml's
+  # security.api_tokens: a host here wins over the same one there, `HOST:
+  # null` switches that one off. E.g.:
+  #   api_tokens:
+  #     api.github.com: {{auth: github}}
+  api_tokens:{api_tokens}
+"""
+
 LOCAL_ONLY_HEADER = """\
 # agbox: your own additions for this folder, kept out of git. Every change to
 # it is shown to you before the next start.
@@ -429,7 +495,7 @@ LOCAL_TEMPLATE = """\
 # to you before the next start.
 
 agent:
-{mcp}{env}{machine}
+{mcp}{env}{machine}{security}
 {personal}"""
 
 
@@ -477,6 +543,32 @@ class ApiAccess:
     methods: tuple[str, ...] = MCP_METHODS
 
 
+@dataclass(frozen=True)
+class ToolAccess:
+    """A host of security.api_tokens: the proxy opens the sandbox's HTTPS
+    connections to it and adds a token of `auth` to their requests."""
+
+    host: str
+    auth: str
+    send: str = "bearer"
+    # The token alone in this header, instead of `send`'s Authorization.
+    header: str | None = None
+    methods: tuple[str, ...] = TOOL_METHODS
+    # Only requests below these get the token; empty: every one.
+    paths: tuple[str, ...] = ()
+    env: tuple[str, ...] = ()
+
+    def header_line(self, secret: str) -> str:
+        """The header the proxy adds, from the stored "user:token"."""
+        token = secret.partition(":")[2]
+        if self.header is not None:
+            return f"{self.header}: {token}"
+        if self.send == "basic":
+            encoded = base64.b64encode(secret.encode()).decode()
+            return f"Authorization: Basic {encoded}"
+        return f"Authorization: Bearer {token}"
+
+
 @dataclass
 class Config:
     root: Path
@@ -499,6 +591,12 @@ class Config:
     # Remote MCP servers' `auth:`, agent -> host -> which token the proxy
     # adds to its requests, and how (see `api`).
     mcp_auth: dict[str, dict[str, ApiAccess]] = field(default_factory=dict)
+    # security.api_tokens: agbox.yaml's and agbox.local.yaml's as written
+    # (None there switches off a host of agbox.yaml's), and by host what the
+    # two come to.
+    api_tokens: dict[str, Any] = field(default_factory=dict)
+    local_api_tokens: dict[str, Any] = field(default_factory=dict)
+    tools: dict[str, ToolAccess] = field(default_factory=dict)
     hidden: list[str] = field(default_factory=list)
     replace: dict[str, str] = field(default_factory=dict)
     host_values: dict[str, str] = field(default_factory=dict)
@@ -602,6 +700,23 @@ class Config:
         """The hosts the agent's remote MCP servers get a token for, through
         the proxy's API port; no other agent's."""
         return self.mcp_auth.get(agent, {})
+
+    @property
+    def tool_environment(self) -> dict[str, str]:
+        """What command-line tools need for security.api_tokens: the
+        placeholders, and the certificates to trust."""
+        if not self.tools:
+            return {}
+        names = [name for tool in self.tools.values() for name in tool.env]
+        return {**dict.fromkeys(names, TOOL_PLACEHOLDER), **TOOL_CA_ENV}
+
+    def auth_uses(self, name: str) -> tuple[list[ApiAccess], list[ToolAccess]]:
+        """The remote MCP servers' hosts and those of security.api_tokens
+        that get `auth: NAME`."""
+        return (
+            [a for h in self.mcp_auth.values() for a in h.values() if a.auth == name],
+            [t for t in self.tools.values() if t.auth == name],
+        )
 
     @property
     def is_global(self) -> bool:
@@ -1165,6 +1280,8 @@ def load(
     }
     agent_mcp = _agent_mcp(data, path, local=False)
     local_mcp_ = _agent_mcp(local, local_path, local=True)
+    api_tokens = _api_tokens(data, path, local=False)
+    local_api_tokens = _api_tokens(local, local_path, local=True)
     identity = {
         **_git_identity(git, path),
         **_git_identity(local_git, local_path),
@@ -1196,6 +1313,9 @@ def load(
         git_identity=identity,
         git_access=access,
         mcp_auth=_mcp_auth(((agent_mcp, path), (local_mcp_, local_path)), auth),
+        api_tokens=api_tokens,
+        local_api_tokens=local_api_tokens,
+        tools=_tools(((api_tokens, path), (local_api_tokens, local_path)), auth),
         hidden=hidden,
         replace=_str_map(data, "security.replace", path),
         host_values=_host_values(data, path),
@@ -1219,6 +1339,8 @@ def load(
     )
     if config.environment:
         _env_agents(config, path)
+    if config.tools:
+        _tool_conflicts(config, path)
     if not config.cloned:
         _folder_of_repositories(config, path)
     mounted = [folder.root for folder in config.folders]
@@ -1459,6 +1581,7 @@ def render(
     host_ports: list[int] | None = None,
     mcp_log: str = MCP_LOG_OFF,
     mcp_log_mask: list[str] | None = None,
+    api_tokens: dict[str, Any] | None = None,
     self_analysis: bool = True,
     upgrade: bool = True,
     copy: list[str] | None = None,
@@ -1490,6 +1613,7 @@ def render(
             else "    []",
             outbound=outbound,
             host_ports="[" + ", ".join(str(p) for p in host_ports or []) + "]",
+            api_tokens=_block(api_tokens or {}, 4, "{}"),
             mcp_log=mcp_log,
             mcp_log_mask="[" + ", ".join(scalar(n) for n in mcp_log_mask or []) + "]",
             replace=_block(replace or {}, 4, "{}"),
@@ -1509,11 +1633,13 @@ def render_local(
     env: dict[str, str] | None = None,
     memory: str | None = None,
     mounts: list[str] | None = None,
+    api_tokens: dict[str, Any] | None = None,
     own: bool = True,
 ) -> str:
     """agbox.local.yaml with your own settings, this machine's and the
-    explaining comments. own=False: your MCP servers and variables and this
-    machine's settings alone (your other own settings are in agbox.yaml)."""
+    explaining comments. own=False: your MCP servers, variables and tools'
+    tokens and this machine's settings alone (your other own settings are in
+    agbox.yaml)."""
     mcp = LOCAL_MCP.format(
         agent_mcp=f"  mcp:{_block(local_mcp, 4, '{}')}\n" if local_mcp else ""
     )
@@ -1524,12 +1650,14 @@ def render_local(
         memory=f" {scalar(memory)}" if memory else "",
         mounts=_block(mounts or [], 4, "[]"),
     )
+    security = LOCAL_SECURITY.format(api_tokens=_block(api_tokens or {}, 4, "{}"))
     if not own:
-        return f"{LOCAL_ONLY_HEADER}\nagent:\n{mcp}{variables}{machine}"
+        return f"{LOCAL_ONLY_HEADER}\nagent:\n{mcp}{variables}{machine}{security}"
     text = LOCAL_TEMPLATE.format(
         mcp=mcp,
         env=variables,
         machine=machine,
+        security=security,
         personal=_personal(git_identity, auth, access),
     )
     return text.rstrip("\n") + "\n"
@@ -2263,6 +2391,179 @@ def _text(value: Any) -> bool:
     return isinstance(value, str) and bool(value)
 
 
+def _api_tokens(data: dict[str, Any], path: Path, local: bool) -> dict[str, Any]:
+    """security.api_tokens as written, each entry checked; in agbox.local.yaml
+    (`local`) None switches off a host of agbox.yaml's."""
+    value = data.get("security.api_tokens")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(
+            f"{path}: `security.api_tokens` must map host names to entries, e.g. "
+            "{api.github.com: {auth: github}}"
+        )
+    for host, entry in value.items():
+        where = f"{path}: security.api_tokens: `{host}`"
+        _tool_host(host, where)
+        if entry is not None or not local:
+            _tool(host, entry, where)
+    return value
+
+
+def _tool_host(host: Any, where: str) -> None:
+    """One host name exactly: no pattern, address, port or path."""
+    if (
+        not isinstance(host, str)
+        or not API_HOST.fullmatch(host)
+        or host.rpartition(".")[2].isdigit()
+    ):
+        raise ConfigError(
+            f"{where}: name one host as the tool calls it, lower case, without "
+            "https://, a port, a path or `*` (api.github.com)"
+        )
+    if host in {a.credential.api_host for a in AGENTS.values() if a.credential}:
+        raise ConfigError(
+            f"{where}: the agent's own API; its token is `agbox token set`'s"
+        )
+
+
+def _tool(host: str, entry: Any, where: str) -> ToolAccess:
+    """One entry of security.api_tokens."""
+    if not isinstance(entry, dict):
+        raise ConfigError(f"{where}: give it a token: `{{auth: NAME}}`")
+    unknown = [str(key) for key in entry if key not in TOOL_KEYS]
+    if unknown:
+        raise ConfigError(
+            f"{where}: unknown key(s) {', '.join(unknown)}; it takes "
+            f"{', '.join(TOOL_KEYS)}"
+        )
+    name = entry.get("auth")
+    if not isinstance(name, str) or not AUTH_NAME.fullmatch(name):
+        raise ConfigError(f"{where}: auth: the name of a token in `auth`")
+    send, header = entry.get("send", "bearer"), entry.get("header")
+    if send not in TOOL_SEND:
+        raise ConfigError(
+            f"{where}: send: `bearer` (the token alone) or `basic` (the stored "
+            "user:token)"
+        )
+    if header is not None and (
+        "send" in entry
+        or not isinstance(header, str)
+        or not re.fullmatch(r"[A-Za-z0-9-]+", header)
+        or header.lower() in TOOL_HEADERS_REFUSED
+    ):
+        raise ConfigError(
+            f"{where}: header: the name of the header the token goes in by "
+            "itself (PRIVATE-TOKEN), instead of `send`"
+        )
+    methods = _tool_list(entry, "methods", where, TOOL_METHODS)
+    if not methods or not set(methods) <= set(TOOL_METHODS):
+        raise ConfigError(f"{where}: methods: of {', '.join(TOOL_METHODS)}")
+    paths = _tool_list(entry, "paths", where, ())
+    if "paths" in entry and not paths:
+        raise ConfigError(f"{where}: paths: name one, or leave it out for all")
+    for path in paths:
+        if not re.fullmatch(r"/[^\s?#\\]*", path) or {".", ".."} & set(
+            unquote(path).split("/")
+        ):
+            raise ConfigError(
+                f"{where}: paths: {path!r} is not the start of a URL's path "
+                "(/repos/me/app)"
+            )
+    env = _tool_list(entry, "env", where, TOOL_ENV.get(host, ()))
+    for variable in env:
+        problem = env_refused(variable)
+        if variable in TOOL_CA_ENV:
+            problem = "agbox sets it for these hosts' certificate"
+        if problem is not None:
+            raise ConfigError(f"{where}: env: `{variable}` is refused: {problem}")
+    return ToolAccess(
+        host,
+        name,
+        send,
+        header,
+        methods,
+        tuple(path.rstrip("/") for path in paths),
+        env,
+    )
+
+
+def _tool_list(
+    entry: dict[str, Any], key: str, where: str, default: tuple[str, ...]
+) -> tuple[str, ...]:
+    value = entry.get(key)
+    if key not in entry:
+        return default
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{where}: {key}: a list of texts")
+    return tuple(dict.fromkeys(value))
+
+
+def _tools(
+    files: tuple[tuple[dict[str, Any], Path], ...], auth: dict[str, Auth]
+) -> dict[str, ToolAccess]:
+    """What security.api_tokens comes to, agbox.local.yaml's over agbox.yaml's
+    by host (one switched off there asks for nothing)."""
+    merged: dict[str, tuple[Any, Path]] = {}
+    for entries, path in files:
+        merged.update((host, (entry, path)) for host, entry in entries.items())
+    found: dict[str, ToolAccess] = {}
+    for host, (entry, path) in merged.items():
+        if entry is None:
+            continue
+        where = f"{path}: security.api_tokens: `{host}`"
+        tool = _tool(host, entry, where)
+        if tool.auth not in auth:
+            raise ConfigError(
+                f"{where}: uses `{tool.auth}`, which `auth` doesn't name "
+                f"({', '.join(auth) or 'none'})"
+            )
+        found[host] = tool
+    return found
+
+
+def _tool_conflicts(config: Config, path: Path) -> None:
+    """What can't go with security.api_tokens. A remote MCP server's host: its
+    calls get their token on the proxy's API port, where they are logged
+    (security.mcp_log); here they would pass by the log."""
+    for servers in (config.agent_mcp, config.local_mcp):
+        for entries in servers.values():
+            for name, entry in entries.items():
+                url = entry.get("url") if isinstance(entry, dict) else None
+                host = _url_host(url) if isinstance(url, str) else None
+                if host in config.tools:
+                    raise ConfigError(
+                        f"{path}: security.api_tokens: `{host}` is the MCP server "
+                        f"`{name}`'s host: give the server its token with `auth:` "
+                        "in agent.mcp instead"
+                    )
+    clash = sorted(set(config.environment) & set(config.tool_environment))
+    if clash:
+        raise ConfigError(
+            f"{path}: agent.env: {', '.join(clash)}: agbox sets it for "
+            "security.api_tokens; remove it there, or name other variables in "
+            "the host's `env`"
+        )
+
+
+def _url_host(url: str) -> str | None:
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return None
+    return host.rstrip(".") if host else None
+
+
+def tool_auth_names(*entries: dict[str, Any] | None) -> set[str]:
+    """The `auth` names security.api_tokens' entries (host -> entry) use."""
+    return {
+        entry["auth"]
+        for each in entries
+        for entry in (each or {}).values()
+        if isinstance(entry, dict) and isinstance(entry.get("auth"), str)
+    }
+
+
 def local_mcp(text: str | None, path: Path) -> dict[str, Any]:
     """agbox.local.yaml's agent.mcp, from its text, for `agbox init` to keep
     when it starts over; what else is wrong in the file doesn't matter here
@@ -2271,22 +2572,28 @@ def local_mcp(text: str | None, path: Path) -> dict[str, Any]:
     return _agent_mcp({"agent.mcp": mcp}, path, local=True)
 
 
-def local_mcp_auth(text: str | None, path: Path, mcp: dict[str, Any]) -> dict:
+def local_used_auth(
+    text: str | None,
+    path: Path,
+    mcp: dict[str, Any],
+    api_tokens: dict[str, Any] | None = None,
+) -> dict:
     """The `auth` entries of agbox.local.yaml's text that its MCP servers
-    (`mcp`, as local_mcp read it) name, as written, for `agbox init` to keep
-    with them; one that isn't a stored token is refused (names it lacks are
-    your global settings'). The rest of the file isn't read."""
+    (`mcp`, as local_mcp read it) and `api_tokens` (as local_kept did) name,
+    as written, for `agbox init` to keep with them; one that isn't a stored
+    token is refused (names it lacks are your global settings'). The rest of
+    the file isn't read."""
     entries = _local_node(text, path, "auth")
     entries = entries if isinstance(entries, dict) else {}
     kept: dict[str, Any] = {}
-    for name in sorted(mcp_auth_names(mcp)):
+    for name in sorted(mcp_auth_names(mcp) | tool_auth_names(api_tokens)):
         if name not in entries:
             continue
         entry = entries[name]
         if not isinstance(entry, dict) or "token" not in entry:
             raise ConfigError(
-                f"{path}: auth: `{name}`, used by an MCP server, must be a "
-                "token to be kept"
+                f"{path}: auth: `{name}`, used by an MCP server or "
+                "security.api_tokens, must be a token to be kept"
             )
         _token_entry(entry, name, "", path.parent, f"{path}: auth: `{name}`")
         kept[name] = entry
@@ -2294,14 +2601,16 @@ def local_mcp_auth(text: str | None, path: Path, mcp: dict[str, Any]) -> dict:
 
 
 def local_kept(text: str | None, path: Path) -> dict[str, Any]:
-    """agbox.local.yaml's agent.env, sandbox.memory and sandbox.mounts as
-    written (render_local's `env`, `memory`, `mounts`), for `agbox init` to
-    keep; those it doesn't set are left out."""
+    """agbox.local.yaml's agent.env, sandbox.memory, sandbox.mounts and
+    security.api_tokens as written (render_local's `env`, `memory`, `mounts`,
+    `api_tokens`), for `agbox init` to keep; those it doesn't set are left
+    out."""
     flat = own_settings(text, path)
     kept = {
         "env": flat.get("agent.env"),
         "memory": flat.get("sandbox.memory"),
         "mounts": _str_list(flat, "sandbox.mounts", path),
+        "api_tokens": _api_tokens(flat, path, local=True),
     }
     return {key: value for key, value in kept.items() if value}
 

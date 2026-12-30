@@ -114,7 +114,8 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
     token counts by its reference, not read: reading asks for an approval
     each time, and a value changed in 1Password is the next start's."""
     given: dict[str, str | None] = {"agent": credentials.load(agent.name)}
-    for entry in access.used(config):
+    tools = [config.auth[tool.auth] for tool in config.tools.values()]
+    for entry in [*access.used(config), *tools]:
         if entry.op is not None:
             given[f"auth.{entry.name}"] = f"{entry.op} {entry.op_user}"
         else:
@@ -212,6 +213,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         _read_ahead(config, agent.name)
         git = _git(config, remotes)
         api_tokens = _api_tokens(config, agent.name)
+        tool_tokens = _tool_tokens(config, remotes)
     with progress.step("checking the sandbox image is up to date"):
         version = _version(config, agent)
         reason = _outdated(config, agent, version)
@@ -243,6 +245,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
             git=git,
             ssh_client_key=ssh_client_key(config),
             api_tokens=api_tokens,
+            tool_tokens=tool_tokens,
             covered=covered,
             **_setup(config, agent),
         )
@@ -334,12 +337,15 @@ def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
 
 
 def _read_ahead(config: cfg.Config, agent: str) -> None:
-    """The 1Password tokens _git and _api_tokens take, read in one go: each
-    read alone signs in to 1Password anew. No MCP server's when a strict
-    outbound list refuses one of their hosts: _api_tokens stops there, and
-    reads none after it."""
+    """The 1Password tokens _git, _api_tokens and _tool_tokens take, read in
+    one go: each read alone signs in to 1Password anew. No MCP server's or
+    tool's when a strict outbound list refuses one of their hosts: the start
+    stops there, and reads none after it."""
     entries = access.used(config)
-    apis = config.api(agent).values()
+    apis: list[cfg.ApiAccess | cfg.ToolAccess] = [
+        *config.api(agent).values(),
+        *config.tools.values(),
+    ]
     if config.outbound != "strict" or all(
         outbound.reaches(config, api.host) for api in apis
     ):
@@ -365,6 +371,37 @@ def _api_tokens(config: cfg.Config, agent: str) -> list[str]:
     return secrets
 
 
+def _tool_tokens(config: cfg.Config, remotes: list[gitrepos.Remote]) -> list[str]:
+    """The "user:token" of each of security.api_tokens' hosts, in order; one
+    not stored yet is asked for in a terminal. Stops where the proxy couldn't
+    add them: with open outbound tools don't go through it."""
+    if config.tools and config.outbound != "strict":
+        raise AgboxError(
+            "security.api_tokens needs `outbound: strict`: with `open`, tools "
+            "connect past the proxy that adds the tokens. Set it, or remove "
+            f"api_tokens ({', '.join(config.tools)})"
+        )
+    for host in config.tools:
+        if not outbound.reaches(config, host):
+            raise AgboxError(
+                f"security.api_tokens gives a token for {host}, which is not on "
+                f"this sandbox's outbound list: run `agbox allow {host}` on this "
+                "machine"
+            )
+    secrets = []
+    for tool in config.tools.values():
+        entry = config.auth[tool.auth]
+        secrets.append(
+            auth.token(entry)
+            or _ask_token(
+                entry,
+                auth.TOOL_HOW_TO_GET,
+                auth.token_alone(config, entry.name, remotes),
+            )
+        )
+    return secrets
+
+
 def _ask_token(entry: cfg.Auth, hint: str, alone: bool = False) -> str:
     """A token entry's secret, asked for now in a terminal and stored."""
     from .auth import ask_secret
@@ -385,13 +422,14 @@ def _ask_token(entry: cfg.Auth, hint: str, alone: bool = False) -> str:
 
 def drop_token(config: cfg.Config, agent: Agent) -> None:
     """Remove the copies of tokens mounted at the start (the agent's, the git
-    hosts', the MCP servers'), once no sandbox of this folder runs: each one
+    hosts', the MCP servers', the tools'), once no sandbox of this folder runs: each one
     took its own copy as it started."""
     path = generate.credential_file(config, agent)
     git = generate.git_token_folder(config)
     api = generate.api_token_folder(config)
+    tools = generate.tools_file(config)
     log = generate.mcp_log_setup_file(config)
-    if not any(p.exists() for p in (path, git, api, log)):
+    if not any(p.exists() for p in (path, git, api, tools, log)):
         return
     with startlock.tokens_unused(config) as unused:
         if not unused:
@@ -406,6 +444,7 @@ def drop_token(config: cfg.Config, agent: Agent) -> None:
             path.unlink(missing_ok=True)
             shutil.rmtree(git, ignore_errors=True)
             shutil.rmtree(api, ignore_errors=True)
+            tools.unlink(missing_ok=True)
             log.unlink(missing_ok=True)
 
 

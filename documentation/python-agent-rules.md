@@ -86,7 +86,15 @@ changelog and in [limitations.md](limitations.md):
   The proxy adds a
   git token to the git requests of the repositories `git.access` gives it
   only. So are the tokens remote MCP servers' `auth:` gives hosts: the proxy
-  adds each to calls to its host alone, for MCP's methods. With
+  adds each to calls to its host alone, for MCP's methods. So are those of
+  `security.api_tokens`: the proxy opens the HTTPS connections to those exact
+  hosts alone, and adds each token to its host's requests, for its methods and
+  paths, never to git's, dropping every credential and cookie the agent sends
+  with them and every cookie of the answer; the hosts are never the agent's
+  API's nor a remote MCP server's (whose calls would pass by the log). The
+  sandbox trusts for it an authority made at the start, limited to those
+  hosts, whose key is deleted once it has signed the proxy's one certificate,
+  before the agent runs. It needs `outbound: strict`, or there is no start. With
   `security.mcp_log` its port passes the listed servers' own URLs alone, so
   no call with a token goes past the log. With `outbound: strict` every
   connection the proxy makes for the agent, on any of its ports (but DNS

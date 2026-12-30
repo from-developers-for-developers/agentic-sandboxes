@@ -31,6 +31,7 @@ from .config import (
     mcp_auth_names,
     project_name,
     settings_names,
+    tool_auth_names,
 )
 from .docker import DEFAULT_IMAGE, Check
 
@@ -123,9 +124,10 @@ class Answers:
     # Run again: what no step asks about, kept as it was (agent.settings,
     # agent.mcp, agent.env, agent.self_analysis, agent.upgrade, sandbox.install,
     # sandbox.setup, sandbox.host_values, sandbox.copy, security.host_ports,
-    # security.mcp_log, security.mcp_log_mask, security.replace), and
-    # agbox.local.yaml's agent.mcp and (as config.local_kept reads them)
-    # agent.env, sandbox.memory and sandbox.mounts as written.
+    # security.api_tokens, security.mcp_log, security.mcp_log_mask,
+    # security.replace), and agbox.local.yaml's agent.mcp and (as
+    # config.local_kept reads them) agent.env, sandbox.memory, sandbox.mounts
+    # and security.api_tokens as written.
     kept: dict[str, Any] = field(default_factory=dict)
     local_kept: dict[str, Any] = field(default_factory=dict)
     local_mcp: dict[str, Any] = field(default_factory=dict)
@@ -221,8 +223,9 @@ def run(
     checks: whether Docker is ready, shown first. current: the settings there
     are (see `current`): each kept unless the user picks it to change.
     kept_local, kept_mcp, kept_auth: agbox.local.yaml's agent.env,
-    sandbox.memory and sandbox.mounts (config.local_kept), agent.mcp and the
-    `auth` entries its servers use, kept when starting over."""
+    sandbox.memory, sandbox.mounts and security.api_tokens
+    (config.local_kept), agent.mcp and the `auth` entries those use, kept when
+    starting over."""
     has_git = shutil.which("git") is not None
     # A folder of repositories, set up for the first time: those it holds,
     # asked about first; the folder's own git (none) is not used.
@@ -350,8 +353,11 @@ def _review(
     chosen = [asked[i] for i in picked]
     if _git_remotes in chosen:
         # Chosen again for every remote: the credentials they had go, but
-        # for those MCP servers use.
+        # for those MCP servers and command-line tools use.
         used = mcp_auth_names(answers.kept.get("agent_mcp"), answers.local_mcp)
+        used |= tool_auth_names(
+            answers.kept.get("api_tokens"), answers.local_kept.get("api_tokens")
+        )
         answers.auth = {n: a for n, a in answers.auth.items() if n in used}
         answers.access = {}
     for number, step in enumerate(chosen, 1):
@@ -988,6 +994,7 @@ def current(config: Config) -> Answers:
             "setup": list(config.setup),
             "host_values": dict(config.host_values),
             "host_ports": list(config.host_ports),
+            "api_tokens": config.api_tokens,
             "mcp_log": config.mcp_log,
             "mcp_log_mask": list(config.mcp_log_mask),
             "replace": dict(config.replace),
@@ -1003,7 +1010,7 @@ def current(config: Config) -> Answers:
 def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
     """The files the answers make, by name: agbox.yaml, and agbox.local.yaml
     (None: not written) with your own settings and the kept agent.mcp,
-    agent.env, sandbox.memory and sandbox.mounts."""
+    agent.env, sandbox.memory, sandbox.mounts and security.api_tokens."""
     from . import config
 
     local = answers.local and not global_

@@ -189,6 +189,15 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   looks like a token: very long, or 16 characters or more mixing letters
   and digits) is left alone and never shown: no rewrite, no credential, no
   pin, and the clone doesn't get that remote.
+- **A command-line tool's token can do all it allows while the sandbox runs.**
+  With `security.api_tokens` the agent never reads the token, but any of its
+  requests to that host gets it: `methods` and `paths` narrow a REST API, not
+  GraphQL, nor a server that takes another method from a `POST`'s body or query
+  (`_method=delete`), and a token for every repository of yours works on every
+  one. A host that sends back the headers it got, or gives out new tokens (an API
+  endpoint that makes one), would hand the agent a credential: give a token
+  that can't make others. The proxy sees these hosts' requests in the clear;
+  it keeps nothing of them but their size in the egress log.
 - **Git reaches remotes over HTTPS only.** Every SSH remote is
   rewritten to HTTPS, so a host that serves a repository over SSH alone
   (a server of your own without HTTPS) can't be fetched from or pushed to in
@@ -244,9 +253,11 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   restart; no create, no exec).
 - Hidden tokens for MCP servers started in the sandbox (`command:`): only a
   remote server's (`auth:` on its entry) is added by the proxy; the agent can
-  read every `agent.mcp` entry, its `headers` and `env` included. Adding a
-  token to HTTPS calls as they are would take a certificate authority the
-  sandbox trusts, for those hosts only.
+  read every `agent.mcp` entry, its `headers` and `env` included. One that
+  calls its API through `HTTPS_PROXY` can use `security.api_tokens`.
+- Command-line tools whose login isn't a fixed token in a header: request
+  signing (`aws`), OAuth logins that refresh (`gcloud`), or several hosts
+  behind one pattern.
 - MCP servers that log in in the browser (OAuth), whose callback can't reach
   the sandbox.
 - A notification on your machine when the sandbox is refused a domain.

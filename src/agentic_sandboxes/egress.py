@@ -22,7 +22,7 @@ class Connection:
     session: str  # the log's file, named by the session's start
     host: str
     port: int
-    via: str  # the proxy's port: tunnel, http, agent API, git, MCP
+    via: str  # the proxy's port: tunnel, http, agent API, git, MCP, API token
     opened: str
     last: str  # when its counts were last written
     sent: int = 0

@@ -22,11 +22,13 @@ if os.environ.get("AGBOX_DOCKER_TESTS") != "1":
 DOCKER_CONFIG = os.environ.get("DOCKER_CONFIG") or str(Path.home() / ".docker")
 
 # Small, and what the sandbox's helper needs: sh, git, setpriv (util-linux in
-# bookworm), GNU stat; python3 for agbox-fetch and a stand-in service.
-IMAGE = "agboxtest-boundary:1"
+# bookworm), GNU stat; python3 for agbox-fetch and a stand-in service; openssl
+# and ca-certificates for security.api_tokens.
+IMAGE = "agboxtest-boundary:2"
 DOCKERFILE = """FROM debian:bookworm-slim
 RUN apt-get update \\
- && apt-get install -y --no-install-recommends git python3 \\
+ && apt-get install -y --no-install-recommends \\
+    ca-certificates git openssl python3 \\
  && rm -rf /var/lib/apt/lists/*
 """
 

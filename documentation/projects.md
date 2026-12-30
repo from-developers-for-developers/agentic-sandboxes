@@ -89,7 +89,8 @@ The same as the main project, worked out from its own folder:
 
 The main project's settings decide everything else, for the whole sandbox:
 the image, `install` and `setup`, the outbound list, `host_ports`, the agent and its
-MCP servers, and the log of its calls to them (`mcp_log`).
+MCP servers, the log of its calls to them (`mcp_log`), and the
+tokens of command-line tools (`api_tokens`).
 
 ## Its own agbox.yaml
 

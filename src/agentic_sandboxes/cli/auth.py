@@ -123,11 +123,11 @@ def _status(config: cfg.Config) -> int:
         print("agbox: no credentials in auth")
         return 0
     used = set(config.git_access.values()) | {
-        a.auth for hosts in config.mcp_auth.values() for a in hosts.values()
+        name for name in config.auth if any(config.auth_uses(name))
     }
     code = 0
     for name, entry in config.auth.items():
-        note = "" if name in used else "; neither git.access nor an MCP server uses it"
+        note = "" if name in used else "; nothing uses it"
         if entry.op is not None:
             # Not read here: that would ask 1Password for it.
             print(f"agbox: {name}: token, read from 1Password ({entry.op}){note}")

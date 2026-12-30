@@ -176,6 +176,30 @@ take_api_tokens() {
   done
 }
 
+# security.api_tokens: the tokens for command-line tools' hosts, for the proxy
+# alone, and the certificate it shows for those hosts, made anew at each start
+# (agbox-certificate) and trusted in this sandbox only.
+take_tools() {
+  if [ ! -s "@TOOLS_TARGET@" ]; then
+    echo "agbox: the tokens for $AGBOX_TOOL_HOSTS did not reach the sandbox; not starting" >&2
+    exit 1
+  fi
+  mkdir -p /run/agbox-proxy/tools
+  chmod 700 /run/agbox-proxy/tools
+  cp "@TOOLS_TARGET@" /run/agbox-proxy/tools/tools.json
+  chmod 600 /run/agbox-proxy/tools/tools.json
+  mkdir -p "$(dirname @TOOL_CA_FILE@)"
+  # shellcheck disable=SC2086 # host names, one a word
+  if ! { /usr/local/bin/agbox-certificate /run/agbox-proxy/tools $AGBOX_TOOL_HOSTS &&
+    cp /run/agbox-proxy/tools/ca.crt @TOOL_CA_FILE@ &&
+    chmod 644 @TOOL_CA_FILE@ &&
+    update-ca-certificates >/dev/null 2>&1 &&
+    openssl verify -CAfile @CA_BUNDLE@ /run/agbox-proxy/tools/server.crt >/dev/null; }; then
+    echo "agbox: the certificate for security.api_tokens could not be set up; not starting" >&2
+    exit 1
+  fi
+}
+
 # security.mcp_log: what the proxy needs for it, and this session's log. Root
 # makes the file and opens it for the proxy (start_proxy's descriptor 3), which
 # can't enter the folder; it is your user's, so you can read it there.
@@ -271,7 +295,7 @@ start_requests_relay() {
 if [ "$(id -u)" = 0 ]; then
   if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
     || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ] \
-    || [ -n "${AGBOX_MCP_LOG:-}" ]; then
+    || [ -n "${AGBOX_MCP_LOG:-}" ] || [ -n "${AGBOX_TOOL_HOSTS:-}" ]; then
     lock_credentials
   fi
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
@@ -282,6 +306,9 @@ if [ "$(id -u)" = 0 ]; then
   fi
   if [ -n "${AGBOX_API_HOSTS:-}" ]; then
     take_api_tokens
+  fi
+  if [ -n "${AGBOX_TOOL_HOSTS:-}" ]; then
+    take_tools
   fi
   mcp_log=
   if [ -n "${AGBOX_MCP_LOG:-}" ]; then
@@ -305,7 +332,7 @@ if [ "$(id -u)" = 0 ]; then
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
     || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ] \
-    || [ -n "${AGBOX_MCP_LOG:-}" ]; then
+    || [ -n "${AGBOX_MCP_LOG:-}" ] || [ -n "${AGBOX_TOOL_HOSTS:-}" ]; then
     start_proxy
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
