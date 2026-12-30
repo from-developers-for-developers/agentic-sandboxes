@@ -135,7 +135,8 @@ through a small proxy inside it, and only for domains on your list. The
 firewall lets nothing else out, so a tool that ignores the proxy fails rather
 than slips past it. The proxy logs where each of its connections went and how
 many bytes passed, on your machine, out of the agent's reach
-(`agbox egress-log`). HTTPS is not decrypted: the proxy sees which domain a
+(`agbox egress-log`). HTTPS is not decrypted, but for the hosts of
+`security.api_tokens`: the proxy sees which domain a
 connection is for, not what is sent, and checks that the TLS handshake asks
 for that same domain, so a connection to an allowed server can't be turned to
 another site it hosts. git over SSH doesn't leave the sandbox: every SSH
@@ -146,12 +147,19 @@ other name is "not found", so a lookup can't carry data out. With
 `security.outbound: open`, lookups are not filtered.
 
 Tokens the agent may use but never read (its login,
-git's from `git.access`, and a remote MCP server's from its `auth:`) reach the proxy alone: each
+git's from `git.access`, a remote MCP server's from its `auth:`, and a tool's from
+`security.api_tokens`) reach the proxy alone: each
 is mounted into a folder only root may enter, copied at the start where only
-the proxy's user can read it, and added by the proxy to plain-HTTP calls
-made to its own ports, for the hosts, paths and methods the settings give it.
+the proxy's user can read it, and, but for a tool's, added by the proxy to
+plain-HTTP calls made to its own ports, for the hosts, paths and methods the settings give it.
 A remote MCP server's calls come to port 3131 as `/HOST/PATH`, the URL agbox
 writes into the agent's MCP servers; any other host or method is refused.
+A command-line tool's token (`security.api_tokens`) is added to the tool's own
+HTTPS requests, so the proxy ends the TLS of those hosts' connections. At each
+start root makes a certificate authority limited to those hosts, signs one
+certificate with it, deletes its key, and adds it to what the sandbox trusts;
+the certificate's key is the proxy's alone. Each request is checked and sent
+on over HTTPS of the proxy's own, one per connection.
 With `security.mcp_log`, the calls of remote servers without a token go there
 too, all as `/NAME/PATH`, and only to each server's own URL. The proxy reads
 a copy of what passes, once it has passed, and appends to a log that root

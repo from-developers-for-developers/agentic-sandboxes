@@ -56,6 +56,9 @@ class Setup:
 
     tokens: list[TokenRoute] = field(default_factory=list)
     rewrites: list[tuple[str, str]] = field(default_factory=list)  # (to, prefix)
+    # The folder's one GitHub repository ("owner/repo"), when its remotes go to
+    # the proxy's git port: `gh` reads their URLs and wouldn't know it there.
+    github: str | None = None
     # What a remote's access can't do, said at start.
     warnings: list[str] = field(default_factory=list)
 
@@ -148,6 +151,13 @@ def plan(
             continue
         rewrite(_https(remote, remote.repo), remote.url)
     setup.tokens = list(routes.values())
+    github = {
+        gitrepos.repo_key(r.repo.path): r.repo.path
+        for r in remotes
+        if r.repo is not None and r.repo.host.lower() == "github.com"
+    }
+    if len(github) == 1 and any(("github.com", key) in routes for key in github):
+        [setup.github] = github.values()
     return setup
 
 

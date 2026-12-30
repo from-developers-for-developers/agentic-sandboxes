@@ -136,15 +136,17 @@ def _init_interactive(
             if how == CHANGE and loaded is not None:
                 current = wizard.current(loaded)
         # Starting over: agbox.local.yaml's agent.env, sandbox.memory,
-        # sandbox.mounts, agent.mcp and the auth entries its servers use
-        # stay; read first, so a file they can't be kept from fails before
-        # any question.
+        # sandbox.mounts, security.api_tokens, agent.mcp and the auth entries
+        # those use stay; read first, so a file they can't be kept from fails
+        # before any question.
         kept_local, kept_mcp, kept_auth = None, None, None
         if current is None:
             local_path = root / cfg.settings_names(root)[1]
             kept_local = cfg.local_kept(local_text, local_path)
             kept_mcp = cfg.local_mcp(local_text, local_path)
-            kept_auth = cfg.local_mcp_auth(local_text, local_path, kept_mcp)
+            kept_auth = cfg.local_used_auth(
+                local_text, local_path, kept_mcp, kept_local.get("api_tokens")
+            )
         answers = wizard.run(
             root,
             ui,

@@ -14,8 +14,8 @@ What it protects:
   but the commits you fetch and the copied files you choose to store, and it can't become root.
 - **The secrets in the folder**: `.env`, keys and other files you hide look
   empty inside; the agent's login (a Claude token or API key) stays on your
-  machine, and so do your git tokens: used for the agent but never
-  handed to it.
+  machine, and so do your tokens for git and tools like `gh`: used for the
+  agent but never handed to it.
 - **Where data can go**: only the domains on your list, never your machine
   (but the ports you list) or your local network; settings the agent could change are shown to you
   before the next start.
@@ -104,7 +104,7 @@ holds, and list the secrets still readable in it (by place, never value).
 | `agbox egress-log` | Where the sandbox's connections went and how much was sent, the most first (with `outbound: strict`). |
 | `agbox mcp-log` | The agent's calls to remote MCP servers, once `security.mcp_log` is `short` or `full`. |
 | `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). |
-| `agbox auth set NAME` | Store a git token on this machine (also asked for at the first start). |
+| `agbox auth set NAME` | Store a token of `auth` (for git, an MCP server, `gh`) on this machine; also asked for at the first start. |
 | `agbox auth 1password set` | Read `op://` tokens with a 1Password service account, which reads only its own vaults, instead of through the 1Password app. |
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
@@ -155,6 +155,9 @@ sandbox:
   memory: 8g                  # this machine's: the sandbox's memory limit
   mounts:                     # folders of this machine it may read, read-only
     - ~/Projects/shared-lib
+security:
+  api_tokens:                 # tokens for tools such as gh; the proxy adds them
+    api.github.com: {auth: deploy}
 ```
 
 Every setting is in [configuration.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/configuration.md); git

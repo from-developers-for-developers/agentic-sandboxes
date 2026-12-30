@@ -358,7 +358,11 @@ def test_a_shared_agbox_yaml_may_name_a_credential_only_yours_has(
     root = (tmp_path / "app").resolve()
     root.mkdir()
     text = cfg.create(root, "claude")
-    assert "auth:" not in text and "login:" not in text  # shared: none of yours
+    # Shared: it sets none of yours (its comments may name them).
+    settings = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+    assert "auth:" not in settings and "login:" not in settings
     edit_config(
         root,
         "  replace: {}\n",
@@ -550,10 +554,10 @@ def test_start_over_keeps_the_auth_entries_kept_servers_use(tmp_path: Path) -> N
     )
     path = tmp_path / cfg.OVERRIDE_NAME
     mcp = cfg.local_mcp(text, path)
-    assert cfg.local_mcp_auth(text, path, mcp) == {"jira": {"token": "stored"}}
+    assert cfg.local_used_auth(text, path, mcp) == {"jira": {"token": "stored"}}
     bad = text.replace("  jira:\n    token: stored\n", "  jira:\n    ssh: k.pub\n")
     with pytest.raises(cfg.ConfigError, match="must be a token to be kept"):
-        cfg.local_mcp_auth(bad, path, cfg.local_mcp(bad, path))
+        cfg.local_used_auth(bad, path, cfg.local_mcp(bad, path))
 
 
 @pytest.mark.parametrize("value", ["sail", "[sail]"])

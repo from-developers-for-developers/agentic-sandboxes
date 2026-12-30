@@ -714,3 +714,70 @@ def test_the_project_s_setup_runs_as_the_agent_in_its_clone(
     assert "\nwritable" not in first
     assert "setting up the project" in first
     assert "setting up the project" not in start()  # the clone remembers
+
+
+TOOLS_CHECK = """
+cp /opt/certificate.sh /usr/local/bin/agbox-certificate
+chmod 755 /usr/local/bin/agbox-certificate
+export AGBOX_TOOL_HOSTS="api.github.com b.example.com"
+take_tools
+chown -R nobody /run/agbox-proxy
+ls /run/agbox-proxy/tools
+if setpriv --reuid="$1" --regid="$2" --clear-groups --inh-caps=-all \\
+  --bounding-set=-all -- cat /run/agbox-proxy/tools/server.key 2>/dev/null; then
+  echo "FAILED: the agent's user reads the certificate's key"
+fi
+setpriv --reuid="$1" --regid="$2" --clear-groups --inh-caps=-all \\
+  --bounding-set=-all -- python3 -I -c '
+import ssl, sys
+found = [c for c in ssl.create_default_context().get_ca_certs()
+         if "agbox sandbox" in str(c["subject"])]
+print("trusted:", len(found))'
+"""
+
+
+def test_the_tools_certificate_is_trusted_and_its_key_out_of_reach(image: str) -> None:
+    # take_tools as the entrypoint has it, with root's capabilities at a start.
+    text = generate.ENTRYPOINT_SH
+    function = text[text.index("take_tools() {") :].partition("\n}\n")[0] + "\n}\n"
+    folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))
+    try:
+        (folder / "certificate.sh").write_text(generate.CERTIFICATE_SH)
+        (folder / "tools.json").write_text("{}")
+        output = run_docker(
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            *(
+                a
+                for c in (
+                    *generate.START_CAPABILITIES,
+                    *generate.FIREWALL_CAPABILITIES,
+                    *generate.FILE_CAPABILITIES,
+                )
+                for a in ("--cap-add", c)
+            ),
+            "--mount",
+            f"type=bind,source={folder}/certificate.sh,"
+            "target=/opt/certificate.sh,readonly",
+            "--mount",
+            f"type=bind,source={folder}/tools.json,"
+            f"target={generate.TOOLS_TARGET},readonly",
+            image,
+            "sh",
+            "-ec",
+            "mkdir -p /run/agbox-proxy; chmod 700 /run/agbox-proxy\n"
+            + function
+            + TOOLS_CHECK,
+            "tools",
+            str(os.getuid()),
+            str(os.getgid()),
+        )
+        assert "FAILED" not in output, output
+        assert "trusted: 1" in output, output
+        assert "authority.key" not in output
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)

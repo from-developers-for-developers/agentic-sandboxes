@@ -140,7 +140,9 @@ setting does:
 - In `agbox.local.yaml` only, this machine's: `sandbox.memory` (the
   sandbox's memory limit, e.g. `16g`) and `sandbox.mounts` (folders of the
   user's machine the agent may read, read-only at their own path). The same
-  file holds the user's own settings (`auth`, `git`, `agent.mcp`). There is
+  file holds the user's own settings (`auth`, `git`, `agent.mcp`,
+  `security.api_tokens`: a token agbox's proxy adds to the HTTPS requests of a
+  tool such as `gh`, by host; its variable holds a placeholder). There is
   no other way to change the sandbox's Docker Compose.
 
 @PROPOSAL_FORMAT@

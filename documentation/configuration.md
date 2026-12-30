@@ -92,12 +92,13 @@ Run `agbox init` again where there are settings. It asks whether to change
 some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
-(`sandbox.install`, `setup`, `host_values`, `replace`, `mcp_log`, `agent.settings`, `agent.mcp`
+(`sandbox.install`, `setup`, `host_values`, `replace`, `api_tokens`, `mcp_log`, `agent.settings`, `agent.mcp`
 and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`). It shows
 the changes to each file before writing them.
 When your own settings are still in `agbox.yaml`, it offers to move them to
 `agbox.local.yaml`. Starting over keeps `agbox.local.yaml`'s variables,
-memory, mounts and MCP servers (`agent.mcp`) too. An `agbox.local.yaml`
+memory, mounts, MCP servers (`agent.mcp`) and tools' tokens
+(`security.api_tokens`) too. An `agbox.local.yaml`
 with the old `compose:` is rewritten without it (see
 [below](#agboxlocalyaml-your-own-settings-and-this-machines)), and is not
 approved: the next start shows it and asks. What it
@@ -158,6 +159,7 @@ the top level is refused with what to write instead.
 | --- | --- | --- |
 | `outbound` | `strict` | `strict`: only the domains on your outbound list; `open`: the whole internet. |
 | `host_ports` | `[]` | TCP ports of this machine the sandbox may reach, at `host.docker.internal` (`[5432, 6379]`): those alone; the rest of this machine and the local network stay closed. See [below](#ports-of-this-machine). |
+| `api_tokens` | `{}` | Tokens for command-line tools that call an API over HTTPS (`gh`), by host: agbox's proxy adds them, the tool never holds one. See [below](#tokens-for-command-line-tools). |
 | `mcp_log` | `off` | `short` or `full`: log the agent's calls to remote MCP servers on this machine. See [below](#a-log-of-the-calls). |
 | `mcp_log_mask` | `[]` | More parameter names whose values a `full` log masks (`[customer_id]`), besides the built-in ones. |
 | `hidden` | `.env`, keys, `secrets/` | Patterns, like `.gitignore`'s: matching files and folders look empty. |
@@ -165,8 +167,9 @@ the top level is refused with what to write instead.
 
 ### auth and git
 
-`auth` names the tokens git and remote MCP servers may use (see
-[MCP servers](#a-remote-servers-token-kept-on-your-machine)), `git.access`
+`auth` names the tokens git, remote MCP servers and command-line tools may use
+(see [MCP servers](#a-remote-servers-token-kept-on-your-machine) and
+[tools](#tokens-for-command-line-tools)), `git.access`
 says which remote uses which, and `git.identity` sets the
 name and email on the agent's commits (empty: yours). See
 [git-and-credentials.md](git-and-credentials.md).
@@ -329,8 +332,8 @@ agbox egress-log --clear         # remove the log
 ```
 
 `via` tells how a connection was made. `tunnel` and `http` are the agent's own,
-with whatever credential it holds; `agent API`, `git` and `MCP` went through
-agbox's ports, with your tokens and to their hosts only. So a push to a remote
+with whatever credential it holds; `agent API`, `git`, `MCP` and `API token`
+(the hosts of `security.api_tokens`) went with your tokens, to their hosts only. So a push to a remote
 in `git.access` is `git`, and much sent to `github.com` in a `tunnel` is worth
 a look. It shows a leak after the fact, and prevents none.
 
@@ -532,8 +535,83 @@ agent:
 The agent can call the server through the proxy's port while the sandbox
 runs, but can never read the token or take it elsewhere. Give the token the
 least it needs. A server started in the sandbox (`command:`) that calls an API
-itself can't get a token this way yet: its secrets stay in `env`, where the
-agent can read them.
+itself can't get a token this way: what it has in `env` the agent can read. If
+it honours `HTTPS_PROXY`, give its API's host a token as
+[a command-line tool's](#tokens-for-command-line-tools).
+
+### Tokens for command-line tools
+
+`security.api_tokens` lets `gh`, `glab`, `curl` or a script call an API with
+your token without ever holding it. For GitHub's `gh`:
+
+```yaml
+# agbox.local.yaml
+auth:
+  github:
+    token: stored                    # `agbox auth set github`, or an op:// reference
+security:
+  api_tokens:
+    api.github.com: {auth: github}
+```
+
+An existing personal access token works, and so does the one `git.access`
+already uses: name the same `auth` entry. `gh` itself isn't in the default
+image: install it with `sandbox.install`.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `auth` | required | The token, by its name in `auth`. |
+| `send` | `bearer` | `bearer`: the token alone; `basic`: the stored `user:token`. |
+| `header` | | Instead of `send`: the header the token goes in by itself (`PRIVATE-TOKEN`). |
+| `methods` | all | Of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; another gets a 405. |
+| `paths` | all | Only requests below these get the token (`/repos/me/app`); the others go on without it. |
+| `env` | `GH_TOKEN` for `api.github.com` | Variables that hold a placeholder, for a tool that wants a token to be set (`[GITLAB_TOKEN]`). |
+
+Another example, read-only and for one project:
+
+```yaml
+    gitlab.com:
+      auth: gitlab
+      header: PRIVATE-TOKEN
+      methods: [GET, HEAD]
+      paths: [/api/v4/projects/1234]
+      env: [GITLAB_TOKEN]
+```
+
+**How it works.** The proxy ends the HTTPS connections to these hosts, and to
+no other, adds the token and sends each request on over HTTPS of its own, with
+the server's certificate checked. The tool sees a certificate made at that
+start, which only this sandbox trusts; the authority that signed it can sign
+nothing else (its key is deleted at once).
+
+**Give the token little.** The agent can't read it, but it can do all the
+token can while the sandbox runs, on every repository it covers. `methods`
+and `paths` narrow a REST API; they don't narrow GraphQL, where everything
+is a `POST` to `/graphql`, and `gh` uses it for much. A fine-grained token
+for this repository is the real limit.
+
+**Good to know**:
+
+- It needs `outbound: strict` and the host on the outbound list
+  (`api.github.com` is, with `github.com`), or the sandbox doesn't start.
+- A host is one exact name, on port 443. The agent's own API and the host of
+  a remote MCP server in `agent.mcp` are refused; that server takes `auth:`.
+- Git's requests never get this token: that is
+  [`git.access`](git-and-credentials.md)'s to give. But an API can change a
+  repository too (merge a pull request, write a file).
+- `gh` can't tell the repository from a remote agbox sends through its git
+  port, so `GH_REPO` is set when the folder has one GitHub repository; with
+  several, use `gh -R OWNER/REPO`. `gh pr create` then wants the branch pushed
+  and named: `--head BRANCH`.
+- A download that redirects to another host (release files, logs) needs that
+  host allowed, and gets no token. Uploading release files goes to
+  `uploads.github.com`, which is denied by default.
+- Cookies are dropped both ways: a session's would be a credential of its own.
+- A tool must use `HTTPS_PROXY` and HTTP/1.1 and trust the system's
+  certificates; agbox also sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and
+  `NODE_EXTRA_CA_CERTS`. Java, and a tool with certificates built in or pinned,
+  won't work with these hosts; neither will gRPC.
+- In an added project's `agbox.yaml` it is not used: the main one's counts.
 
 ### A log of the calls
 

@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-30
 
+- Added: `security.api_tokens` lets `gh`, `curl` and other tools call the hosts you list with a token of `auth` they never hold: the proxy opens those HTTPS requests and adds it. Needs `outbound: strict`. Every image is rebuilt once. `a206453`
 - Added: `sandbox.setup`, commands committed in `agbox.yaml` that set the project up in the sandbox as the agent's user before the agent starts, the first time and when they or its dependency files change. The agent can propose them. Every image is rebuilt once. `2295efd`
 
 ## 2026-12-29

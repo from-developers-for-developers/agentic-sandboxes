@@ -41,8 +41,11 @@ from . import (
 )
 from .agents import Agent, CredentialKind
 from .config import (
+    CA_BUNDLE,
     CONFIG_NAME,
+    GITHUB_API,
     SSH_APP_LOGIN,
+    TOOL_CA_FILE,
     Config,
     ConfigError,
     app_name,
@@ -54,7 +57,7 @@ from .rules import RULES_NAME
 
 HOME = "/home/agent"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "13"
+IMAGE_FORMAT = "14"
 # The image's label with the version of the agent in it.
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
@@ -93,6 +96,9 @@ GIT_TOKENS_TARGET = "/run/agbox-credential/git"
 # The tokens remote MCP servers' `auth:` gives hosts, for the proxy's API port
 # (config.API_PORT).
 API_TOKENS_TARGET = "/run/agbox-credential/api"
+# security.api_tokens: what the proxy adds, to which hosts' requests
+# (tools_setup).
+TOOLS_TARGET = "/run/agbox-credential/tools.json"
 # security.mcp_log: what the proxy needs for it (mcplog.setup), and the folder
 # the entrypoint makes the session's log in. In that folder too: the agent has
 # your user's ids, so only the closed folder keeps the log from it.
@@ -144,6 +150,9 @@ def _asset(name: str) -> str:
         .replace("@CREDENTIAL_TARGET@", CREDENTIAL_TARGET)
         .replace("@GIT_TOKENS_TARGET@", GIT_TOKENS_TARGET)
         .replace("@API_TOKENS_TARGET@", API_TOKENS_TARGET)
+        .replace("@TOOLS_TARGET@", TOOLS_TARGET)
+        .replace("@TOOL_CA_FILE@", TOOL_CA_FILE)
+        .replace("@CA_BUNDLE@", CA_BUNDLE)
         .replace("@MCP_LOG_SETUP_TARGET@", MCP_LOG_SETUP_TARGET)
         .replace("@MCP_LOG_TARGET@", MCP_LOG_TARGET)
         .replace("@EGRESS_LOG_TARGET@", EGRESS_LOG_TARGET)
@@ -156,6 +165,8 @@ SETUP_SH = _asset("setup.sh")
 # Sets up the network rules and the outbound proxy as root, then runs
 # everything as the agent user.
 ENTRYPOINT_SH = _asset("entrypoint.sh")
+# Makes the certificate the proxy shows for security.api_tokens' hosts.
+CERTIFICATE_SH = _asset("certificate.sh")
 # Run by the workspace helper, mounted from the state folder (not in the image).
 WORKSPACE_SH = _asset("workspace.sh")
 
@@ -206,6 +217,7 @@ def write_all(
     git: access.Setup | None = None,
     ssh_client_key: str | None = None,
     api_tokens: list[str] | None = None,
+    tool_tokens: list[str] | None = None,
     covered: workspace.Covered | None = None,
     setup_image: str = "",
     busy: bool = False,
@@ -218,7 +230,8 @@ def write_all(
     `ssh_client_key`: with `agbox enable ssh --app-login`, the public key
     your ssh logs in to the sandbox's sshd with;
     `api_tokens`: the "user:token" of each of config.api(agent)'s hosts, in
-    its order, to mount for the proxy; `covered`: what `hidden` and `replace`
+    its order, to mount for the proxy; `tool_tokens`: likewise of
+    config.tools' hosts; `covered`: what `hidden` and `replace`
     cover in the clones (None: worked out for the folders' checkouts);
     `setup_image`, `busy`: for sandbox.setup (projectsetup.text)."""
     kind = _kind(agent, token)
@@ -229,6 +242,7 @@ def write_all(
     _write(state / "empty", "")
     _write(state / "setup.sh", SETUP_SH)
     _write(state / "entrypoint.sh", ENTRYPOINT_SH)
+    _write(state / "certificate.sh", CERTIFICATE_SH)
     _write(state / "proxy.py", PROXY_PY)
     _write(state / "mcplog.py", MCPLOG_PY)
     _write(state / "fetch.py", FETCH_PY)
@@ -287,6 +301,8 @@ def write_all(
             credentials.write_private(
                 api_token_folder(config) / str(number), secret + "\n"
             )
+    if tool_tokens is not None and config.tools:
+        credentials.write_private(tools_file(config), tools_setup(config, tool_tokens))
     if config.setup:
         _write(projectsetup.file(config), projectsetup.text(config, setup_image, busy))
     if config.outbound == "strict":
@@ -360,12 +376,14 @@ def dockerfile(
         "COPY setup.sh /tmp/agbox-setup.sh",
         "RUN sh /tmp/agbox-setup.sh && rm /tmp/agbox-setup.sh",
         "COPY entrypoint.sh /usr/local/bin/agbox-entrypoint",
+        "COPY certificate.sh /usr/local/bin/agbox-certificate",
         "COPY proxy.py /usr/local/bin/agbox-proxy",
         "COPY mcplog.py /usr/local/bin/agbox_mcplog.py",
         "COPY fetch.py /usr/local/bin/agbox-fetch",
         "COPY project_setup.py /usr/local/bin/agbox-project-setup",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
-        "/usr/local/bin/agbox-fetch /usr/local/bin/agbox-project-setup "
+        "/usr/local/bin/agbox-certificate /usr/local/bin/agbox-fetch "
+        "/usr/local/bin/agbox-project-setup "
         "&& chmod 644 /usr/local/bin/agbox_mcplog.py",
     ]
     if config.ssh:
@@ -410,7 +428,7 @@ def dockerfile(
     ]
     body = "\n".join(lines) + "\n"
     recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + MCPLOG_PY + FETCH_PY
-    recipe += PROJECT_SETUP_PY
+    recipe += PROJECT_SETUP_PY + CERTIFICATE_SH
     if config.ssh:
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
@@ -515,6 +533,27 @@ def api_token_folder(config: Config) -> Path:
     """Where remote MCP servers' tokens are copied at each start, mounted for the proxy
     and removed once no sandbox of the folder runs."""
     return config.state_dir / "credentials" / "api"
+
+
+def tools_file(config: Config) -> Path:
+    """What the proxy needs for security.api_tokens, tokens included, copied
+    at each start like the others and removed with them."""
+    return config.state_dir / "credentials" / "tools.json"
+
+
+def tools_setup(config: Config, secrets: list[str]) -> str:
+    """tools_file's text (sandbox_proxy.tools), from the "user:token" of each
+    of config.tools' hosts, in its order."""
+    return json.dumps(
+        {
+            tool.host: {
+                "header": tool.header_line(secret),
+                "methods": tool.methods,
+                "paths": tool.paths,
+            }
+            for tool, secret in zip(config.tools.values(), secrets, strict=True)
+        }
+    )
 
 
 def mcp_log_setup_file(config: Config) -> Path:
@@ -825,6 +864,21 @@ def compose_yaml(
                 "type": "bind",
                 "source": str(api_token_folder(config)),
                 "target": API_TOKENS_TARGET,
+                "read_only": True,
+            }
+        )
+    if config.tools:
+        # The proxy opens these hosts' HTTPS connections to add their tokens,
+        # with a certificate the entrypoint makes; the tools hold placeholders.
+        environment["AGBOX_TOOL_HOSTS"] = " ".join(config.tools)
+        environment.update(config.tool_environment)
+        if GITHUB_API in config.tools and git is not None and git.github:
+            environment["GH_REPO"] = git.github
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(tools_file(config)),
+                "target": TOOLS_TARGET,
                 "read_only": True,
             }
         )

@@ -51,7 +51,7 @@ All under `src/agentic_sandboxes/`:
 | `approval.py` | Approved copies of the settings, and the prompt when they changed; `shown` prints text the agent may have written with its control characters as visible codes. |
 | `buildguard.py` | What the base image is built from (a Dockerfile's text; a compose service's `image`, `build` and Dockerfile; the compose project name), compared with the approved copy before a start, and the refused build options. |
 | `outbound.py` | The outbound list on the host: defaults (and the upload hosts refused by default), per-folder and global changes, `domain:port` entries, and the effective list published for running sandboxes. |
-| `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. Listed domains on ports 443, 80 and 22 (others only as `domain:port`); on 443 the TLS ClientHello's SNI must name the domain asked for. A second port (127.0.0.1:3129) takes the agent's plain-HTTP API calls (`GET`/`POST`, the agent's paths only) and sends them over HTTPS to its API host alone with the token in its kind's header (`AGBOX_CREDENTIAL_HEADER`: `Authorization: Bearer` or `x-api-key`), dropping any credential header the agent sent; without a known kind it doesn't start. For remotes `git.access` gives a token, a third port (127.0.0.1:3130) takes git's smart-HTTP requests for those repositories only (`/HOST/PATH.git/info/refs`, `git-upload-pack`, `git-receive-pack`; compared case-insensitively, without trailing `.git`) and sends them to the host with its token as Basic authorization; the entrypoint points those remotes' URLs there with `url.<port>.insteadOf` in the system git config, an SSH one's too, and every other SSH remote to its repository's HTTPS address (`access.py`). |
+| `sandbox_proxy.py` | The proxy inside the sandbox (standard library only); copied into the image as `/usr/local/bin/agbox-proxy`. Listed domains on ports 443, 80 and 22 (others only as `domain:port`); on 443 the TLS ClientHello's SNI must name the domain asked for. A second port (127.0.0.1:3129) takes the agent's plain-HTTP API calls (`GET`/`POST`, the agent's paths only) and sends them over HTTPS to its API host alone with the token in its kind's header (`AGBOX_CREDENTIAL_HEADER`: `Authorization: Bearer` or `x-api-key`), dropping any credential header the agent sent; without a known kind it doesn't start. For remotes `git.access` gives a token, a third port (127.0.0.1:3130) takes git's smart-HTTP requests for those repositories only (`/HOST/PATH.git/info/refs`, `git-upload-pack`, `git-receive-pack`; compared case-insensitively, without trailing `.git`) and sends them to the host with its token as Basic authorization; the entrypoint points those remotes' URLs there with `url.<port>.insteadOf` in the system git config, an SSH one's too, and every other SSH remote to its repository's HTTPS address (`access.py`). For the hosts of `security.api_tokens` (`AGBOX_TOOL_HOSTS`) it ends the tunnel's TLS itself (`OpenedTls`) and sends each request on with the host's token (`ToolHandler`). |
 | `projectsetup.py` | `sandbox.setup` on the host: the file that hands the commands over, and what of the image they depend on. |
 | `sandbox_project_setup.py` | `sandbox.setup` in the sandbox (standard library only), copied into the image as `/usr/local/bin/agbox-project-setup`: whether the commands have to run (a record in the clone's `.git`, which decides nothing else), running them as the agent's user, telling the agent of a failure, then becoming the agent. |
 | `sandbox_mcplog.py` | The proxy's log of MCP calls (`security.mcp_log`; standard library only), copied into the image beside it as `agbox_mcplog.py`: reading the calls' JSON once they are over, masking secrets (`Scrubber`), the entries and the log's limits. With it, the proxy's API port takes every logged server's calls as `/NAME/PATH`. |
@@ -66,7 +66,7 @@ All under `src/agentic_sandboxes/`:
 | `tui.py` | The terminal widgets the wizard uses. |
 | `credentials.py` | The agent's token (and the other tokens agbox stores): kept in the macOS Keychain or a private file, never in the folder. Which kind it is (subscription token, API key) is the agent's `Credential` (`agents/`), told by how it starts. |
 | `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings and MCP paths. |
-| `assets/` | The shell scripts the image runs: `setup.sh` (build time) and `entrypoint.sh` (every start). |
+| `assets/` | The shell scripts the image runs: `setup.sh` (build time), `entrypoint.sh` (every start) and `certificate.sh`, which makes the certificate for `security.api_tokens`' hosts. |
 | `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell; goes on with the agent's last conversation after an applied proposal), `proposals` (asks you about the agent's proposal), `domains`, `token` (the agent's token: stored after its kind is checked, or got from `claude setup-token` in a throwaway container of agbox's own sign-in image: the default base and the agent's CLI, `generate.setup_dockerfile`). |
 
 ## What a start does
@@ -108,7 +108,9 @@ All under `src/agentic_sandboxes/`:
    (`AGBOX_GATEWAYS`), and the local network blocked; with `security.outbound: strict`,
    only the proxy's user may leave), closes
    the token's mount folder to all but root and copies the token where only
-   the proxy's user can read it, starts the proxy as its own user, writes the
+   the proxy's user can read it, makes the certificate for
+   `security.api_tokens`' hosts and has the sandbox trust it, starts the proxy
+   as its own user, writes the
    remotes' HTTPS rewrites into the system git config, and then runs the agent as `agent` with
    no capabilities and `no-new-privileges`. Root has only the capabilities
    this takes (`generate.capabilities`); started as anyone else, the
@@ -141,7 +143,7 @@ on every start:
 | --- | --- |
 | `compose.<agent>.yaml` | The service: mounts, environment (with this terminal's `TERM`, `TERM_PROGRAM`, … when set), networks, user, capabilities, process and memory limits and the read-only `sandbox.mounts` (`agent.env` goes into the agent's managed settings instead, never the container's environment). Nothing is merged over it. |
 | `<agent>.Dockerfile` | The image recipe, ending in its `agbox.recipe` label. |
-| `setup.sh`, `entrypoint.sh`, `proxy.py`, `mcplog.py`, `fetch.py`, `project_setup.py` | Copied into the image. |
+| `setup.sh`, `entrypoint.sh`, `certificate.sh`, `proxy.py`, `mcplog.py`, `fetch.py`, `project_setup.py` | Copied into the image. |
 | `project-setup.json` | With `sandbox.setup`: its commands and what they need, mounted read-only. |
 | `empty` | The empty file mounted over hidden files. |
 | `skills/` | agbox's skills, mounted read-only for the entrypoint to copy where the agent reads them. |

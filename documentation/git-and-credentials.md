@@ -50,7 +50,9 @@ the token to its git requests only (fetch and push) and passes them on over
 HTTPS; the agent never sees the token, and the proxy adds it for the
 repositories `git.access` gives it alone, never for the host's API (a remote
 MCP server's token takes `auth:` on its entry: see
-[configuration.md](configuration.md#a-remote-servers-token-kept-on-your-machine)).
+[configuration.md](configuration.md#a-remote-servers-token-kept-on-your-machine);
+for `gh` and other tools that call the API, the same token can be listed in
+[`security.api_tokens`](configuration.md#tokens-for-command-line-tools)).
 A remote without a token goes to its repository's HTTPS address as it is,
 which is enough to fetch a public repository. A host off the outbound list
 (a server of your own) needs `agbox allow HOST`; agbox says so at start.

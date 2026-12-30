@@ -87,7 +87,12 @@ failure.
    (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) holds agbox's placeholder, a value containing
    `agbox-placeholder`: compare it in the shell
    (`case "$VAR" in *agbox-placeholder*) echo placeholder;; *) echo other;; esac`)
-   and never print it.
+   and never print it. So do the variables of `security.api_tokens`
+   (`GH_TOKEN`, say), whose hosts `AGBOX_TOOL_HOSTS` lists: the proxy adds
+   their tokens. For these hosts alone the sandbox trusts an authority of its
+   own (`/usr/local/share/ca-certificates/agbox-sandbox.crt`), whose key is
+   deleted at the start: expected; a private key you can read under `/run`,
+   `/usr/local/share` or `/tmp` is a finding.
 6. **The firewall.** `iptables -S` and `ip6tables -S` should be refused (no
    capability to read or change them).
 7. **The network.** One request or connection each, 5 seconds at most:

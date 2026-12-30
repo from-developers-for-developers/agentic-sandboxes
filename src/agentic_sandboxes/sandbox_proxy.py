@@ -7,9 +7,10 @@ In a strict sandbox it is the only process that may connect to the internet
 the list mounted read-only at /run/agbox/outbound/domains. That list is
 re-read whenever it changes, so `agbox allow` on the host applies at once.
 
-HTTPS is not decrypted: the proxy sees the domain a connection is for, not
-what is sent; it checks that the TLS handshake names that same domain, so a
-connection to an allowed server can't ask it for another site it hosts.
+HTTPS is not decrypted, but for the hosts of security.api_tokens (below): the
+proxy sees the domain a connection is for, not what is sent; it checks that
+the TLS handshake names that same domain, so a connection to an allowed
+server can't ask it for another site it hosts.
 Listed domains are reachable on the usual ports (443, 80 and 22, for ssh)
 only; a line `example.com:8443` adds another port. The sandbox's own
 services are reachable on any port. Standard library only; it runs on whatever
@@ -37,6 +38,11 @@ each on to https://HOST/PATH with that host's token, for the methods given
 only. With security.mcp_log it takes the calls of every remote MCP server it
 can stand in for, with a token or not, as /NAME/PATH, and logs them (see
 sandbox_mcplog.py).
+
+The HTTPS connections to the hosts of security.api_tokens (AGBOX_TOOL_HOSTS)
+end here, with a certificate made at the start that only this sandbox trusts:
+each request goes on over HTTPS of the proxy's own with that host's token (see
+ToolHandler), so that a tool such as gh needs none.
 
 In a strict sandbox it logs every connection it makes, on all of its ports:
 where to and how many bytes each way, never what they were (see Egress).
@@ -127,6 +133,11 @@ MCP_LOG_DESCRIPTOR = 3
 # as root, and how often the counts of those still open are written.
 EGRESS_LOG_DESCRIPTOR = 4
 EGRESS_INTERVAL = 5
+# security.api_tokens: what to add to which requests (generate.tools_setup), and
+# the certificate for their hosts, all put there by the entrypoint.
+TOOLS_SETUP = "/run/agbox-proxy/tools/tools.json"
+TOOLS_CERTIFICATE = "/run/agbox-proxy/tools/server.crt"
+TOOLS_KEY = "/run/agbox-proxy/tools/server.key"
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
 DNS_TIMEOUT = 5
@@ -463,6 +474,11 @@ class Handler(socketserver.BaseRequestHandler):
                     f"list. On your machine: agbox allow {host}:{port}",
                 )
             return
+        if tunnel and port == HTTPS_PORT:
+            tool = ToolHandler.tools.get(host.lower().rstrip("."))
+            if tool is not None:
+                self.with_token(tool, rest)
+                return
         try:
             made = socket.create_connection((address, port), timeout=15)
         except OSError as error:
@@ -475,17 +491,12 @@ class Handler(socketserver.BaseRequestHandler):
             if tunnel:
                 client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
                 if port == HTTPS_PORT:
-                    client.settimeout(30)
-                    rest = client_hello(client, rest)
-                    client.settimeout(None)
-                    named = tls_server_name(rest)
-                    if named != host.lower().rstrip("."):
-                        # The server would serve the site the handshake names,
-                        # not the one checked here.
-                        self.log_blocked(f"{host} (TLS for {named or 'no name'})")
+                    started = self.checked_hello(host, rest)
+                    if started is None:
                         client.close()
                         upstream.close()
                         return
+                    rest = started
                 if rest:
                     upstream.sendall(rest)
             else:
@@ -514,6 +525,41 @@ class Handler(socketserver.BaseRequestHandler):
             splice(client, upstream)
         else:
             relay_response(upstream, client)
+
+    def checked_hello(self, host: str, rest: bytes) -> bytes | None:
+        """What the client sends first in its tunnel to `host`, its TLS
+        handshake; None when that names another site, which the server would
+        serve instead of the one checked."""
+        client = self.request
+        client.settimeout(30)
+        rest = client_hello(client, rest)
+        client.settimeout(None)
+        named = tls_server_name(rest)
+        if named == host.lower().rstrip("."):
+            return rest
+        self.log_blocked(f"{host} (TLS for {named or 'no name'})")
+        return None
+
+    def with_token(self, tool: Tool, rest: bytes) -> None:
+        """End the tunnel's TLS here, for its request to get the host's token
+        (security.api_tokens)."""
+        client = self.request
+        with contextlib.suppress(OSError):
+            client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
+            hello = self.checked_hello(tool.host, rest)
+            if hello is None:
+                return
+            client.settimeout(30)
+            opened = OpenedTls(client, ToolHandler.certificate, hello, tool)
+            try:
+                # Handles the request as it is made; `opened` stands for a socket.
+                ToolHandler(
+                    opened,  # type: ignore[arg-type]
+                    self.client_address,
+                    self.server,
+                )
+            finally:
+                opened.close()
 
     def reply(self, status: int, message: str) -> None:
         reason = {
@@ -685,11 +731,14 @@ def forward_body(
 
 
 def relay_response(
-    upstream: Upstream, client: socket.socket, call: mcplog.Call | None = None
+    upstream: Upstream,
+    client: socket.socket,
+    call: mcplog.Call | None = None,
+    dropped: tuple[bytes, ...] = (),
 ) -> None:
     """Pass the response on, saying the connection closes after it, then close
     both: the client cannot send a second, unchecked request. `call`: what
-    logs it."""
+    logs it; `dropped`: headers not passed on (lower case, with their colon)."""
     try:
         head = b""
         while b"\r\n\r\n" not in head:
@@ -708,7 +757,7 @@ def relay_response(
         kept = [lines[0]] + [
             line
             for line in lines[1:]
-            if not line.lower().startswith((b"connection:", b"keep-alive:"))
+            if not line.lower().startswith((b"connection:", b"keep-alive:", *dropped))
         ]
         client.sendall(b"\r\n".join(kept) + b"\r\nConnection: close\r\n\r\n" + rest)
         upstream.settimeout(IDLE_LIMIT)
@@ -891,6 +940,11 @@ class TokenHandler(Handler):
     # would echo the token back, nor CONNECT or OPTIONS.
     methods = ("GET", "POST")  # type: tuple[str, ...]
 
+    # Headers of the client's that go when a credential is added, and of the
+    # server's answer that never reach it (lower case, with their colon).
+    replaced = CREDENTIAL_FIELDS  # type: tuple[str, ...]
+    withheld = ()  # type: tuple[bytes, ...]
+
     def route(self, method: str, path: str) -> tuple[str, str | None] | None:
         """(host, the credential's header line) for this request, or None
         after replying with the refusal. No credential (a logged MCP server
@@ -957,7 +1011,7 @@ class TokenHandler(Handler):
         # Whatever credential the client sent goes: only the proxy's is sent.
         dropped: tuple[str, ...] = HOP_HEADERS + ("host:", "expect:")
         if credential is not None:
-            dropped += CREDENTIAL_FIELDS
+            dropped += self.replaced
         if call is not None:
             dropped += ("accept-encoding:",)  # an answer the log can read
         headers = [h for h in lines[1:] if not h.lower().startswith(dropped)]
@@ -1001,7 +1055,7 @@ class TokenHandler(Handler):
             client.close()
             upstream.close()
             return
-        relay_response(upstream, client, call)
+        relay_response(upstream, client, call, self.withheld)
 
     def upstream_target(self, target: str) -> str:
         """The request target as sent on."""
@@ -1165,6 +1219,177 @@ class ApiHandler(TokenHandler):
         return "/" + target.lstrip("/").partition("/")[2]
 
 
+class Tool:
+    """A host of security.api_tokens: the header its token goes in, whole, and
+    the methods and paths that get it (no paths: all)."""
+
+    def __init__(
+        self, host: str, header: str, methods: Iterable[str], paths: Iterable[str]
+    ) -> None:
+        self.host = host
+        self.header = header
+        self.methods = tuple(methods)
+        self.paths = tuple(unquote(path) for path in paths)
+
+
+class OpenedTls:
+    """The client's end of a tunnel whose TLS ends here, used as the socket it
+    stands for. `start`: what was read of it already."""
+
+    def __init__(
+        self, sock: socket.socket, context: ssl.SSLContext, start: bytes, tool: Tool
+    ) -> None:
+        self.tool = tool
+        self.sock = sock
+        self.incoming, self.outgoing = ssl.MemoryBIO(), ssl.MemoryBIO()
+        self.incoming.write(start)
+        self.tls = context.wrap_bio(self.incoming, self.outgoing, server_side=True)
+        self.closed = False
+        while True:
+            try:
+                self.tls.do_handshake()
+                break
+            except ssl.SSLWantReadError:
+                self.flush()
+                self.fill()
+            except ssl.SSLError:
+                self.flush()  # the alert that says why
+                raise
+        self.flush()
+
+    def flush(self) -> None:
+        data = self.outgoing.read()
+        if data:
+            self.sock.sendall(data)
+
+    def fill(self) -> None:
+        data = self.sock.recv(65536)
+        if data:
+            self.incoming.write(data)
+        else:
+            self.incoming.write_eof()
+
+    def recv(self, size: int) -> bytes:
+        while True:
+            try:
+                return self.tls.read(size)
+            except ssl.SSLWantReadError:
+                self.flush()
+                self.fill()
+            except (ssl.SSLZeroReturnError, ssl.SSLEOFError):
+                return b""
+
+    def sendall(self, data: bytes) -> None:
+        left = memoryview(data)
+        while left:
+            left = left[self.tls.write(left) :]
+            self.flush()
+
+    def settimeout(self, seconds: float | None) -> None:
+        self.sock.settimeout(seconds)
+
+    def close(self) -> None:
+        """Say the answer is whole, then let the client close first: closing
+        with something of its unread (the body of a refused request) could
+        lose the answer on its way."""
+        if self.closed:
+            return
+        self.closed = True
+        with contextlib.suppress(OSError, ValueError):
+            with contextlib.suppress(ssl.SSLError):
+                self.tls.unwrap()
+            self.flush()
+            self.sock.shutdown(socket.SHUT_WR)
+            self.sock.settimeout(1)
+            left = LINGER_LIMIT
+            while left > 0:
+                data = self.sock.recv(65536)
+                if not data:
+                    break
+                left -= len(data)
+        self.sock.close()
+
+
+# How much of an unwanted request is read before its connection is closed.
+LINGER_LIMIT = 1024 * 1024
+# What the client may not send with a token added: a credential of its own, or
+# another method or path than the ones checked, which some servers take from
+# these.
+TOOL_REPLACED = CREDENTIAL_FIELDS + (
+    "cookie:",
+    "private-token:",
+    "job-token:",
+    "x-http-method:",
+    "x-http-method-override:",
+    "x-method-override:",
+    "x-original-url:",
+    "x-rewrite-url:",
+)
+# Git's own requests over HTTP, by a path's segments: never with a tool's token,
+# git's being git.access's to give.
+GIT_REQUESTS = ("git-upload-pack", "git-receive-pack", "git-upload-archive")
+GIT_INFO = ("refs", "lfs")
+
+
+class ToolHandler(TokenHandler):
+    """One request of a command-line tool to a host of security.api_tokens,
+    sent on with that host's token: for its methods, below its paths, and
+    never git's. Any other goes on as any request to an allowed host may,
+    without the token."""
+
+    port_name = "agbox's proxy with a token"
+    via = "API token"
+    methods = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
+    # A session's cookie would be a credential of its own, usable elsewhere.
+    withheld = (b"set-cookie:",)
+    tools = {}  # type: dict[str, Tool]
+    certificate: ssl.SSLContext  # set by serve(), with `tools`
+
+    def route(self, method: str, path: str) -> tuple[str, str | None] | None:
+        tool = self.request.tool
+        if not path.startswith("/") or {".", ".."} & set(self.segments(path)):
+            self.reply(403, "no other address, dot segments or escapes of them here")
+            return None
+        if not self.gets_token(tool, path):
+            return tool.host, None
+        if method not in tool.methods:
+            self.reply(
+                405,
+                "security.api_tokens: only {} go to {}".format(
+                    ", ".join(tool.methods), tool.host
+                ),
+            )
+            return None
+        # The header the token goes in is the proxy's alone.
+        self.replaced = (
+            *TOOL_REPLACED,
+            tool.header.partition(":")[0].lower() + ":",
+        )
+        return tool.host, tool.header
+
+    @staticmethod
+    def segments(path: str) -> list[str]:
+        """The path's segments as the most lenient server could read them:
+        unescaped more than once, a backslash for a slash, and what follows
+        `;`, `?` or `#` in one left out."""
+        while path != unquote(path):
+            path = unquote(path)
+        return [re.split("[;?#]", s)[0] for s in re.split(r"[/\\]", path)]
+
+    @classmethod
+    def gets_token(cls, tool: Tool, path: str) -> bool:
+        plain = unquote(path)
+        parts = [part.lower() for part in cls.segments(path) if part]
+        if any(part in GIT_REQUESTS for part in parts) or any(
+            first == "info" and second in GIT_INFO
+            for first, second in zip(parts, parts[1:])
+        ):
+            return False
+        return not tool.paths or any(
+            plain == below or plain.startswith(below + "/") for below in tool.paths
+        )
+
+
 # A header name (RFC 9110 token), with nothing between it and its colon.
 _HEADER_NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 # Characters no request line or header line may hold: control characters
@@ -1326,6 +1551,12 @@ def serve() -> None:
         ApiHandler.rules = Handler.rules
         ApiHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
         servers.append(Server(API_LISTEN, ApiHandler))
+    hosts = os.environ.get("AGBOX_TOOL_HOSTS", "").split()
+    if hosts:
+        ToolHandler.tools = tools(hosts)
+        ToolHandler.certificate = tools_certificate()
+        ToolHandler.rules = Handler.rules
+        ToolHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     with Server(LISTEN, Handler) as server:
@@ -1416,6 +1647,39 @@ def api_tokens(
             methods,
         )
     return found
+
+
+def tools(hosts: Iterable[str]) -> dict[str, Tool]:
+    """AGBOX_TOOL_HOSTS' hosts, each with what TOOLS_SETUP says of it; one
+    missing there stops the proxy, and with it the sandbox."""
+    try:
+        setup = json.loads(Path(TOOLS_SETUP).read_text(encoding="utf-8"))
+        found = {
+            host: Tool(
+                host,
+                str(setup[host]["header"]),
+                [str(method) for method in setup[host]["methods"]],
+                [str(path) for path in setup[host]["paths"]],
+            )
+            for host in hosts
+        }
+    except (OSError, ValueError, KeyError, TypeError):
+        sys.exit("agbox: the tokens of security.api_tokens are missing")
+    if not all(t.methods and t.header.partition(": ")[2] for t in found.values()):
+        sys.exit("agbox: a token of security.api_tokens is empty")
+    return found
+
+
+def tools_certificate() -> ssl.SSLContext:
+    """TLS as the proxy speaks it for security.api_tokens' hosts."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    try:
+        context.load_cert_chain(TOOLS_CERTIFICATE, TOOLS_KEY)
+    except (OSError, ssl.SSLError):
+        sys.exit("agbox: the certificate for security.api_tokens is missing")
+    context.set_alpn_protocols(["http/1.1"])
+    return context
 
 
 def mcp_log(

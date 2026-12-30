@@ -37,6 +37,9 @@ what the sandbox says it cannot. For example:
   git reaches every remote over HTTPS);
 - with a `token:` in `auth`, reading the token, or having the proxy send it
   with a request to a repository `git.access` doesn't give it;
+- with `security.api_tokens`, reading the token, having the proxy send it to
+  another host or outside the entry's `methods` and `paths`, or using the
+  sandbox's certificate authority to stand in for a host;
 - with `security.outbound: strict`, reading or changing the egress log from
   inside, or making a connection through the proxy that it leaves out (but
   for what limitations.md says of it);
@@ -96,6 +99,13 @@ into the sandbox.
 keeps its token as the agent's token below is kept; the proxy's git port
 adds it to the git requests of the repositories `git.access` gives it, and
 nothing else.
+
+**Command-line tools' tokens, when you ask for them.** For the hosts
+`security.api_tokens` lists, and no other, the proxy decrypts the sandbox's
+HTTPS requests to add your token, and sends them on over HTTPS. The
+certificate authority this takes is made in the sandbox at each start, trusted
+there alone, limited to those hosts, and its key is deleted before the agent
+runs.
 
 **The agent's token.** `agbox token set` (or `agbox token setup`) keeps the
 agent's token or API key in the macOS Keychain (elsewhere a
