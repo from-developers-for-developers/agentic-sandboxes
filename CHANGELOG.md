@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-30
 
-- Added: `sandbox.setup`, commands that set the project up (`npm ci`, a build, a script), committed in `agbox.yaml` for everyone. They run in the clone as the agent's user, with its limits, before the agent starts: the first time, and when they or the project's dependency files change. A failure doesn't stop the session, and the agent is told. The agent can propose them. Every image is rebuilt once.
+- Added: `sandbox.setup`, commands committed in `agbox.yaml` that set the project up in the sandbox as the agent's user before the agent starts, the first time and when they or its dependency files change. The agent can propose them. Every image is rebuilt once. `2295efd`
 
 ## 2026-12-29
 
