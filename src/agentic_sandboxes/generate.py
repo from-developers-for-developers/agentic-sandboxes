@@ -32,8 +32,10 @@ from . import (
     mcplog,
     outbound,
     projects,
+    projectsetup,
     proposal,
     sandbox_fetch,
+    sandbox_project_setup,
     sessionrequests,
     workspace,
 )
@@ -52,12 +54,15 @@ from .rules import RULES_NAME
 
 HOME = "/home/agent"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "12"
+IMAGE_FORMAT = "13"
 # The image's label with the version of the agent in it.
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
 MCPLOG_PY = (Path(__file__).with_name("sandbox_mcplog.py")).read_text(encoding="utf-8")
 FETCH_PY = (Path(__file__).with_name("sandbox_fetch.py")).read_text(encoding="utf-8")
+PROJECT_SETUP_PY = (
+    Path(__file__).with_name("sandbox_project_setup.py").read_text(encoding="utf-8")
+)
 # agbox's own skills, mounted read-only here; the entrypoint copies them where
 # the agent reads skills.
 SSH_SESSION_PY = (Path(__file__).with_name("sandbox_ssh_session.py")).read_text(
@@ -134,6 +139,7 @@ def _asset(name: str) -> str:
         .replace("@REQUESTS_SOCKET@", sandbox_fetch.SOCKET)
         .replace("@HOME@", HOME)
         .replace("@SKILLS_TARGET@", SKILLS_TARGET)
+        .replace("@PROJECT_SETUP_TARGET@", sandbox_project_setup.TARGET)
         .replace("@DNS_PORT@", str(DNS_PORT))
         .replace("@CREDENTIAL_TARGET@", CREDENTIAL_TARGET)
         .replace("@GIT_TOKENS_TARGET@", GIT_TOKENS_TARGET)
@@ -201,6 +207,8 @@ def write_all(
     ssh_client_key: str | None = None,
     api_tokens: list[str] | None = None,
     covered: workspace.Covered | None = None,
+    setup_image: str = "",
+    busy: bool = False,
 ) -> Path:
     """Write the generated files. dockerfile_text=None keeps the existing
     Dockerfile; `memory`: Docker's total, in bytes, to limit the sandbox to a
@@ -211,7 +219,8 @@ def write_all(
     your ssh logs in to the sandbox's sshd with;
     `api_tokens`: the "user:token" of each of config.api(agent)'s hosts, in
     its order, to mount for the proxy; `covered`: what `hidden` and `replace`
-    cover in the clones (None: worked out for the folders' checkouts)."""
+    cover in the clones (None: worked out for the folders' checkouts);
+    `setup_image`, `busy`: for sandbox.setup (projectsetup.text)."""
     kind = _kind(agent, token)
     state = config.state_dir
     state.mkdir(parents=True, exist_ok=True)
@@ -223,6 +232,7 @@ def write_all(
     _write(state / "proxy.py", PROXY_PY)
     _write(state / "mcplog.py", MCPLOG_PY)
     _write(state / "fetch.py", FETCH_PY)
+    _write(state / "project_setup.py", PROJECT_SETUP_PY)
     _write(state / "ssh_session.py", SSH_SESSION_PY)
     _write(state / "workspace.sh", WORKSPACE_SH)
     for name, text in SKILLS.items():
@@ -242,6 +252,7 @@ def write_all(
         "ssh-started-*",
         "ssh-checked-*",
         "workspace",
+        projectsetup.FILE_NAME,
     ]
     _write(state / ".dockerignore", "".join(f"{line}\n" for line in ignored))
     managed = managed_files(config, agent, kind)
@@ -276,6 +287,8 @@ def write_all(
             credentials.write_private(
                 api_token_folder(config) / str(number), secret + "\n"
             )
+    if config.setup:
+        _write(projectsetup.file(config), projectsetup.text(config, setup_image, busy))
     if config.outbound == "strict":
         egress.prepare(config)
     if mcplog.servers(config, agent.name):
@@ -350,8 +363,10 @@ def dockerfile(
         "COPY proxy.py /usr/local/bin/agbox-proxy",
         "COPY mcplog.py /usr/local/bin/agbox_mcplog.py",
         "COPY fetch.py /usr/local/bin/agbox-fetch",
+        "COPY project_setup.py /usr/local/bin/agbox-project-setup",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
-        "/usr/local/bin/agbox-fetch && chmod 644 /usr/local/bin/agbox_mcplog.py",
+        "/usr/local/bin/agbox-fetch /usr/local/bin/agbox-project-setup "
+        "&& chmod 644 /usr/local/bin/agbox_mcplog.py",
     ]
     if config.ssh:
         lines += ["", "# agbox enable ssh: what SSH apps connect to", *_ssh_steps()]
@@ -395,6 +410,7 @@ def dockerfile(
     ]
     body = "\n".join(lines) + "\n"
     recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + MCPLOG_PY + FETCH_PY
+    recipe += PROJECT_SETUP_PY
     if config.ssh:
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
@@ -668,6 +684,11 @@ def compose_yaml(
                 "target": SKILLS_TARGET,
                 "read_only": True,
             }
+        )
+    if config.setup:
+        # Run by the entrypoint as the agent's user, never as root.
+        volumes.append(
+            over(Path(sandbox_project_setup.TARGET), str(projectsetup.file(config)))
         )
     # Where the agent writes what it proposes for this sandbox: the one
     # writable folder of agbox's state, read on this machine only as a

@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .. import (
     access,
@@ -25,7 +26,9 @@ from .. import (
     outbound,
     progress,
     projects,
+    projectsetup,
     proposal,
+    sandbox_project_setup,
     selfanalysis,
     sessionrequests,
     sshhost,
@@ -241,6 +244,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
             ssh_client_key=ssh_client_key(config),
             api_tokens=api_tokens,
             covered=covered,
+            **_setup(config, agent),
         )
     with progress.step("bringing the sandbox's clone up to date"):
         workspace_cli.fill(config, agent)
@@ -259,6 +263,17 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     for warning in warnings:
         print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
     return compose
+
+
+def _setup(config: cfg.Config, agent: Agent) -> dict[str, Any]:
+    """What write_all needs for sandbox.setup, asked of Docker."""
+    if not config.setup:
+        return {}
+    labels = docker.image_labels(generate.image_name(config, agent)) or {}
+    return {
+        "setup_image": projectsetup.image_key(config, labels),
+        "busy": workspace_cli.running(config),
+    }
 
 
 def _rebuild(config: cfg.Config, agent: Agent, version: str | None) -> None:
@@ -443,15 +458,23 @@ def run(
                 "root, then runs the agent"
             )
             requests = _requests(config, agent)
-            mount = (
+            options = (
                 ["--volume", f"{requests.path}:{sessionrequests.TARGET}"]
                 if requests is not None
                 else []
             )
+            if config.setup and verify and agent.skills_dir and config.self_analysis:
+                # The agent's own session: it is told when the setup fails.
+                tell = (
+                    sandbox_project_setup.TELL_ADD
+                    if why
+                    else sandbox_project_setup.TELL_NEW
+                )
+                options += ["--env", f"{sandbox_project_setup.TELL}={tell}"]
             began = time.monotonic()
             try:
                 code = _compose(
-                    config, compose, ["run", "--rm", *mount, agent.name, *started]
+                    config, compose, ["run", "--rm", *options, agent.name, *started]
                 )
                 lasted = time.monotonic() - began
                 progress.note(f"the container exited (code {code})")

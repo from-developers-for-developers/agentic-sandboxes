@@ -85,7 +85,8 @@ what is set and keeps the rest.
 its own settings.
 
 At the first start the agent checks what the project needs (tools, versions,
-services, domains) and proposes what its sandbox is missing. When you type
+services, domains) and proposes what its sandbox is missing, and the commands
+that set the project up for everyone (`sandbox.setup`). When you type
 `/exit`, agbox shows the proposal with the agent's reason for each line, and
 applies it, rebuilds and lets the agent check the result only if you agree.
 Later, `/agbox-setup` in the agent does the same for whatever is missing.
@@ -124,6 +125,8 @@ sandbox:
   image: service:app          # build on what the compose service `app` uses
   install:                    # commands run as root while the image is built
     - apt-get update && apt-get install -y --no-install-recommends jq
+  setup:                      # commands run in the clone, as the agent, before it starts
+    - npm ci
   services: [mysql]           # compose services the agent may reach by name
 security:
   outbound: strict            # only the domains on your list (`agbox allow`)

@@ -48,11 +48,11 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     workspace.make_folders(config)
     image = generate.image_name(config, agent)
     with startlock.workspace(config):
-        running = _running(config)
+        busy = running(config)
         for clone in clones:
             exists = docker.volume_exists(clone.volume)
             leave = _agents_entries(clone, image) if exists else []
-            if running and exists:
+            if busy and exists:
                 inbound = _git_in(clone, image, workspace.SYNC_GIT, leave)
                 _helper(clone, image, workspace.SYNC_FILES)
             else:
@@ -370,16 +370,16 @@ def push(config: cfg.Config, force: bool = False) -> int:
     workspace.check_repositories(config)
     refused = False
     with startlock.workspace(config):
-        running = _running(config)
+        busy = running(config)
         for clone in clones:
             if clone.name is not None and not docker.volume_exists(clone.volume):
                 _tell(f"{clone.label}no clone yet: the next start makes it")
                 continue
             leave = _agents_entries(clone, image) if not force else []
             refused = refused or bool(leave)
-            action = workspace.SYNC_GIT if running else workspace.START
+            action = workspace.SYNC_GIT if busy else workspace.START
             inbound = _git_in(clone, image, action, leave)
-            if running:
+            if busy:
                 _helper(clone, image, workspace.SYNC_FILES)
             copied.remember_sent(clone, inbound.copied)
     return 1 if refused else 0
@@ -446,7 +446,7 @@ class _NeedsEverythingError(AgboxError):
     """The clone lacks what a bundle of only the new commits builds on."""
 
 
-def _running(config: cfg.Config) -> bool:
+def running(config: cfg.Config) -> bool:
     project = generate.project_name(config)
     return any(docker.running_containers(project, name) for name in config.agents)
 

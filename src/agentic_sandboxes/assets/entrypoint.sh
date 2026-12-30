@@ -356,6 +356,12 @@ if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
   printf 'Host *\n  ProxyCommand /usr/local/bin/agbox-proxy connect %%h %%p\n' >> "$HOME/.ssh/config"
 fi
 
+# sandbox.setup: the project's own commands, run as the agent's user by what
+# then becomes the agent, so that a stop reaches them as it reaches the agent.
+if [ -f @PROJECT_SETUP_TARGET@ ]; then
+  set -- python3 -I /usr/local/bin/agbox-project-setup "$@"
+fi
+
 # This shell stays the container's main process, with the agent as its child.
 # `docker compose run` forwards signals it gets by number, and iTerm sends it
 # 29 (SIGINFO on macOS), which is SIGIO here and kills a process that does not

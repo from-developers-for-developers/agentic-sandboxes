@@ -4,13 +4,16 @@ You can't change the sandbox's settings: `agbox.yaml` is read-only here, and
 the outbound list is on the user's machine. You propose; agbox shows the
 user your proposal when this session ends, and applies it only if they
 agree. Write it to `@PROPOSAL_FILE@` (replace the whole file; it is the only
-file there that agbox reads). Only these four keys, each entry with its
+file there that agbox reads). Only these five keys, each entry with its
 reason in `why` (one line, said plainly: the user decides from it):
 
 ```yaml
 install:    # added to sandbox.install: run as root while the image is built
   - command: apt-get update && apt-get install -y php8.3-cli
     why: composer.json requires PHP ^8.3; the image has no PHP
+setup:      # added to sandbox.setup: run in the clone, as you, before you start
+  - command: composer install
+    why: the tests need vendor/, which git ignores
 image:      # sandbox.image, the base image (replaces the current one): by
             # name, or a Dockerfile in this folder
   name: php:8.3-cli
@@ -25,6 +28,20 @@ domains:    # allowed on the outbound list (subdomains included)
 
 - Leave out keys with nothing in them. Propose only what the work needs, at
   the versions the project pins; what is there already is left out by agbox.
+- `install` or `setup`? A tool, a system package or anything that needs root or
+  goes outside the project: `install` (root, the whole internet, no project
+  files there). What the project's own files ask for (`npm ci`, `composer
+  install`, code generation, a build, a test database's schema): `setup`. It
+  runs with your rights, outbound list and hidden files, at the first start
+  and again when the commands or the dependency files change; what it writes
+  outside the clone is gone at the next start.
+- Try each `setup` command here first, from the project's folder, and propose
+  only what worked (or what fails only for something the same proposal adds;
+  say so). It must finish by itself, ask nothing, be safe to run again, and
+  leave `git status` as it was: write only where git ignores it. Several
+  steps, or some that only make sense in the sandbox: propose one committed
+  script (`./scripts/agbox-setup.sh`), which you write and commit once the
+  user agrees to it.
 - Prefer one `install` command per tool, and commands that work on the
   image's system (`apt-get` on Debian/Ubuntu, `apk` on Alpine).
 - Anything else agbox refuses, and the whole proposal with it: no

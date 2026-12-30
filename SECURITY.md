@@ -29,7 +29,7 @@ what the sandbox says it cannot. For example:
   getting the host to run or build something it wrote without the user
   approving it;
 - having agbox apply a proposal the user did not agree to, or one that
-  changes anything but `sandbox.install`, `sandbox.image`,
+  changes anything but `sandbox.install`, `sandbox.setup`, `sandbox.image`,
   `sandbox.services` and the outbound list, or getting agbox to read or
   write through the proposal folder anything outside it;
 - gaining root or capabilities inside the container;
@@ -57,7 +57,8 @@ The trust boundary, so you can check it rather than take it on faith:
 
 **`agbox.yaml` is executable configuration.** `sandbox.host_values`
 commands run on your machine through the shell, and `sandbox.install`
-commands run while building the image. agbox runs settings only after you
+commands run while building the image; `sandbox.setup` commands run in the
+sandbox alone, as the agent's user, with its limits. agbox runs settings only after you
 approved them: the first start in a folder, and every change since, shows
 them and asks. Review a cloned repository's `agbox.yaml` the way you would
 its CI configuration. What the image is built from (a Dockerfile named in
@@ -66,8 +67,9 @@ the same way. agbox writes the sandbox's Docker Compose file itself: no
 setting passes Compose through (`compose:` is refused), and `agent.env` goes
 into the agent's managed settings, never the container's environment, which
 the set-up as root and the proxy read.
-The agent can propose additions to `sandbox.install`, `sandbox.image` and
-`sandbox.services`, and domains to allow, in one file agbox mounts for it;
+The agent can propose additions to `sandbox.install`, `sandbox.setup`,
+`sandbox.image` and `sandbox.services`, and domains to allow, in one file
+agbox mounts for it;
 agbox shows them, each with the agent's reason, when the session ends, and
 writes them into `agbox.yaml` only if you agree. Read an install command
 before agreeing to it as you would one you were about to run.

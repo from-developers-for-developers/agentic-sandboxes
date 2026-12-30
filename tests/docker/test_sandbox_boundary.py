@@ -23,6 +23,7 @@ from agentic_sandboxes import (
     docker,
     generate,
     sandbox_fetch,
+    sandbox_project_setup,
     sessionrequests,
     workspace,
 )
@@ -652,3 +653,64 @@ def test_ssh_remotes_go_over_https_and_the_agent_can_t_change_it(
         "http://127.0.0.1:3130/github.com/me/app.git",
         "https://github.com/team/lib.git",
     ], output
+
+
+SETUP_CHECK = r"""
+echo "uid=$(id -u) caps=$(awk '/^CapEff/{print $2}' /proc/self/status)" >.git/who
+if echo x >>/run/agbox/project-setup.json; then echo writable >>.git/who; fi
+"""
+
+
+def test_the_project_s_setup_runs_as_the_agent_in_its_clone(
+    tmp_path: Path, image: str, helper_image: None, cleanup: list[list[str]]
+) -> None:
+    root = project(tmp_path, "shop")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "settings")
+    config = cfg.load(root)
+    config.setup = [SETUP_CHECK]
+    [clone] = workspace.clones(config)
+    cleanup.append(["volume", "rm", "-f", clone.volume])
+    path = generate.write_all(config, CLAUDE, None, [])
+    workspace_cli.fill(config, CLAUDE)
+    document = yaml.safe_load(path.read_text())
+    [mount] = [
+        v
+        for v in document["services"]["claude"]["volumes"]
+        if v["target"] == sandbox_project_setup.TARGET
+    ]
+    script = config.state_dir / "project_setup.py"
+
+    def start() -> str:
+        return run_docker(
+            "run",
+            "--rm",
+            "--network",
+            "none",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--user",
+            USER,
+            "--mount",
+            f"type=volume,source={clone.volume},target={root}",
+            *run_mounts([mount], {}),
+            "--mount",
+            f"type=bind,source={script},target=/setup.py,readonly",
+            "--workdir",
+            str(root),
+            image,
+            "python3",
+            "-I",
+            "/setup.py",
+            "cat",
+            ".git/who",
+        )
+
+    first = start()
+    assert f"uid={os.getuid()} caps=0000000000000000" in first
+    assert "\nwritable" not in first
+    assert "setting up the project" in first
+    assert "setting up the project" not in start()  # the clone remembers

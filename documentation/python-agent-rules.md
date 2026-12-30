@@ -34,8 +34,9 @@ changelog and in [limitations.md](limitations.md):
   folder, no host credentials, no Docker socket.
   agbox writes the sandbox's compose file itself: no setting passes Docker
   Compose through. `agent.env` never enters the container's environment: it
-  goes into the agent's managed settings, so only the agent's process and
-  what it runs see it, never root's set-up or the proxy (an agent without
+  goes into the agent's managed settings and to `sandbox.setup`'s commands
+  (run as the agent's user), so only the agent's process, what it runs and
+  those see it, never root's set-up or the proxy (an agent without
   managed settings' environment can't be given it); and it refuses every
   name agbox sets or that steers the proxy, git, ssh, the agent's login or
   how programs load their code. Only commits cross, and your uncommitted
@@ -67,7 +68,7 @@ changelog and in [limitations.md](limitations.md):
   the host; the agent's managed settings are
   generated there too and mounted read-only. The one folder of agbox's
   state the agent writes, its proposal, decides nothing: agbox reads it
-  without following links, refuses all but `sandbox.install`,
+  without following links, refuses all but `sandbox.install`, `sandbox.setup`,
   `sandbox.image`, `sandbox.services` and domains, and applies it only after
   the user agreed on the host. The one request the agent can make of the
   agbox waiting for its session is `agbox-fetch`'s, through a socket of that
@@ -122,7 +123,10 @@ changelog and in [limitations.md](limitations.md):
   `no-new-privileges`; root, while setting up, has only the capabilities that
   takes.
 - Settings run code on the host (`host_values`) only once the user approved
-  them.
+  them. `sandbox.setup` runs in the sandbox alone, as the agent's user, after
+  the firewall and the proxy are in place, with nothing the agent doesn't
+  have: never as root and never on the host, since the agent can change what
+  its commands run. Its record in the clone decides only whether they run.
 - Fail closed: when agbox cannot set up a protection, the sandbox does not
   start.
 
@@ -198,7 +202,7 @@ changelog and in [limitations.md](limitations.md):
   message that says how; `cli/main.py` reports it. Let anything else surface
   as a bug.
 - Pass commands as argument lists with `shell=False`. The only shell commands
-  are the user's own (`install`, `host_values`), run as written.
+  are the user's own (`install`, `setup`, `host_values`), run as written.
 - Use assertions for internal invariants, not validation of user input.
 
 ## 10. Verify behavior in proportion to risk
