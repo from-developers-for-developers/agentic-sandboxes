@@ -122,7 +122,7 @@ class Answers:
     access: dict[str, str] = field(default_factory=dict)
     # Run again: what no step asks about, kept as it was (agent.settings,
     # agent.mcp, agent.env, agent.self_analysis, agent.upgrade, sandbox.install,
-    # sandbox.host_values, sandbox.copy, security.host_ports,
+    # sandbox.setup, sandbox.host_values, sandbox.copy, security.host_ports,
     # security.mcp_log, security.mcp_log_mask, security.replace), and
     # agbox.local.yaml's agent.mcp and (as config.local_kept reads them)
     # agent.env, sandbox.memory and sandbox.mounts as written.
@@ -190,6 +190,8 @@ class Answers:
                 lines.append(f"git        {remote} → auth `{name}`")
         if self.kept.get("install"):
             lines.append(f"install    {len(self.kept['install'])} command(s), kept")
+        if self.kept.get("setup"):
+            lines.append(f"setup      {len(self.kept['setup'])} command(s), kept")
         if self.local_kept:
             lines.append(
                 f"yours      {OVERRIDE_NAME}'s {', '.join(sorted(self.local_kept))}, "
@@ -983,6 +985,7 @@ def current(config: Config) -> Answers:
             "self_analysis": config.self_analysis,
             "upgrade": config.upgrade,
             "install": list(config.install),
+            "setup": list(config.setup),
             "host_values": dict(config.host_values),
             "host_ports": list(config.host_ports),
             "mcp_log": config.mcp_log,

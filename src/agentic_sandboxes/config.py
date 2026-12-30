@@ -46,6 +46,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "sandbox": (
         "image",
         "install",
+        "setup",
         "services",
         "network",  # gone: refused with how to move on (GONE)
         "host_values",
@@ -209,18 +210,19 @@ agent:
   mcp:{agent_mcp}
 
   # Environment variables for the agent (texts: quote a number), set in its
-  # managed settings: the agent and what it runs get them, the sandbox's
-  # set-up and proxy don't. The agent reads them: put no secret in one. Names
-  # agbox sets or that steer the proxy, git, credentials or how programs load
-  # code (AGBOX_*, *_PROXY, ANTHROPIC_*, CLAUDE_*, GIT_*, SSH_*, LD_*,
-  # PYTHON*, OPENSSL_*, NODE_OPTIONS, PATH, HOME, ...) are refused.
+  # managed settings: the agent, what it runs and `sandbox.setup` get them,
+  # the sandbox's own set-up and proxy don't. The agent reads them: put no
+  # secret in one. Names agbox sets or that steer the proxy, git, credentials
+  # or how programs load code (AGBOX_*, *_PROXY, ANTHROPIC_*, CLAUDE_*,
+  # GIT_*, SSH_*, LD_*, PYTHON*, OPENSSL_*, NODE_OPTIONS, PATH, HOME, ...)
+  # are refused.
   # agbox.local.yaml can add yours, or change one by its name. E.g.:
   #   env:
   #     APP_ENV: testing
   env:{agent_env}
 
   # At the first start the agent checks the sandbox has what this project
-  # needs and proposes what to add (tools, image, services, domains): agbox
+  # needs and proposes what to add (tools, setup, image, services, domains): agbox
   # shows it when the session ends and applies it only if you agree. After
   # a change here it checks what the change affects. `/agbox-setup` in the
   # agent proposes a fix whenever something is missing.
@@ -241,6 +243,19 @@ sandbox:
   # Shell commands run as root while the image is built. The image is rebuilt
   # by itself when these, `image` or the base image change.
   install:{install}
+
+  # Shell commands that set the project up, for everyone who works on it:
+  # dependencies, code generation, a build. They run in the finished sandbox,
+  # in the clone, with the agent's rights and limits (no root, the outbound
+  # list), before the agent starts: the first time, and again when they or
+  # the project's dependency files (package-lock.json, ...) change. Only what
+  # they write in the clone stays, best where git ignores it; tools go in
+  # `install`. One that fails is shown, and the session starts all the same.
+  # E.g.:
+  #   setup:
+  #     - npm ci
+  #     - ./scripts/agbox-setup.sh
+  setup:{setup}
 
   # Values read on this machine at every start, usable in `install` as $NAME;
   # the image is rebuilt when one changes, e.g. to match a tool's version:
@@ -500,6 +515,7 @@ class Config:
     memory: str | None = None
     mounts: list[Path] = field(default_factory=list)
     install: list[str] = field(default_factory=list)
+    setup: list[str] = field(default_factory=list)  # sandbox.setup, see projectsetup
     copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
     self_analysis: bool = True
     upgrade: bool = True
@@ -1191,6 +1207,7 @@ def load(
         memory=_memory(local, local_path),
         mounts=_mounts(local, local_path),
         install=_str_list(data, "sandbox.install", path),
+        setup=_str_list(data, "sandbox.setup", path),
         copy=_copy(data, path),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         upgrade=_bool(data, "agent.upgrade", path, default=True),
@@ -1433,6 +1450,7 @@ def render(
     auth: dict[str, dict[str, Any]] | None = None,
     access: dict[str, str] | None = None,
     install: list[str] | None = None,
+    setup: list[str] | None = None,
     host_values: dict[str, str] | None = None,
     replace: dict[str, str] | None = None,
     agent_settings: dict[str, Any] | None = None,
@@ -1462,6 +1480,7 @@ def render(
             upgrade="true" if upgrade else "false",
             image=f" {scalar(image)}" if image else "",
             install=_block(install or [], 4, "[]"),
+            setup=_block(setup or [], 4, "[]"),
             host_values=_block(host_values or {}, 4, "{}"),
             services="[" + ", ".join(scalar(s) for s in services or []) + "]",
             copy=_block(copy or [], 4, "[]"),

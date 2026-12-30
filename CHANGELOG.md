@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-30
+
+- Added: `sandbox.setup`, commands committed in `agbox.yaml` that set the project up in the sandbox as the agent's user before the agent starts, the first time and when they or its dependency files change. The agent can propose them. Every image is rebuilt once. `2295efd`
+
 ## 2026-12-29
 
 - Added: with `outbound: strict`, each connection's destination and bytes are logged out of the agent's reach, never contents; `agbox egress-log` shows them. `agbox allow` warns that the domain can receive anything the agent can read. Every image is rebuilt once. `2314771`

@@ -49,7 +49,8 @@ Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
 - **Committed files are there**, plus the user's uncommitted work as above
   and what `sandbox.copy` lists. Ignored
   files (`.env`, `.venv`, `node_modules`, build output) are not: install
-  dependencies inside, and expect local configuration to be missing.
+  dependencies inside (`sandbox.setup` in `agbox.yaml` does it at the start
+  for everyone), and expect local configuration to be missing.
 - **ww keeps its own state** for the sandbox's side (`WW_SIDE`); task cards
   the host hands over are in `$AGBOX_WW_CARDS`, for `ww start --card`.
 

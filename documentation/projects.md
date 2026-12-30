@@ -88,7 +88,7 @@ The same as the main project, worked out from its own folder:
   hidden files.
 
 The main project's settings decide everything else, for the whole sandbox:
-the image and `install`, the outbound list, `host_ports`, the agent and its
+the image, `install` and `setup`, the outbound list, `host_ports`, the agent and its
 MCP servers, and the log of its calls to them (`mcp_log`).
 
 ## Its own agbox.yaml
@@ -104,7 +104,7 @@ folder is merged in:
   `git.access` may name `billing:REMOTE` too, and wins). A token stays
   stored under its own name, so one you set up for billing serves both.
 
-Nothing else of it is used: its image, domains, MCP servers, its own
+Nothing else of it is used: its image, `setup`, domains, MCP servers, its own
 `projects:` (only the main project's list counts, so two projects that add
 each other just work) and its `agent.env`, `sandbox.memory` and
 `sandbox.mounts`. Its files are

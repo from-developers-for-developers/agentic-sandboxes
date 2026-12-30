@@ -4,11 +4,12 @@
 The agent can't change agbox.yaml (read-only inside), and the outbound list
 lives on this machine. It can write one file, the proposal, in a folder of
 agbox's state mounted into the sandbox (MOUNT_TARGET): commands to install,
-a base image, the folder's compose services to reach and domains to allow,
-each with its reason. When its session ends, agbox reads the file here
-(never through a link), refuses anything else, shows it and asks; only on a
-yes does agbox itself edit agbox.yaml and allow the domains. Until then
-nothing written there decides anything.
+commands that set the project up, a base image, the folder's compose
+services to reach and domains to allow, each with its reason. When its
+session ends, agbox reads the file here (never through a link), refuses
+anything else, shows it and asks; only on a yes does agbox itself edit
+agbox.yaml and allow the domains. Until then nothing written there decides
+anything.
 """
 
 from __future__ import annotations
@@ -48,8 +49,15 @@ MAX_WHY = 300
 MAX_VALUE = 2000
 MAX_IMAGE = 300
 # What may be proposed, and the field naming each entry's value: additions to
-# sandbox.install and sandbox.services, a sandbox.image, domains to allow.
-KINDS = {"install": "command", "image": "name", "services": "name", "domains": "name"}
+# sandbox.install, sandbox.setup and sandbox.services, a sandbox.image, domains
+# to allow.
+KINDS = {
+    "install": "command",
+    "setup": "command",
+    "image": "name",
+    "services": "name",
+    "domains": "name",
+}
 SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
@@ -66,18 +74,28 @@ class Entry:
 @dataclass
 class Proposal:
     install: list[Entry] = field(default_factory=list)
+    setup: list[Entry] = field(default_factory=list)
     image: Entry | None = None
     services: list[Entry] = field(default_factory=list)
     domains: list[Entry] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
-        return not (self.install or self.image or self.services or self.domains)
+        return not (self.settings or self.domains)
 
     @property
     def settings(self) -> bool:
         """Whether it changes agbox.yaml (not only the outbound list)."""
-        return bool(self.install or self.image or self.services)
+        return bool(self.image or any(entries for _, entries in self.lists))
+
+    @property
+    def lists(self) -> list[tuple[str, list[Entry]]]:
+        """What it adds to each list of agbox.yaml's `sandbox:`, by key."""
+        return [
+            ("install", self.install),
+            ("setup", self.setup),
+            ("services", self.services),
+        ]
 
 
 @dataclass(frozen=True)
@@ -165,6 +183,7 @@ def parse_text(text: str) -> Proposal:
     image = data.get("image")
     return Proposal(
         install=[_entry(e, "install") for e in _list(data, "install")],
+        setup=[_entry(e, "setup") for e in _list(data, "setup")],
         image=_entry(image, "image") if image is not None else None,
         services=[_entry(e, "services") for e in _list(data, "services")],
         domains=[_entry(e, "domains") for e in _list(data, "domains")],
@@ -244,6 +263,7 @@ def _new(config: Config, proposal: Proposal) -> Proposal:
             domains.append(entry)
     return Proposal(
         install=_unique(proposal.install, config.install),
+        setup=_unique(proposal.setup, config.setup),
         image=proposal.image
         if proposal.image and proposal.image.value != config.image
         else None,
@@ -284,6 +304,9 @@ def describe(config: Config, proposal: Proposal) -> list[str]:
         for entry in proposal.install:
             lines.append(f"  sandbox.install  + {shown(entry.value)}")
             lines.append(f"      why: {shown(entry.why)}")
+        for entry in proposal.setup:
+            lines.append(f"  sandbox.setup    + {shown(entry.value)}")
+            lines.append(f"      why: {shown(entry.why)}")
         if proposal.image is not None:
             old = config.image or "(agbox's default)"
             lines.append(
@@ -306,6 +329,7 @@ def describe(config: Config, proposal: Proposal) -> list[str]:
 def summary(proposal: Proposal) -> str:
     """The proposal in one line, for the agent's next prompt."""
     parts = [f"sandbox.install + `{e.value}`" for e in proposal.install]
+    parts += [f"sandbox.setup + `{e.value}`" for e in proposal.setup]
     if proposal.image is not None:
         parts.append(f"sandbox.image `{proposal.image.value}`")
     parts += [f"sandbox.services + {e.value}" for e in proposal.services]
@@ -359,10 +383,7 @@ def edited(text: str, proposal: Proposal) -> str:
     result must mean what was there plus the proposal, nothing else."""
     expected = _flat(text)
     result = text
-    for key, entries in (
-        ("install", proposal.install),
-        ("services", proposal.services),
-    ):
+    for key, entries in proposal.lists:
         if entries:
             present = expected.get(f"sandbox.{key}", [])
             result = _add_items(result, key, present, entries)
@@ -395,7 +416,7 @@ def _flat(text: str) -> dict[str, Any]:
         flat = flatten(data, Path(CONFIG_NAME))
     except ConfigError as error:
         raise ProposalError(str(error)) from None
-    for key in ("sandbox.install", "sandbox.services"):
+    for key in ("sandbox.install", "sandbox.setup", "sandbox.services"):
         if key in flat:
             flat[key] = _strings(flat[key])
     return flat
@@ -414,10 +435,7 @@ def _block(proposal: Proposal) -> str:
     lines = ["sandbox:"]
     if proposal.image is not None:
         lines.append(_item_line("  image: ", proposal.image))
-    for key, entries in (
-        ("install", proposal.install),
-        ("services", proposal.services),
-    ):
+    for key, entries in proposal.lists:
         if entries:
             lines.append(f"  {key}:")
             lines += [_item_line("    - ", e) for e in entries]

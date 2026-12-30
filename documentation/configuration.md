@@ -92,7 +92,7 @@ Run `agbox init` again where there are settings. It asks whether to change
 some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
-(`sandbox.install`, `host_values`, `replace`, `mcp_log`, `agent.settings`, `agent.mcp`
+(`sandbox.install`, `setup`, `host_values`, `replace`, `mcp_log`, `agent.settings`, `agent.mcp`
 and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`). It shows
 the changes to each file before writing them.
 When your own settings are still in `agbox.yaml`, it offers to move them to
@@ -144,6 +144,7 @@ the top level is refused with what to write instead.
 | --- | --- | --- |
 | `image` | empty | The base image: empty for a small Debian image, an image name (`python:3.12-slim`), a Dockerfile path (`./docker/dev/Dockerfile`), or `service:app`. |
 | `install` | `[]` | Shell commands run as root while the image is built, before the agent's CLI is installed. |
+| `setup` | `[]` | Shell commands that set the project up (`npm ci`), run in the clone as the agent's user before the agent starts, the first time and when what they depend on changes (see [below](#setting-the-project-up-sandboxsetup)). |
 | `host_values` | `{}` | Values read on your machine at every start, usable in `install` as `$NAME`. |
 | `services` | `[]` | Compose services of the folder the agent may reach by name. |
 | `copy` | `[]` | Files and folders git doesn't hold, copied into the agent's clone at each start and with `agbox push`; `agbox pull` brings back what the agent changed in them, once you agree (see [isolated-workspace.md](isolated-workspace.md#files-git-doesnt-hold)); what `hidden` matches in them is left out, and a hidden entry refused. |
@@ -218,6 +219,60 @@ The image rebuilds itself, and says why, when what it was built from
 changed: a `host_values` result, the base image (e.g. you rebuilt your app's
 dev image), or the recipe (`image`, `install`, a new agbox version). Other
 settings apply at the next start without a rebuild.
+
+## Setting the project up: sandbox.setup
+
+`install` makes the image, before there is a clone: it is for tools.
+`setup` is for what the project's own files ask for: dependencies, generated
+code, a build. Commit it in `agbox.yaml`, and everyone who starts agbox here
+gets a sandbox that is ready:
+
+```yaml
+sandbox:
+  setup:
+    - npm ci
+    - ./scripts/agbox-setup.sh
+```
+
+The commands run one after the other in the sandbox, each with `sh -e` from
+the project's folder, before the agent (or `agbox bash`) starts. They have
+the agent's rights and limits: its user, never root, its outbound list, its
+`agent.env`, hidden files hidden. They can't ask you anything. A script of the
+project's is fine, though the agent can change it: it can do nothing there
+that the agent couldn't do itself.
+
+They run at the first start, and again when one of these changed since they
+last finished:
+
+- the commands, `agent.env`, the base image, `install` or a `host_values`
+  result;
+- a file they name, such as that script (not what it runs in turn);
+- a dependency file git tracks, anywhere in the sandbox's clones:
+  `package.json`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`,
+  `composer.lock`, `pyproject.toml`, `requirements*.txt`, `uv.lock`,
+  `poetry.lock`, `go.mod`, `Cargo.lock`, `Gemfile.lock`, `.nvmrc` and the like
+  (`WATCHED` in `sandbox_project_setup.py` lists them all).
+
+To run them again anyway, delete `.git/agbox-setup.json` in the clone
+(`agbox bash`) and start again.
+
+What they write in the clone stays; elsewhere (the home folder, `/tmp`) it is
+gone at the next start. Let them write only what git ignores: a changed or new
+file in the clone counts as the agent's work, and your uncommitted changes
+then no longer come in.
+
+When a command fails, or you stop it with Ctrl+C, the ones after it don't run,
+the session starts all the same, and the next start tries again. After a
+failure the agent is told which command it was, and where its output is
+(`/tmp/agbox-setup.log` in the sandbox), so it can propose a fix; not when
+`agent.self_analysis` is off or you gave the agent arguments of your own.
+
+While another session of the folder runs, they don't run under it: they wait
+for the next start without one. An SSH app's first connection waits for them,
+up to 30 minutes; if the app gives up, connect again.
+
+With `sandbox.projects`, only the main project's `setup` runs, from its
+folder; for another project, write `cd ../billing && npm ci`.
 
 ## The outbound list
 
@@ -602,7 +657,8 @@ propose again what still fails, up to three rounds in one run.
 `agbox resume` does the same. If the sandbox won't start with the change, `agbox.yaml` goes back as it was and the agent is
 told so; the error stays in your terminal (it can quote files the agent may
 not see), and the agent asks you for it. On a no, nothing changes. A
-proposal holds only additions to `sandbox.install` and `sandbox.services`, a
+proposal holds only additions to `sandbox.install`, `sandbox.setup` and
+`sandbox.services`, a
 new `sandbox.image` (an image by name, or a Dockerfile in the folder), and
 domains:
 anything else (`host_values`, `security`, `auth`, `git`, `agbox.local.yaml`)
@@ -688,8 +744,8 @@ left out, and the next start asks you to approve the result.
 `true` or a date). Both files may hold it; yours win by name. They go into
 the agent's managed settings (for Claude, the `env` of
 `/etc/claude-code/managed-settings.json`), not the container's environment:
-the agent and the commands it runs get them; the sandbox's set-up, which runs
-as root, and its proxy never do. An agent with no such settings can't be
+the agent, the commands it runs and `sandbox.setup`'s get them; the
+sandbox's own set-up, which runs as root, and its proxy never do. An agent with no such settings can't be
 given `agent.env`. The agent can read every one: put no token or password in
 one. Refused, in any letter case: what agbox sets in the sandbox and what
 would steer its proxy, git, ssh, the agent's login or how programs load

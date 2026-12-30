@@ -55,6 +55,8 @@ from . import workspace as workspace_cli
 
 SSHD = "/usr/sbin/sshd"
 WAIT_SECONDS = 60
+# With sandbox.setup, which runs before the sandbox is ready.
+SETUP_WAIT_SECONDS = 30 * 60
 # How long one check of the settings holds for the next connections: an app
 # opens several at once.
 CHECK_SECONDS = 30
@@ -242,7 +244,7 @@ def ensure_running(config: cfg.Config, agent: Agent) -> str:
                 # Not started by this path to its end: start it again.
                 print(f"agbox: restarting {name}", file=sys.stderr)
                 _remove(config, agent, name)
-            elif not _wait_ready(name):
+            elif not _wait_ready(name, _wait_seconds(config)):
                 _remove(config, agent, name)
             else:
                 _check_current(config, agent, name)
@@ -319,7 +321,13 @@ def _start(config: cfg.Config, agent: Agent, name: str) -> None:
             )
             if code != 0:
                 raise AgboxError("the sandbox for SSH apps did not start; see above")
-            if not _wait_ready(name):
+            if config.setup:
+                print(
+                    "agbox: waiting for sandbox.setup, if it has to run (the app "
+                    "may give up: connect again when it is done)",
+                    file=sys.stderr,
+                )
+            if not _wait_ready(name, _wait_seconds(config)):
                 subprocess.run(["docker", "logs", "--tail", "20", name])
                 raise AgboxError("the sandbox for SSH apps did not come up; see above")
     except BaseException:
@@ -329,8 +337,12 @@ def _start(config: cfg.Config, agent: Agent, name: str) -> None:
     _checked_file(config, agent).touch()
 
 
-def _wait_ready(name: str) -> bool:
-    deadline = time.monotonic() + WAIT_SECONDS
+def _wait_seconds(config: cfg.Config) -> int:
+    return SETUP_WAIT_SECONDS if config.setup else WAIT_SECONDS
+
+
+def _wait_ready(name: str, seconds: int) -> bool:
+    deadline = time.monotonic() + seconds
     while not _ready(name):
         if not running(name) or time.monotonic() > deadline:
             return False
@@ -366,7 +378,8 @@ READY = (
 
 def _ready(name: str) -> bool:
     """Set up: agbox's entrypoint starts the command (`sleep`) as its child
-    only once the network rules and the proxy are in place. Its parent is
+    only once the network rules and the proxy are in place, and sandbox.setup
+    ran. Its parent is
     looked at, not PID 1, so a compose `init:` doesn't hide it."""
     result = subprocess.run(
         ["docker", "exec", "-u", "agent", name, "sh", "-c", READY],

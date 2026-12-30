@@ -91,7 +91,8 @@ and which `sandbox.host_values` commands run on your machine.
 The agent can only propose. One folder of agbox's state is mounted writable
 at `/run/agbox/proposal`; what the agent writes there is read when its
 session ends, on your machine, without following links and up to 64 KiB.
-Anything but additions to `sandbox.install` and `sandbox.services`, a
+Anything but additions to `sandbox.install`, `sandbox.setup` and
+`sandbox.services`, a
 `sandbox.image` (by name, or a Dockerfile in the folder) and domains, each
 with its reason, is refused whole. agbox shows the rest and asks; only on a
 yes does it edit `agbox.yaml` (checking that the result means the old
