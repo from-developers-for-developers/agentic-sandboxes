@@ -68,7 +68,7 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
             root,
             agent.name,
             projects=wizard.project_entries(root, found),
-            agent_settings=_proposed_settings(agent),
+            agent_settings=proposed_settings(agent),
         )
         print(f"agbox: created {cfg.CONFIG_NAME}")
         if found:
@@ -79,7 +79,7 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
             )
     # Only what init wrote whole is approved: a kept file (the agent may have
     # changed it) is asked about at the next start, as any change is.
-    state = _write_generated(root, written)
+    state = write_generated(root, written)
     print(
         f"agbox: generated the sandbox files in {state}\n\n"
         "Next: check `security.hidden` and the other settings in "
@@ -89,7 +89,7 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
     return 0
 
 
-def _proposed_settings(agent: Agent) -> dict[str, dict[str, str]]:
+def proposed_settings(agent: Agent) -> dict[str, dict[str, str]]:
     """What init sets for an agent without asking: the model it starts with."""
     model, _ = detect.model(agent)
     return {agent.name: {"model": model}} if model else {}
@@ -108,7 +108,7 @@ def init_global(name: str | None = None, interactive: bool = False) -> int:
         return 0
     agent = known_agent(name or "claude")
     written = cfg.create(
-        folder, agent.name, shared=False, agent_settings=_proposed_settings(agent)
+        folder, agent.name, shared=False, agent_settings=proposed_settings(agent)
     )
     approval.approve_written(cfg.load(folder), written)
     print(
@@ -228,7 +228,7 @@ def _init_interactive(
     if global_:
         for file, text in approve.items():
             approval.approve_written(cfg.load(root), text, file)
-        _offer_tokens(ui, answers)
+        offer_tokens(ui, answers)
         ui.done(f"wrote {root / cfg.settings_names(root)[0]}")
         ui.write()
         ui.write(
@@ -240,9 +240,9 @@ def _init_interactive(
             "token serves every folder."
         )
         return 0
-    _write_generated(root, approve)
+    write_generated(root, approve)
     agentsetup.end(cfg.load(root))  # an earlier choice, if any
-    _offer_tokens(ui, answers)
+    offer_tokens(ui, answers)
     shared, local = cfg.settings_names(root)
     names = {cfg.CONFIG_NAME: shared, cfg.OVERRIDE_NAME: local}
     ui.done(
@@ -600,7 +600,7 @@ def _new_item(
     return {"token": reference, **({"user": user} if user else {})}
 
 
-def _offer_tokens(ui: tui.Terminal, answers: wizard.Answers) -> None:
+def offer_tokens(ui: tui.Terminal, answers: wizard.Answers) -> None:
     """Store each agent's token now, if none is stored yet and the user wants
     to; `root`: the folder whose sandbox image the token can be made in (None:
     your global settings, where it can't be)."""
@@ -706,7 +706,7 @@ def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth, alone: bool = False) -> 
     ui.done(f"stored the token of `{entry.name}` on this machine")
 
 
-def _write_generated(root: Path, written: str | dict[str, str] | None) -> Path:
+def write_generated(root: Path, written: str | dict[str, str] | None) -> Path:
     """Approve the settings text init just wrote (`written`: agbox.yaml's, or
     each file's by name; None: init kept the file, nothing is approved; see
     approval.approve_written) and generate the files; returns where they

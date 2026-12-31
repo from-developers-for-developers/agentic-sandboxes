@@ -172,6 +172,30 @@ otherwise):
 - your home folder and anything above it are refused: too much in there. So is
   `agbox init` there, or an `agbox.yaml` there that a folder below would use.
 
+### A sandbox for no project: agbox my
+
+`agbox my` starts the agent in a sandbox of your own that belongs to no
+project, from whichever folder you are in. The first time, it makes
+`~/.agbox/my` (a git repository, with an `agbox.yaml`) and asks two things:
+whether the agent reaches only the listed domains or the whole internet, and
+for its token, if none is stored. It has its own history, and sees nothing of
+your projects or home folder.
+
+Any other command works there too, after `my`: `agbox my resume`, `agbox my
+pull`, `agbox my allow DOMAIN`, `agbox my init` to change its settings.
+
+Files go through `~/.agbox/my/files`, which is its `sandbox.copy`:
+
+- what you put there reaches the agent at the next start, or at once with
+  `agbox my push`. The agent can read all of it: no secrets;
+- when a session ends, agbox lists the files the agent made or changed there,
+  and stores those you leave checked, as [`agbox
+  pull`](isolated-workspace.md#files-git-doesnt-hold) does. Until you store
+  or replace them, your own newer files there wait.
+
+Its `CLAUDE.md` tells the agent about that folder; change it as you like, and
+commit it.
+
 ## agbox.yaml
 
 The settings are in five groups. An older `agbox.yaml` with the settings at

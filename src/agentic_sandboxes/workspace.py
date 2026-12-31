@@ -815,6 +815,8 @@ def _copy_in(clone: Clone, target: Path, leave: set[str]) -> list[str]:
             )
         if not source.is_dir() and not source.is_file():
             continue
+        if source.is_dir():  # an empty one too: the helper copies what is here
+            (target / entry).mkdir(parents=True, exist_ok=True)
         for rel in files:
             if not is_covered(rel, *hiding):
                 _copy_file(config.root / rel, target / rel)

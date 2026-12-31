@@ -5,6 +5,8 @@ agbox                        start the default agent here (as `agbox agent`)
 agbox -v …                   also say each step and the docker commands run
 agbox init [AGENT] [--yes]   set up a sandbox here (asks; --yes: defaults)
 agbox init --global          your default sandbox, for folders without their own
+agbox my [COMMAND …]         your personal sandbox, for no project: any command
+                             there (none: start the agent; the first time, set up)
 agbox install [AGENT]        build the sandbox image
 agbox upgrade [AGENT]        get the agent's latest version into the image now
 agbox agent [AGENT] [-- …]   start the agent in its sandbox
@@ -321,6 +323,18 @@ def build_parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="always start a new sandbox container",
             )
+    text = (
+        "your personal sandbox, linked to no project: any agbox command in its "
+        f"folder (~/.{cfg.app_name()}/my), from anywhere; none starts the agent, "
+        "and sets the sandbox up the first time"
+    )
+    mine = commands.add_parser("my", help=text, description=text, parents=[verbose])
+    mine.add_argument(
+        "words",
+        nargs=argparse.REMAINDER,
+        metavar="[COMMAND …]",
+        help="resume, pull, push, bash, allow DOMAIN, …",
+    )
     # Run by your ssh for each connection to an agbox-* host, not by you.
     connect = commands.add_parser("ssh-connect")
     connect.add_argument("name")

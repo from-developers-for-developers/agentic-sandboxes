@@ -102,6 +102,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   links, `.git` folders and its own settings, and makes none executable, but
   doesn't judge what they say: look at a script, a page or an agent's
   instruction file before something here opens it.
+  In your personal sandbox (`agbox my`) the same list opens by itself when a
+  session ends in a terminal, new and changed files checked: enter stores
+  them, ctrl-c none.
 - **A hidden file is hidden from the moment it matches.** A secret file with a
   name no pattern matches is visible: keep secrets in one hidden folder
   (`secrets/`) and point your app at it. Matches are found with git among

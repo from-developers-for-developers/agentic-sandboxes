@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""`agbox my`: your personal sandbox, from any folder (see personal.py).
+
+  agbox my              start the agent there; the first time, set it up
+  agbox my COMMAND …    any other command there: resume, pull, push, bash, …
+
+The first time asks two things: how much of the internet the agent reaches,
+and for its token, if none is stored.
+"""
+
+from __future__ import annotations
+
+from .. import docker, personal
+from ..errors import AgboxError
+from . import initialization
+
+
+def ready(terminal: bool) -> int:
+    """Make the sandbox's folder when it isn't there; 0: go on."""
+    if not personal.exists():
+        if not terminal:
+            raise AgboxError(
+                "your personal sandbox isn't set up yet: run `agbox my` in a "
+                "terminal first"
+            )
+        docker.require_docker()
+        code = _set_up()
+        if code:
+            return code
+    personal.complete()
+    return 0
+
+
+def _set_up() -> int:
+    # Only here: the terminal UI is not needed for anything else.
+    from .. import tui, wizard
+
+    ui = tui.Terminal()
+    root = personal.folder()
+    agent = initialization.known_agent("claude")
+    ui.banner()
+    ui.write()
+    ui.write(f"   Your personal sandbox, for no project in particular: {root}")
+    ui.write("   The agent sees that folder's copy and nothing else of this machine.")
+    ui.write()
+    ui.write("   What may it reach on the internet?")
+    try:
+        choice = ui.select(
+            [
+                "Listed domains only  recommended; more with `agbox my allow DOMAIN`",
+                "The whole internet  it could also send anything it reads anywhere",
+            ],
+            0,
+        )
+    except (tui.AbortedError, KeyboardInterrupt):
+        print("\nagbox: stopped; nothing was written")
+        return 130
+    written = personal.create(
+        agent.name,
+        "open" if choice == 1 else "strict",
+        initialization.proposed_settings(agent),
+    )
+    personal.complete()
+    initialization.write_generated(root, written)
+    initialization.offer_tokens(ui, wizard.Answers(agents=[agent.name]))
+    ui.done(f"made {root}")
+    ui.write()
+    ui.write(f"   Files for the agent go in {root / personal.FILES}; what it leaves")
+    ui.write("   there is shown to you when a session ends, to keep or not.")
+    ui.write(f"   Later: {ui.accent('agbox my')}, {ui.accent('agbox my resume')}.")
+    ui.write()
+    return 0

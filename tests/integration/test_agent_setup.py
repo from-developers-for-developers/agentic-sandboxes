@@ -54,7 +54,7 @@ def init(root: Path, *answers: object) -> tuple[int, ScriptedUI]:
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(initialization, "_offer_tokens"),
+        mock.patch.object(initialization, "offer_tokens"),
         mock.patch.object(initialization, "_offer_git_token"),
         mock.patch.object(OnePassword, "available", return_value=False),
     ):
@@ -198,7 +198,7 @@ def test_the_agent_starts_right_after(root: Path, command: list[str]) -> None:
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(initialization, "_offer_tokens"),
+        mock.patch.object(initialization, "offer_tokens"),
         mock.patch("sys.stdin.isatty", return_value=True),
         mock.patch("sys.stdout.isatty", return_value=True),
         mock.patch.object(sandbox, "run", return_value=0) as run,

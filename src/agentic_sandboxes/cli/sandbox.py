@@ -557,7 +557,7 @@ def run(
                     print(
                         "agbox: warning: your newer commits did not reach the "
                         f"session ({approval.shown(watcher.problem)}); the next "
-                        "start or `agbox push` brings them",
+                        f"start or `{workspace_cli.agbox} push` brings them",
                         file=sys.stderr,
                     )
                 if requests is not None:

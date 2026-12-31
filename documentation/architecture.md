@@ -70,6 +70,7 @@ All under `src/agentic_sandboxes/`:
 | `wizard.py` | The questions `agbox init` asks, against a `UI` protocol; it changes nothing itself. Run again where there are settings, it starts from them (`current`) and asks only about what you pick; `texts` splits the answers into `agbox.yaml` and `agbox.local.yaml`. |
 | `tui.py` | The terminal widgets the wizard uses. |
 | `providers/` | What keeps your tokens on this machine, behind one contract (`base.py`): a `Store` keeps agbox's own by name (`keychain.py`, `privatefile.py`; the first available is used), a `PasswordManager` is yours, read by reference at each start (`onepassword.py`). `__init__.py` lists them and picks; see [Adding a token provider](#adding-a-token-provider). |
+| `personal.py` | Your personal sandbox (`agbox my`, `cli/my.py`): its folder, `~/.agbox/my`, with settings, a repository and `files/` as `sandbox.copy`. |
 | `private.py` | Writing a file only you can read. |
 | `credentials.py` | The agent's token (and the other tokens agbox stores), checked and kept in this machine's store (`providers.store`), never in the folder. Which kind it is (subscription token, API key) is the agent's `Credential` (`agents/`), told by how it starts. |
 | `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings and MCP paths. |

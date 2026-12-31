@@ -25,7 +25,8 @@ what the sandbox says it cannot. For example:
 - changing anything in your folder on your machine (its files, settings,
   `.git/hooks`, `.git/config`): only commits come out, as `agbox/<branch>`
   refs, when you fetch them, and files of `sandbox.copy` you choose to store
-  in `agbox pull`; changing the agent's managed settings, or
+  in `agbox pull` (or in the same list when a session of `agbox my` ends);
+  changing the agent's managed settings, or
   getting the host to run or build something it wrote without the user
   approving it;
 - having agbox apply a proposal the user did not agree to, or one that
@@ -94,7 +95,8 @@ makes on your machine, less what `security.hidden` matches or
 `security.replace` covers; untracked files stay out. The agent's commits
 come out only when fetched, as `agbox/<branch>` refs, every object checked
 by git; nothing else it writes reaches your folder, its git config or hooks, but
-for files of `sandbox.copy` you choose to store in `agbox pull` (never a
+for files of `sandbox.copy` you choose to store in `agbox pull`, or in the
+same list when a session of your personal sandbox (`agbox my`) ends (never a
 hidden one, a link, one in a `.git` folder or agbox's own settings) and a
 branch you check out or take in `agbox git` (which runs no git hook), so
 git on your machine runs nothing the agent wrote. Once you have a branch of
@@ -176,7 +178,9 @@ tokens it uses, in `~/.cache/agbox/`; the clone itself in a Docker volume.
 agbox writes nothing into the folder but what `agbox init` writes there
 (`agbox.yaml`, `agbox.local.yaml`, `.gitignore`, `AGBOX-RULES.md`, the
 agents' instruction files) and the `agbox/<branch>` refs `agbox pull`
-brings, and what you do with them in `agbox git`. None of the state holds the contents of a hidden file, except what
+brings, what you do with them in `agbox git`, and the files of `sandbox.copy`
+you choose to store. `agbox my` makes its own folder, `~/.agbox/my`: those
+files, `files/` and a git repository. None of the state holds the contents of a hidden file, except what
 your committed history holds in the clone.
 
 **Dependencies.** One runtime dependency, `PyYAML`, with no transitive
