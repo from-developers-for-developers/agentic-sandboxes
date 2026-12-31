@@ -23,7 +23,6 @@ from agentic_sandboxes import (
     projectsetup,
     proposal,
     sandbox_project_setup,
-    selfanalysis,
     wizard,
 )
 from agentic_sandboxes.agents import AGENTS
@@ -191,20 +190,16 @@ def test_the_agent_is_told_of_a_failure_in_its_message(box: Sandbox) -> None:
     assert told.startswith("/skill first start. Also: the project's setup")
     assert "code 3" in told
     assert str(box.report) in told
-    new = box.start("echo", "--continue", tell="new").stdout
-    assert new.startswith("--continue /agbox-self-analysis the project's setup")
+    new = box.start("echo", "--continue", tell="new $skill ").stdout
+    assert new.startswith("--continue $skill the project's setup")
     # The output itself stays in the file; the command is the user's own.
     assert "\nplanted" not in told + new
     assert box.start("echo", "-p", "question").stdout == "-p question\n"
 
 
-def test_the_message_is_the_one_agbox_starts_the_skill_with() -> None:
-    assert selfanalysis.prompt("") == sandbox_project_setup.PROMPT
-
-
 def test_the_session_does_not_see_how_it_was_told(box: Sandbox) -> None:
     box.hand_over("true")
-    result = box.start("env", tell="new")
+    result = box.start("env", tell="new /skill ")
     assert sandbox_project_setup.TELL not in result.stdout
 
 
@@ -244,7 +239,7 @@ def test_ctrl_c_skips_the_setup_and_starts_the_session(box: Sandbox) -> None:
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
-        env={**os.environ, sandbox_project_setup.TELL: "new"},
+        env={**os.environ, sandbox_project_setup.TELL: "new /skill "},
     )
     deadline = time.monotonic() + 20
     while not (box.clone / ".git/began").exists() and time.monotonic() < deadline:
@@ -344,7 +339,11 @@ def test_an_agents_upgrade_does_not_run_it_again(root: Path) -> None:
 
 @pytest.mark.parametrize(
     ("analyse", "verify", "tell"),
-    [(True, True, "add"), (False, True, "new"), (False, False, None)],
+    [
+        (True, True, "add"),
+        (False, True, "new /agbox-self-analysis "),
+        (False, False, None),
+    ],
 )
 def test_only_the_agents_own_session_is_told(
     root: Path, analyse: bool, verify: bool, tell: str | None

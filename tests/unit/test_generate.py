@@ -147,7 +147,7 @@ def test_only_the_user_starts_agbox_setup() -> None:
 
 def test_the_security_check_is_shipped_for_the_user_alone(root: Path) -> None:
     config, _ = compose(root)
-    written = config.state_dir / "skills" / "agbox-security-check" / "SKILL.md"
+    written = generate.skills_folder(config, CLAUDE) / "agbox-security-check/SKILL.md"
     text = written.read_text()
     assert text == generate.SKILLS["agbox-security-check"]
     front = yaml.safe_load(text.split("---")[1])

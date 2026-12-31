@@ -240,12 +240,13 @@ agent:
   #         deny: ["Bash(git push:*)"]   # never push
   settings:{agent_settings}
 
-  # MCP servers, per agent, in the agent's own format (for Claude, the
-  # entries of a .mcp.json). Once an agent is listed here these are its only
-  # servers: the folder's .mcp.json and servers the agent adds are ignored,
-  # and the agent can't change them; a change applies at the next start.
+  # MCP servers, per agent, as the entries of a .mcp.json (for Codex too).
+  # Once an agent is listed here these are its only servers: the folder's own
+  # (.mcp.json, .codex/config.toml) and those the agent adds are ignored,
+  # and the agent can't change them (for Codex, a server of the same name in
+  # .codex/config.toml can add keys); a change applies at the next start.
   # `claude: {{}}`: no servers at all. A remote server needs `type: http` or
-  # `sse`; any key Claude doesn't know is refused, and values are texts.
+  # (Claude alone) `sse`; an unknown key is refused, and values are texts.
   # agbox.local.yaml can add your own, or switch one off with `NAME: null`.
   # The agent can read every entry, headers and env too: put no secret in
   # one. A remote server's domain must be on the outbound list. E.g.:
@@ -271,7 +272,7 @@ agent:
   # needs and proposes what to add (tools, setup, image, services, domains): agbox
   # shows it when the session ends and applies it only if you agree. After
   # a change here it checks what the change affects. `/agbox-setup` in the
-  # agent proposes a fix whenever something is missing.
+  # agent (`$agbox-setup` in Codex) proposes a fix whenever something is missing.
   self_analysis: {self_analysis}
 
   # At a start, at most once a day, look for a newer version of the agent's
@@ -2263,32 +2264,31 @@ def _agent_mcp(data: dict[str, Any], path: Path, local: bool) -> dict[str, Any]:
             if not isinstance(name, str) or not MCP_NAME.fullmatch(name):
                 raise ConfigError(
                     f"{where}: server name {name!r} must be letters, digits, "
-                    "`-` and `_` (Claude builds its tool names from it)"
+                    "`-` and `_` (the agent builds its tool names from it)"
                 )
             if entry is None and local:
                 continue
-            _mcp_entry(entry, f"{where}.{name}", local)
+            _mcp_entry(entry, f"{where}.{name}", local, AGENTS[agent].mcp_types)
         servers[agent] = entries
     return servers
 
 
-# The keys of a .mcp.json entry (Claude's format; the only agent with
-# managed_mcp): a server started in the sandbox, or a remote one.
+# The keys of an entry, for every agent those of a .mcp.json (Claude's format):
+# a server started in the sandbox, or a remote one.
 MCP_LOCAL_KEYS = {"type", "command", "args", "env"}
 MCP_REMOTE_KEYS = {"type", "url", "headers", "headersHelper", "auth"}
-MCP_REMOTE_TYPES = ("http", "sse")
 MCP_NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
-def _mcp_entry(entry: Any, where: str, local: bool) -> None:
-    """Refuse an MCP server entry Claude wouldn't read as written; what passes
-    is plain JSON."""
+def _mcp_entry(entry: Any, where: str, local: bool, types: tuple[str, ...]) -> None:
+    """Refuse an MCP server entry the agent wouldn't read as written; what
+    passes is plain JSON. types: the remote servers the agent can reach."""
     if not isinstance(entry, dict) or not (
         _text(entry.get("command")) or _text(entry.get("url"))
     ):
         raise ConfigError(
             f"{where} must be a mapping with a `command` (a server started in "
-            f"the sandbox) or a `url` and a `type` ({' or '.join(MCP_REMOTE_TYPES)}, "
+            f"the sandbox) or a `url` and a `type` ({' or '.join(types)}, "
             "a remote one)" + (", or null to switch it off" if local else "")
         )
     remote = "url" in entry
@@ -2300,10 +2300,10 @@ def _mcp_entry(entry: Any, where: str, local: bool) -> None:
             f"{'remote' if remote else 'started'} server takes "
             f"{', '.join(sorted(keys))}"
         )
-    if remote and entry.get("type") not in MCP_REMOTE_TYPES:
+    if remote and entry.get("type") not in types:
         raise ConfigError(
-            f"{where}.type must be {' or '.join(MCP_REMOTE_TYPES)} for a server "
-            "with a `url`"
+            f"{where}.type must be {' or '.join(types)} for a server with a `url`"
+            + (" (this agent knows no other)" if len(types) == 1 else "")
         )
     if not remote and entry.get("type", "stdio") != "stdio":
         raise ConfigError(f"{where}.type must be stdio for a server with a `command`")

@@ -66,7 +66,7 @@ what happens at a start, and where state is kept.
   agbox, agbox-project-setup, which agbox starts when you leave the setup to
   the agent, and `/agbox-setup` and `/agbox-security-check` (which checks from
   the inside that the sandbox holds and lists the secrets left readable),
-  which only you start.
+  which only you start (in Codex, with `$` instead of `/`).
 - **Bounded**: at most 4096 processes and three quarters of Docker's memory
   (`sandbox.memory` in `agbox.local.yaml` sets another limit), so a runaway
   build can't freeze Docker or the services beside it.

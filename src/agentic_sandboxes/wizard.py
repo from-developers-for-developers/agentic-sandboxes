@@ -348,13 +348,14 @@ def _left_to_agent(ui: UI, answers: Answers) -> bool:
     if agent.skills_dir is None:
         ui.note(f"{agent.title} can't set the sandbox up yet; choose another way.")
         return False
-    host = agent.credential.api_host if agent.credential else "its provider"
+    # Every host its login may be for: the stored kind isn't known here.
+    hosts = sorted(agent.credential.hosts()) if agent.credential else ["its provider"]
     ui.write()
     ui.write(f"   {ui.bold(f'Before {agent.title} starts, what it can read:')}")
     ui.write(
         "   - every file git holds here, on every branch and tag, with its whole\n"
         "     history, and your uncommitted changes to those files. What it reads\n"
-        f"     goes to {host}.\n"
+        f"     goes to {' or '.join(hosts)}.\n"
         "   - not the files git ignores or doesn't know: they stay on this machine."
     )
     if answers.emptied:

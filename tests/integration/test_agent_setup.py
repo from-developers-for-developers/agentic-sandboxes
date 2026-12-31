@@ -16,6 +16,7 @@ from agentic_sandboxes import (
     approval,
     credentials,
     docker,
+    generate,
     outbound,
     proposal,
     review,
@@ -23,7 +24,7 @@ from agentic_sandboxes import (
     wizard,
 )
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes.agents import CLAUDE
+from agentic_sandboxes.agents import CLAUDE, CODEX
 from agentic_sandboxes.cli import initialization, main, proposals, sandbox
 from agentic_sandboxes.errors import AgboxError
 from agentic_sandboxes.providers.onepassword import OnePassword
@@ -49,7 +50,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def init(root: Path, *answers: object) -> tuple[int, ScriptedUI]:
+def init(root: Path, *answers: object, agent: str = "claude") -> tuple[int, ScriptedUI]:
     ui = ScriptedUI(*answers)
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
@@ -58,7 +59,7 @@ def init(root: Path, *answers: object) -> tuple[int, ScriptedUI]:
         mock.patch.object(initialization, "_offer_git_token"),
         mock.patch.object(OnePassword, "available", return_value=False),
     ):
-        return initialization.init(root, "claude", interactive=True), ui
+        return initialization.init(root, agent, interactive=True), ui
 
 
 @pytest.fixture
@@ -137,6 +138,18 @@ def test_it_says_what_the_agent_reads_and_asks_first(root: Path) -> None:
     assert approval.is_approved(config)
     assert config.outbound == "strict" and "*.key" in config.hidden
     assert not agentsetup.gives(config)
+
+
+def test_codex_can_set_it_up_too(root: Path) -> None:
+    code, ui = init(root, wizard.BY_AGENT, True, agent="codex")
+    assert code == initialization.AGENT_NEXT
+    assert "goes to api.openai.com or chatgpt.com" in "\n".join(ui.lines)
+    config = cfg.load(root)
+    assert config.agents == ["codex"] and agentsetup.pending(config)
+    # None of the project's own servers in that run (.codex/config.toml).
+    found = generate.managed_files(agentsetup.bare(config, CODEX), CODEX)
+    assert found is not None
+    assert found[2]["requirements.toml"] == '"mcp_servers" = {}\n'
 
 
 def test_what_was_proposed_before_the_choice_is_dropped(left: cfg.Config) -> None:

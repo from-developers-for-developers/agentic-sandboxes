@@ -11,6 +11,7 @@ import pytest
 
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes import selfanalysis
+from agentic_sandboxes.agents import CLAUDE
 from tests.helpers import edit_config, project
 
 
@@ -23,7 +24,7 @@ def test_the_first_start_checks_everything_and_the_next_nothing(root: Path) -> N
     config = cfg.load(root)
     why = selfanalysis.reason(config)
     assert why == selfanalysis.FIRST and "propose" in why
-    assert selfanalysis.prompt(why) == f"/agbox-self-analysis {why}"
+    assert selfanalysis.prompt(CLAUDE, why) == f"/agbox-self-analysis {why}"
     selfanalysis.record(config)
     assert selfanalysis.reason(cfg.load(root)) is None
     assert not (root / selfanalysis.STATE_NAME).exists()  # kept outside

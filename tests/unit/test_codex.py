@@ -35,6 +35,7 @@ from agentic_sandboxes import (
     loginkeeper,
     outbound,
     sandbox_proxy,
+    selfanalysis,
     tomltext,
 )
 from agentic_sandboxes import config as cfg
@@ -588,3 +589,84 @@ def test_claude_keeps_its_own_port_and_variables(root: Path) -> None:
     assert environment["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:3129"
     assert "HTTPS_PROXY" not in environment
     assert "AGBOX_CREDENTIAL_OPENED" not in environment
+
+
+MCP = """  mcp:
+    codex:
+      docs: {type: http, url: "https://docs.example.com/mcp", headers: {X-A: b}}
+      local: {command: npx, args: [-y, docs-mcp], env: {LOG: "1"}}
+"""
+
+
+def managed(root: Path) -> dict[str, dict[str, Any]]:
+    """Its files in /etc/codex, before they are made TOML."""
+    with mock.patch.object(tomltext, "dumps", json.dumps):
+        found = generate.managed_files(cfg.load(root), CODEX)
+    assert found is not None
+    assert found[1] == "/etc/codex"
+    return {name: json.loads(text) for name, text in found[2].items()}
+
+
+def test_its_mcp_servers_are_agent_mcp_s_and_no_others(root: Path) -> None:
+    assert "requirements.toml" not in managed(root)  # not listed: as it finds them
+    edit_config(root, "  mcp: {}\n", MCP)
+    edit_config(root, "  env: {}\n", "  env: {APP: x, LOG: agent}\n")
+    files = managed(root)
+    servers = files["managed_config.toml"]["mcp_servers"]
+    assert servers["docs"] == {
+        "url": "https://docs.example.com/mcp",
+        "http_headers": {"X-A": "b"},
+        "enabled": True,
+    }
+    local = servers["local"]
+    assert (local["command"], local["args"]) == ("npx", ["-y", "docs-mcp"])
+    assert local["env"] == {"APP": "x", "LOG": "1"}  # agent.env, its own on top
+    assert {"HTTPS_PROXY", "NO_PROXY"} <= set(local["env_vars"])
+    # Codex starts what requirements.toml lists, with these values, alone.
+    exact = [{"match": "exact", "value": arg} for arg in ("-y", "docs-mcp")]
+    assert files["requirements.toml"]["mcp_servers"] == {
+        "docs": {"identity": {"url": "https://docs.example.com/mcp"}},
+        "local": {"identity": {"command": {"executable": "npx", "args": exact}}},
+    }
+
+
+def test_an_empty_list_leaves_it_no_mcp_server(root: Path) -> None:
+    edit_config(root, "  mcp: {}\n", "  mcp: {codex: {}}\n")
+    edit_config(
+        root,
+        "  settings: {}\n",
+        "  settings: {codex: {mcp_servers: {x: {command: y}}}}\n",
+    )
+    files = managed(root)
+    assert files["requirements.toml"] == {"mcp_servers": {}}
+    assert files["managed_config.toml"]["mcp_servers"] == {}
+
+
+def test_a_logged_mcp_server_is_reached_through_the_proxy(root: Path) -> None:
+    edit_config(root, "  mcp: {}\n", MCP)
+    edit_config(root, "mcp_log: off", "mcp_log: short")
+    files = managed(root)
+    url = f"http://127.0.0.1:{cfg.API_PORT}/docs/mcp"
+    assert files["managed_config.toml"]["mcp_servers"]["docs"]["url"] == url
+    allowed = files["requirements.toml"]["mcp_servers"]["docs"]
+    assert allowed == {"identity": {"url": url}}
+
+
+def test_an_sse_server_is_refused_since_codex_knows_none(root: Path) -> None:
+    edit_config(root, "  mcp: {}\n", MCP.replace("type: http", "type: sse"))
+    with pytest.raises(cfg.ConfigError, match="docs.type must be http "):
+        cfg.load(root)
+
+
+def test_agboxs_skills_are_called_the_way_codex_calls_them(root: Path) -> None:
+    assert selfanalysis.prompt(CODEX, "why") == "$agbox-self-analysis why"
+    files = generate.skill_files(CODEX)
+    analysis = files["agbox-self-analysis/SKILL.md"]
+    assert "`$agbox-setup`" in analysis and "`/agbox-" not in analysis
+    assert "$ARGUMENTS" not in "".join(files.values())
+    # The ones only the user starts, as Codex is told of it.
+    kept = {name for name in files if name.endswith("/agents/openai.yaml")}
+    assert "agbox-security-check/agents/openai.yaml" in kept
+    assert "agbox-self-analysis/agents/openai.yaml" not in kept
+    policy = yaml.safe_load(files["agbox-setup/agents/openai.yaml"])
+    assert policy == {"policy": {"allow_implicit_invocation": False}}

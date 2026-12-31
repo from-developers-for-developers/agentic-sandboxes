@@ -8,6 +8,7 @@ environment it needs, which folders under the sandbox home keep its state
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -97,6 +98,15 @@ class Credential:
         )
 
 
+# Server name -> its entry, as in a .mcp.json, without agbox's own `auth`.
+McpServers = dict[str, dict[str, Any]]
+
+
+def _mcp_json(servers: McpServers) -> dict[str, Any]:
+    """The .mcp.json format."""
+    return {"mcpServers": servers}
+
+
 @dataclass(frozen=True)
 class Agent:
     name: str
@@ -128,16 +138,26 @@ class Agent:
     # and agbox's defaults there.
     managed_settings: str | None = None
     default_settings: dict[str, Any] = field(default_factory=dict)
-    # Where the agent reads the MCP servers an administrator sets, its only
-    # ones (agent.mcp), as {"mcpServers": {...}}; in managed_settings' folder.
-    # None: agent.mcp can't name this agent.
+    # The file, in managed_settings' folder, that makes agent.mcp's servers the
+    # agent's only ones (JSON or TOML by its name), and what goes in it, from
+    # the entries. None: agent.mcp can't name this agent.
     managed_mcp: str | None = None
+    mcp_file: Callable[[McpServers], dict[str, Any]] = _mcp_json
+    # The servers as keys of its managed settings, for an agent that reads them
+    # there: from the entries, agent.env, and the names of the sandbox's
+    # variables a started server needs. None: managed_mcp holds them.
+    mcp_settings: (
+        Callable[[McpServers, dict[str, str], tuple[str, ...]], dict[str, Any]] | None
+    ) = None
+    # The remote servers (`type`) it can reach.
+    mcp_types: tuple[str, ...] = ("http", "sse")
     # Files or folders in a project that show it is used there (for `agbox init`).
     markers: list[str] = field(default_factory=list)
     # Relative to /home/agent: where the agent reads its personal skills.
     # agbox puts its own there at every start (agbox-self-analysis), and
-    # starts the agent with `command + ["/<skill> <why>"]` to run one.
+    # starts the agent with `command + ["<skill_sign><skill> <why>"]` to run one.
     skills_dir: str | None = None
+    skill_sign: str = "/"
     # How the agent's login reaches its API from this machine; None: agbox
     # can't run it (its login would have to be in the sandbox).
     credential: Credential | None = None

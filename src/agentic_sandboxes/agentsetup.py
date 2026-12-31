@@ -49,7 +49,7 @@ def end(config: Config) -> None:
 
 def bare(config: Config, agent: Agent) -> Config:
     """`config` for a setup session: an empty list of MCP servers is the
-    agent's whole list, so it starts neither the project's own (.mcp.json) nor
+    agent's whole list, so it starts neither the project's own nor
     those its home has from before."""
     return replace(config, agent_mcp={**config.agent_mcp, agent.name: {}})
 

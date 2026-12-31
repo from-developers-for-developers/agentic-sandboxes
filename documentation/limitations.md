@@ -181,6 +181,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   a short while, the container of `agbox token setup codex` holds the whole
   login; if agbox is killed then, remove it (`docker rm -f`, its name starts
   with `agbox-token-setup-`).
+- **The folder can add to a Codex MCP server of the same name.** With
+  `agent.mcp.codex`, Codex starts only the servers listed there, each with the
+  command and arguments, or the URL, you gave. But a server of the same name
+  in the folder's `.codex/config.toml`, which the agent can edit, adds the keys
+  yours leaves out (a variable, say). It gives the sandbox nothing more: such a
+  server runs in it as the agent does, behind the same firewall and proxy.
 - **`agbox token setup` runs the agent's CLI with Docker's network.** The throwaway
   container that runs `claude setup-token` mounts nothing of your machine
   and has no capabilities, but it has no firewall or proxy, so it reaches
@@ -190,8 +196,8 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **The MCP log covers calls to the servers it can, and no more.**
   `security.mcp_log` doesn't see the servers started in the sandbox
   (`command:`), `type: sse` ones, those of a compose service or a port, those
-  of a `.mcp.json` when `agent.mcp` doesn't list the agent, or connectors
-  that run on the agent's provider's side. An agent can also call an allowed
+  of a `.mcp.json` or `.codex/config.toml` when `agent.mcp` doesn't list the
+  agent, or connectors that run on the agent's provider's side. An agent can also call an allowed
   domain itself, past its MCP servers, with any credential it can read; one
   given with `auth:` it can't, so that server's calls with that token are
   all logged. A server that redirects is logged up to the redirect: give its
@@ -284,8 +290,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 
 ## Not yet
 
-- For Codex: `agent.mcp`, the self-analysis at the first start, leaving the
-  setup to the agent, SSH apps, and its ChatGPT apps and plugins.
+- For Codex: SSH apps, and its ChatGPT apps and plugins.
 - Other agents (Cursor CLI, …): one small module each in
   `src/agentic_sandboxes/agents/`.
 - Control of a running stack through a filtered Docker API proxy (logs,
