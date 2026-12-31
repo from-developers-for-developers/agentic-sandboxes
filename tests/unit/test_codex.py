@@ -522,6 +522,18 @@ def test_its_settings_are_toml_with_its_own_sandbox_off(root: Path) -> None:
     assert '"shell_environment_policy" = {"set" = {"APP_ENV" = "a \\"b\\""}}\n' in text
 
 
+def test_it_runs_the_images_program_alone(root: Path) -> None:
+    """Its background server runs a copy of Codex kept in the home volume, which
+    an upgrade of the image leaves as it was."""
+    files = generate.managed_files(cfg.load(root), CODEX)
+    assert files is not None
+    _, target, texts = files
+    assert target == "/etc/codex"
+    assert '"daemon_auto_start" = false' in texts["managed_config.toml"]
+    # Codex ignores this one in config.toml and managed_config.toml.
+    assert texts["requirements.toml"] == '"features" = {"daemon_updates" = false}\n'
+
+
 def test_toml_values() -> None:
     assert tomltext.dumps({"b": [1, 2.5, True], "a": {"x y": "é\n\x7f"}}) == (
         '"a" = {"x y" = "é\\n\\u007f"}\n"b" = [1, 2.5, true]\n'
@@ -608,7 +620,8 @@ def managed(root: Path) -> dict[str, dict[str, Any]]:
 
 
 def test_its_mcp_servers_are_agent_mcp_s_and_no_others(root: Path) -> None:
-    assert "requirements.toml" not in managed(root)  # not listed: as it finds them
+    # Not listed: as it finds them.
+    assert "mcp_servers" not in managed(root)["requirements.toml"]
     edit_config(root, "  mcp: {}\n", MCP)
     edit_config(root, "  env: {}\n", "  env: {APP: x, LOG: agent}\n")
     files = managed(root)
@@ -624,6 +637,7 @@ def test_its_mcp_servers_are_agent_mcp_s_and_no_others(root: Path) -> None:
     assert {"HTTPS_PROXY", "NO_PROXY"} <= set(local["env_vars"])
     # Codex starts what requirements.toml lists, with these values, alone.
     exact = [{"match": "exact", "value": arg} for arg in ("-y", "docs-mcp")]
+    assert files["requirements.toml"]["features"] == {"daemon_updates": False}
     assert files["requirements.toml"]["mcp_servers"] == {
         "docs": {"identity": {"url": "https://docs.example.com/mcp"}},
         "local": {"identity": {"command": {"executable": "npx", "args": exact}}},
@@ -638,7 +652,7 @@ def test_an_empty_list_leaves_it_no_mcp_server(root: Path) -> None:
         "  settings: {codex: {mcp_servers: {x: {command: y}}}}\n",
     )
     files = managed(root)
-    assert files["requirements.toml"] == {"mcp_servers": {}}
+    assert files["requirements.toml"]["mcp_servers"] == {}
     assert files["managed_config.toml"]["mcp_servers"] == {}
 
 
