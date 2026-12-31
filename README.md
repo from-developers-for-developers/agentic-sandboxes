@@ -119,6 +119,7 @@ holds, and list the secrets still readable in it (by place, never value).
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history), approvals and logs. |
+| `agbox git` | Look through the agent's branches and new commits with the arrow keys; check a branch out, or take it as your own. |
 | `agbox pull` | From the sandbox: its branches, as `agbox/<branch>` here, and what the agent changed in `sandbox.copy`, stored once you agree. |
 | `agbox push` | Into the sandbox: your commits, your uncommitted work and `sandbox.copy`, now. What the agent changed in `sandbox.copy` is not replaced without `--force`. |
 | `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |

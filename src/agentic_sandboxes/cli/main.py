@@ -21,6 +21,7 @@ from . import (
     auth,
     domains,
     egresslog,
+    gitview,
     initialization,
     mcplog,
     sandbox,
@@ -131,6 +132,8 @@ def main(argv: list[str] | None = None) -> int:
             return projects_cli.show(config)
         if args.command == "pull":
             return workspace_cli.pull(config, args.prune, args.yes)
+        if args.command == "git":
+            return gitview.show(config, terminal)
         if args.command == "push":
             return workspace_cli.push(config, args.force)
         if args.command == "enable":

@@ -105,10 +105,12 @@ def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
     return changes.changed_entries
 
 
-def _prepare(clone: workspace.Clone, leave: Iterable[str]) -> workspace.Inbound:
+def _prepare(
+    clone: workspace.Clone, leave: Iterable[str], files: bool
+) -> workspace.Inbound:
     with progress.step(f"workspace: {clone.label}preparing what goes in"):
         return workspace.prepare_inbound(
-            clone, _start(clone), git=True, files=True, leave=leave
+            clone, _start(clone), git=True, files=files, leave=leave
         )
 
 
@@ -117,20 +119,23 @@ def _git_in(
     image: str,
     action: str,
     leave: Iterable[str] = (),
+    files: bool = True,
+    say: Say = _tell,
+    quiet: bool = False,
 ) -> workspace.Inbound:
     """Your commits into the clone with `action` (START or SYNC_GIT): only
     those it doesn't have yet, or all of them when it lost what those build
     on. The caller holds the workspace lock."""
-    inbound = _prepare(clone, leave)
+    inbound = _prepare(clone, leave, files)
     try:
-        _helper(clone, image, action)
+        _helper(clone, image, action, say, quiet)
     except _NeedsEverythingError:
         workspace.forget_sent(clone)
-        inbound = _prepare(clone, leave)
-        _helper(clone, image, action)
+        inbound = _prepare(clone, leave, files)
+        _helper(clone, image, action, say, quiet)
     workspace.remember_sent(clone, inbound)
     for line in inbound.left_out:
-        _tell(f"{clone.label}{line}")
+        say(f"{clone.label}{line}")
     return inbound
 
 
@@ -212,6 +217,26 @@ def fetch_for_session(config: cfg.Config, agent: Agent) -> list[str]:
             config, prune=False, hint=False, say=lines.append, quiet=True, agent=agent
         )
     return lines
+
+
+def send_for_session(
+    config: cfg.Config, agent: Agent, clones: Iterable[workspace.Clone]
+) -> None:
+    """Your new commits into these clones while the session runs
+    (hostwatch.py): nothing on the terminal it holds, nothing of
+    sandbox.copy, and the agent's checkout left alone."""
+    image = _ready(config, agent)
+    with progress.silenced(), startlock.workspace(config):
+        for clone in clones:
+            if docker.volume_exists(clone.volume):
+                _git_in(
+                    clone,
+                    image,
+                    workspace.SYNC_GIT,
+                    files=False,
+                    say=lambda line: None,
+                    quiet=True,
+                )
 
 
 def after_session(config: cfg.Config) -> None:

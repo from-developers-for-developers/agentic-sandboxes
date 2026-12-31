@@ -12,6 +12,7 @@ import shutil
 import sys
 import termios
 import tty
+import unicodedata
 from collections.abc import Callable, Sequence
 from typing import TextIO
 
@@ -223,6 +224,20 @@ def columns() -> int:
     return found if found >= MIN_COLUMNS else DEFAULT_COLUMNS  # some report 0
 
 
+def width(text: str) -> int:
+    """The columns `text` takes: two for a wide character."""
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+
+def cell(text: str, columns: int) -> str:
+    """`text` in exactly `columns`: cut with an ellipsis, or padded."""
+    if width(text) > columns:
+        while text and width(text) > columns - 1:
+            text = text[:-1]
+        text += "…" if columns > 0 else ""
+    return text + " " * (columns - width(text))
+
+
 def diff_line(line: str, color: bool) -> str:
     """A unified diff's line, coloured by what it says."""
     codes = {"+": "32", "-": "31", "@": "36"}
@@ -239,6 +254,40 @@ def _fit(text: str, indent: int) -> str:
 def _plain(text: str) -> str:
     """The option's name without its explanation."""
     return text.split("  ")[0]
+
+
+class Screen:
+    """The whole terminal, drawn anew as it changes and given back as it was;
+    the keys pressed meanwhile."""
+
+    def __init__(self, terminal: Terminal) -> None:
+        self.t = terminal
+        self._drawn: list[str] = []
+
+    def __enter__(self) -> Screen:
+        self.t.out.write("\x1b[?1049h\x1b[?25l")
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.t.out.write("\x1b[?25h\x1b[?1049l")
+        self.t.out.flush()
+
+    def size(self) -> tuple[int, int]:
+        """(columns, rows)."""
+        rows = shutil.get_terminal_size((DEFAULT_COLUMNS, 24)).lines
+        return columns(), rows if rows > 0 else 24
+
+    def draw(self, lines: list[str]) -> None:
+        """Lines no wider than the screen, and no more than its rows."""
+        if lines != self._drawn:
+            # No newline after the last: it would scroll the first away.
+            text = "\x1b[K\r\n".join(lines)
+            self.t.out.write(f"\x1b[H{text}\x1b[K\x1b[J")
+            self.t.out.flush()
+            self._drawn = lines
+
+    def key(self, wait: float) -> str | None:
+        return _read_key(wait)
 
 
 class _Live:
@@ -268,11 +317,25 @@ class _Live:
         self.t.out.flush()
 
 
-def _read_key() -> str | None:
+_ARROWS = {"A": "up", "B": "down", "C": "right", "D": "left"}
+_SEQUENCES = {
+    **{f"{lead}{end}".encode(): key for lead in "[O" for end, key in _ARROWS.items()},
+    **{f"{lead}H".encode(): "home" for lead in "[O"},
+    **{f"{lead}F".encode(): "end" for lead in "[O"},
+    b"[5~": "pageup",
+    b"[6~": "pagedown",
+    b"[Z": "backtab",
+}
+
+
+def _read_key(wait: float | None = None) -> str | None:
+    """The next key pressed; None when none is within `wait` seconds."""
     fd = sys.stdin.fileno()
     old = termios.tcgetattr(fd)
     try:
         tty.setraw(fd, termios.TCSANOW)  # keep keys typed ahead
+        if wait is not None and not _select.select([fd], [], [], wait)[0]:
+            return None
         char = os.read(fd, 1)
         if not char:  # end of input: nothing more will come
             raise AbortedError()
@@ -280,9 +343,7 @@ def _read_key() -> str | None:
             sequence = b""
             while _select.select([fd], [], [], 0.03)[0]:
                 sequence += os.read(fd, 1)
-            return {b"[A": "up", b"[B": "down", b"OA": "up", b"OB": "down"}.get(
-                sequence, "escape"
-            )
+            return _SEQUENCES.get(sequence, "escape")
     finally:
         termios.tcsetattr(fd, termios.TCSADRAIN, old)
     if char in (b"\x03", b"\x04"):
@@ -291,4 +352,6 @@ def _read_key() -> str | None:
         return "enter"
     if char == b" ":
         return "space"
+    if char == b"\t":
+        return "tab"
     return char.decode(errors="ignore").lower()

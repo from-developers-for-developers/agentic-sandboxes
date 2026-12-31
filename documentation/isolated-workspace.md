@@ -129,6 +129,39 @@ own. `agbox pull` works whether or not a session runs. Uncommitted changes
 in the sandbox are not fetched; `agbox pull` says how many there are. The
 agent can also push its branches itself, where `git.access` lets it.
 
+### Looking through it: `agbox git`
+
+`agbox git` opens a screen of what the agent committed in this folder's
+sandbox, added projects included. It first shows what is here already, and
+fetches the rest meanwhile, as `agbox pull` does (branches only).
+
+- **Branches** (the list it opens with), the latest first: name, date of the
+  last commit, its hash and message, and how it compares with your branch of
+  that name: `new` (you have none), `+3 new`, `yours has it`, or
+  `+3, both changed`.
+- **New commits**: those none of your branches has: date, hash, branch and
+  message.
+
+| Key | What it does |
+| --- | --- |
+| ↑ ↓, page up/down, home, end | move |
+| tab, ← → | the other list |
+| c | check out the agent's branch here, at the commit shown, on no branch (`git switch --detach`); `git switch -` goes back |
+| t | take it locally: make your branch of the same name, or move yours forward to it |
+| r | fetch again |
+| q, escape | quit |
+
+Neither key loses anything of yours. Checking out stops when it would write
+over uncommitted changes or a file git ignores (a `.env` of yours the agent
+committed one of). Taking only fast-forwards: when you and the agent
+both committed on the branch, it says so and leaves yours as it is. A branch
+checked out in one of your worktrees is moved there, with its files. An added
+project's branches are checked out and taken in its own repository. The
+repository's git hooks don't run for either: with a hook manager, checking the
+agent's branch out would run the agent's. Its files are in your folder from
+then on: review them before you run anything. Without a terminal, `agbox git`
+prints both lists.
+
 ### Fetched as the agent commits
 
 While a session runs in your terminal, the sandbox can ask agbox for a fetch
@@ -192,6 +225,14 @@ something there opens it.
 agbox push             # your commits and sandbox.copy, now
 agbox push --force     # replacing what the agent changed in sandbox.copy too
 ```
+
+While a session runs in your terminal, your new commits go in by themselves:
+agbox looks every few seconds whether a branch or tag of your repository moved
+(a commit, a merge, a pull; pushing makes no difference), and sends it in. If
+that fails, it says so when the session ends. `agbox push` does it at once,
+with `sandbox.copy`, and is the way for a sandbox of SSH apps, which has no
+agbox waiting for it. A secret you commit is readable to the agent as soon as
+it is in.
 
 During a session the agent's checkout is never touched: your new commits
 wait at `host/<branch>` for it, and a branch it doesn't have checked out is

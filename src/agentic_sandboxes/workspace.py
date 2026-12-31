@@ -7,7 +7,8 @@ it writes there reaches this machine: not its files, not its git config or
 hooks. Only commits cross, as git bundles (and sandbox.copy's files, out only
 as you choose: copied.py):
 
-- yours go in at every start and with `agbox push`: a bundle of your branches
+- yours go in at every start, during a session (hostwatch.py) and with
+  `agbox push`: a bundle of your branches
   and tags, fetched into the clone as `host/<branch>`; the branch checked out
   where agbox started is the agent's too, brought up to date when it can be
   without touching the agent's work;
@@ -412,7 +413,7 @@ def start_of(clone: Clone, started_in: Path | None) -> Path:
     return (started_in or clone.root) if clone.name is None else clone.root
 
 
-def _checkout_of(config: Config, start: Path) -> Path:
+def checkout_of(config: Config, start: Path) -> Path:
     """Whose checkout agbox follows from `start`: a worktree of the folder's
     repository has its own; anywhere else, the folder's."""
     if start.resolve() != config.root.resolve():
@@ -428,7 +429,7 @@ def _checkout_of(config: Config, start: Path) -> Path:
 def checked_out(config: Config, start: Path) -> tuple[str | None, str]:
     """(branch, commit) checked out where agbox started: a worktree of the
     folder's repository has its own; anywhere else, the folder's."""
-    where = _checkout_of(config, start)
+    where = checkout_of(config, start)
     branch = _git(where, "symbolic-ref", "--quiet", "--short", "HEAD")
     head = _git(where, "rev-parse", "--verify", "--quiet", "HEAD")
     if head is None:
@@ -452,10 +453,10 @@ def prepare_inbound(
     sent: list[str] = []
     left_out: list[str] = []
     if git:
-        refs = _refs(config.root)
-        sent = sorted({obj for obj, _ in refs})
-        _write(inbound / REFS_FILE, "".join(f"{o} {r}\n" for o, r in refs))
-        _bundle_new(clone, refs, inbound / INBOUND_BUNDLE)
+        yours = refs(config.root)
+        sent = sorted({obj for obj, _ in yours})
+        _write(inbound / REFS_FILE, "".join(f"{o} {r}\n" for o, r in yours))
+        _bundle_new(clone, yours, inbound / INBOUND_BUNDLE)
         for remote in gitrepos.read(config.root):
             if remote.secret:
                 skipped.append(
@@ -479,7 +480,7 @@ def prepare_inbound(
     return Inbound(branch, sent, head, remotes, skipped, copied, left_out)
 
 
-def _refs(root: Path) -> list[tuple[str, str]]:
+def refs(root: Path) -> list[tuple[str, str]]:
     """(object, ref) of every branch and tag."""
     listed = _run_git(
         root,
@@ -500,14 +501,19 @@ def _refs(root: Path) -> list[tuple[str, str]]:
     return found
 
 
-def _bundle_new(clone: Clone, refs: list[tuple[str, str]], bundle: Path) -> None:
+def has_sent(clone: Clone, yours: list[tuple[str, str]]) -> bool:
+    """Whether the clone has what these branches and tags point at."""
+    return {obj for obj, _ in yours} <= set(_sent(clone))
+
+
+def _bundle_new(clone: Clone, yours: list[tuple[str, str]], bundle: Path) -> None:
     """A bundle of what the clone doesn't have yet: everything, the first
     time; after that, only the commits since what it took in last (none:
     no bundle at all). A clone that lost some of those asks again
     (NEEDS_EVERYTHING), and gets everything."""
     root = clone.root
     known = _still_here(root, _sent(clone))
-    if refs and {obj for obj, _ in refs} <= set(known):
+    if yours and {obj for obj, _ in yours} <= set(known):
         return  # nothing new
     args = ["bundle", "create", "--quiet", str(bundle), "--branches", "--tags"]
     if known:
@@ -629,7 +635,7 @@ def uncommitted(clone: Clone, start: Path, patch: Path) -> list[str]:
     lines for you about what stayed out; writes no patch when there is
     nothing to bring."""
     config = clone.folder
-    top = Path(_git(_checkout_of(config, start), "rev-parse", "--show-toplevel") or "")
+    top = Path(_git(checkout_of(config, start), "rev-parse", "--show-toplevel") or "")
     if not top.is_absolute():
         return []
     left_out: list[str] = []

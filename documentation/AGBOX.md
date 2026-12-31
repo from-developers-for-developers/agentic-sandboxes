@@ -42,9 +42,9 @@ Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
   at a start while you haven't changed the branch; once you have, it stays
   out.
 - **The host's commits are `host/<branch>`.** agbox brings them in at each
-  start (`agbox push` during a session) and fast-forwards your branch when you
-  haven't committed on it; otherwise it says so, and you rebase onto or merge
-  `host/<branch>`. The host's other branches are local branches here too
+  start and, while a session runs, within seconds of their being made. At a
+  start it fast-forwards your branch when you haven't committed on it;
+  otherwise, and during a session, you rebase onto or merge `host/<branch>`. The host's other branches are local branches here too
   (`dev`, `main`), kept up to date until you commit on one.
 - **Committed files are there**, plus the user's uncommitted work as above
   and what `sandbox.copy` lists. Ignored

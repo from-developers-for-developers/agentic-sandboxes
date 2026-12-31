@@ -86,6 +86,7 @@ before agreeing to it as you would one you were about to run.
 
 **The agent works in a clone.** The folder is never mounted: the agent
 works in a clone of its repository in a Docker volume, filled at each start
+(and, with your new commits alone, while a session runs)
 by a helper container with no network, which runs no hook, filter or driver
 the clone's git config names. Your commits go in as a git bundle; your
 uncommitted changes to the files git's index holds go in as a patch git
@@ -94,8 +95,11 @@ makes on your machine, less what `security.hidden` matches or
 come out only when fetched, as `agbox/<branch>` refs, every object checked
 by git; nothing else it writes reaches your folder, its git config or hooks, but
 for files of `sandbox.copy` you choose to store in `agbox pull` (never a
-hidden one, a link, one in a `.git` folder or agbox's own settings), so
-git on your machine runs nothing the agent wrote.
+hidden one, a link, one in a `.git` folder or agbox's own settings) and a
+branch you check out or take in `agbox git` (which runs no git hook), so
+git on your machine runs nothing the agent wrote. Once you have a branch of
+the agent's checked out, a hook manager whose hooks live in the working tree
+runs the agent's at your next git commands.
 
 **No SSH keys.** Git in the sandbox reaches every remote over HTTPS, an SSH
 one rewritten by rules in the system git config agbox writes; `auth` takes
@@ -172,7 +176,7 @@ tokens it uses, in `~/.cache/agbox/`; the clone itself in a Docker volume.
 agbox writes nothing into the folder but what `agbox init` writes there
 (`agbox.yaml`, `agbox.local.yaml`, `.gitignore`, `AGBOX-RULES.md`, the
 agents' instruction files) and the `agbox/<branch>` refs `agbox pull`
-brings. None of the state holds the contents of a hidden file, except what
+brings, and what you do with them in `agbox git`. None of the state holds the contents of a hidden file, except what
 your committed history holds in the clone.
 
 **Dependencies.** One runtime dependency, `PyYAML`, with no transitive

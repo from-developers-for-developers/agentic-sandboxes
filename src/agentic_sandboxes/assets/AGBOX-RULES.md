@@ -49,9 +49,9 @@ user, as `agbox/<branch>` in their repository (in an added project's,
 - Commit your work on the branch you started on, before you stop: what isn't
   committed doesn't reach the user (but for files git ignores that they copied
   in: `agbox pull` offers them your changes). Don't rename or delete that branch.
-- The user's newer commits are at `host/<branch>`. When agbox says they
-  moved, rebase your own commits onto them or merge them; never rewrite
-  commits the user already has.
+- The user's newer commits are at `host/<branch>`, also those made while you
+  work. When they moved, rebase your own commits onto them or merge them; never
+  rewrite commits the user already has.
 
 ## Changes that are hard to undo
 
