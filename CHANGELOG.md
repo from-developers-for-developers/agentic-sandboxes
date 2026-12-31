@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-31
 
-- Added: `agbox init` (and the first `agbox` in a folder) can leave the setup to the agent: it tells you what the agent will read, starts it with safe defaults and no tokens, and the agent explores, asks and proposes the whole configuration, MCP servers and needed tokens included. You review it in your terminal and give the tokens there.
+- Added: `agbox init` can leave the setup to the agent: it explores the project with safe defaults and no tokens but its own, then proposes the whole configuration, which you review, giving any token, in your terminal. `4b6c81b`
 
 ## 2026-12-30
 
