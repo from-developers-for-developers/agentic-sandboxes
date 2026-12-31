@@ -9,6 +9,7 @@ folder together, and kept in agbox's cache; `agbox upgrade` asks at once.
 from __future__ import annotations
 
 import http.client
+import json
 import re
 import time
 import urllib.request
@@ -21,6 +22,7 @@ from .errors import AgboxError
 
 CHECK_SECONDS = 24 * 3600
 TIMEOUT = 5
+ANSWER_LIMIT = 1 << 20
 # It goes into a command run as root while the image is built: digits, dots
 # and a plain suffix, whatever the server, the cache or a label says.
 VERSION = re.compile(r"[0-9]{1,9}(\.[0-9]{1,9}){1,3}(-[0-9A-Za-z.]{1,40})?")
@@ -46,7 +48,11 @@ def latest(agent: Agent, now: bool = False) -> str | None:
         if version:
             return version
     try:
-        version = checked(_fetch(agent.latest_url).strip())
+        answer = _fetch(agent.latest_url)
+        if agent.latest_key:
+            found = json.loads(answer)
+            answer = str(found.get(agent.latest_key)) if isinstance(found, dict) else ""
+        version = checked(answer.strip())
     except (OSError, ValueError, http.client.HTTPException) as error:
         raise AgboxError(
             f"could not ask for {agent.title}'s latest version ({error})"
@@ -73,4 +79,4 @@ def _file(agent: Agent) -> Path:
 
 def _fetch(url: str) -> str:
     with urllib.request.urlopen(url, timeout=TIMEOUT) as answer:
-        return str(answer.read(200).decode("ascii"))
+        return str(answer.read(ANSWER_LIMIT).decode("utf-8"))

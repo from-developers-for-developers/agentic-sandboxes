@@ -18,6 +18,7 @@ import tempfile
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
+from .agents import AGENTS
 from .config import Config, ConfigError, config_home
 
 # Shipped defaults; each covers its subdomains.
@@ -167,6 +168,8 @@ def change(
 def effective(config: Config) -> tuple[dict[str, str], dict[str, str]]:
     """(allowed, denied), each domain -> where it comes from."""
     allowed = {d: "default" for d in DEFAULTS}
+    for agent in (AGENTS[name] for name in config.agents):
+        allowed.update({domain: f"for {agent.title}" for domain in agent.domains})
     denied = {d: "default" for d in DEFAULT_DENIED}
     for global_, source in ((True, "global"), (False, "this folder")):
         for domain, allow in _read(_list_file(config, global_)).items():

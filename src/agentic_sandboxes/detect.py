@@ -30,7 +30,6 @@ COMPOSE_FILES = (
 
 # Agents agbox does not support yet, recognized so init can say so.
 OTHER_AGENTS = {
-    "Codex": [".codex", "AGENTS.md"],
     "Gemini CLI": [".gemini", "GEMINI.md"],
     "Cursor": [".cursor"],
 }

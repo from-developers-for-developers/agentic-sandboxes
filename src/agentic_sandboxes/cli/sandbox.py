@@ -18,6 +18,7 @@ from .. import (
     approval,
     auth,
     buildguard,
+    chatgptlogin,
     credentials,
     docker,
     egress,
@@ -25,6 +26,7 @@ from .. import (
     gitrepos,
     hostwatch,
     livefiles,
+    loginkeeper,
     mcplog,
     outbound,
     progress,
@@ -309,13 +311,14 @@ def _token(config: cfg.Config, agent: Agent) -> str:
             f"{agent.title} needs its token stored on this machine, and none "
             f"is: {agent.credential.how_to_get}"
         )
-    if agent.credential.kind_of(token) is None:
+    kind = agent.credential.kind_of(token)
+    if kind is None:
         raise AgboxError(
             f"{agent.title}'s stored token is not a "
             f"{agent.credential.accepted()}; store one: "
             f"{agent.credential.how_to_get}"
         )
-    return token
+    return chatgptlogin.current(agent.name) if kind.login else token
 
 
 def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
@@ -546,6 +549,7 @@ def run(
                 options += ["--env", f"{sandbox_project_setup.TELL}={tell}"]
             watcher = _watcher(config, agent)
             exchanger = _exchanger(config, agent)
+            keeper = _keeper(config, agent)
             began = time.monotonic()
             try:
                 code = _compose(
@@ -557,6 +561,8 @@ def run(
                 watcher.stop()
                 if exchanger is not None:
                     _stop_exchanging(exchanger)
+                if keeper is not None:
+                    _stop_keeping(keeper, agent)
                 if watcher.problem:
                     print(
                         "agbox: warning: your newer commits did not reach the "
@@ -684,6 +690,33 @@ def _exchanger(config: cfg.Config, agent: Agent) -> livefiles.Exchanger | None:
     )
     exchanger.start()
     return exchanger
+
+
+def _keeper(config: cfg.Config, agent: Agent) -> loginkeeper.Keeper | None:
+    """Renews the agent's login until the session ends, when it is of a kind
+    that must be."""
+    token = credentials.load(agent.name)
+    kind = agent.credential.kind_of(token) if agent.credential and token else None
+    if token is None or kind is None or not kind.login:
+        return None
+    project = generate.project_name(config)
+    keeper = loginkeeper.Keeper(
+        agent.name,
+        token,
+        lambda: [cid for cid, _ in docker.running_containers(project, agent.name)],
+    )
+    keeper.start()
+    return keeper
+
+
+def _stop_keeping(keeper: loginkeeper.Keeper, agent: Agent) -> None:
+    keeper.stop()
+    if keeper.problem:
+        print(
+            f"agbox: warning: {agent.title}'s login was not renewed during the "
+            f"session ({approval.shown(keeper.problem)})",
+            file=sys.stderr,
+        )
 
 
 def _stop_exchanging(exchanger: livefiles.Exchanger) -> None:

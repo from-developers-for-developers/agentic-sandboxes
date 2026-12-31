@@ -4,7 +4,8 @@
 sandbox that works in its own clone of one git repository and sees nothing
 else of your machine. Only its commits come out, when you fetch them. It
 fits next to an existing Docker Compose setup. Today it
-supports **Claude Code**; it is built so other agents can follow.
+supports **Claude Code** and, newly, **Codex** (without MCP servers or SSH apps
+yet); it is built so other agents can follow.
 
 What it protects:
 
@@ -15,7 +16,7 @@ What it protects:
   on `sandbox.shared: live`, those it leaves in `.agbox/shared`), and it can't
   become root.
 - **The secrets in the folder**: `.env`, keys and other files you hide look
-  empty inside; the agent's login (a Claude token or API key) stays on your
+  empty inside; the agent's login (a Claude token, a ChatGPT login or an API key) stays on your
   machine, and so do your tokens for git and tools like `gh`: used for the
   agent but never handed to it.
 - **Where data can go**: only the domains on your list, never your machine
@@ -122,7 +123,7 @@ unreviewed (see
 | `agbox allow DOMAIN` | Let the sandbox reach a domain; applies at once. `agbox blocked` lists what was refused. |
 | `agbox egress-log` | Where the sandbox's connections went and how much was sent, the most first (with `outbound: strict`). |
 | `agbox mcp-log` | The agent's calls to remote MCP servers, once `security.mcp_log` is `short` or `full`. |
-| `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). |
+| `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). For Codex, add `codex`: it signs in to ChatGPT, or takes an OpenAI API key. |
 | `agbox auth set NAME` | Store a token of `auth` (for git, an MCP server, `gh`) on this machine; also asked for at the first start. |
 | `agbox auth 1password set` | Read `op://` tokens with a 1Password service account, which reads only its own vaults, instead of through the 1Password app. |
 | `agbox my` | Your personal sandbox, for no project, from any folder; files go through `~/.agbox/my/files`. Other commands work there too: `agbox my resume`. |

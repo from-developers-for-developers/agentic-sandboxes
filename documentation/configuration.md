@@ -54,8 +54,8 @@ what it proposes from what it found, to take with one key or go through:
 
 Once the files are written, when no token of the agent's is stored yet, it
 offers to get one (see [the agent's login](#the-agents-login-on-your-machine)):
-with `claude` installed here, it runs `claude setup-token`; without it, in a
-folder, it runs it in a throwaway container of the sandbox image (built
+with `claude` installed here, it runs `claude setup-token`; without it, or
+for Codex, it signs in in a throwaway container of agbox's own image (built
 first); either way you can paste a token or an API key instead, or leave it
 for later.
 
@@ -361,7 +361,8 @@ With `security.outbound: strict` (the default), the sandbox reaches the
 internet only through a small proxy inside it, and only for domains on your
 list. The list ships with what an agent usually needs: Claude
 (`anthropic.com`, `claude.ai`, `claude.com`), the git hosts, GitHub downloads
-and the PHP, JS and Python package registries. A domain includes its
+and the PHP, JS and Python package registries; in a folder that uses Codex,
+its API too (`chatgpt.com`, `api.openai.com`). A domain includes its
 subdomains, on ports 443, 80 and 22 (git over SSH); `agbox allow
 example.com:8443` adds another port. The hosts packages are published to
 (`upload.pypi.org`, `test.pypi.org`, `uploads.github.com`) are refused by
@@ -502,6 +503,42 @@ instead; `login: host` only says the line is no longer needed (see
 [removed settings](#removed-settings)). A login the
 agent kept in the sandbox from before (`~/.claude/.credentials.json`) is
 named at each start until you remove it.
+
+### Codex
+
+```console
+agbox token setup codex     # sign in to ChatGPT in a throwaway container; stores the login
+agbox token set codex       # or paste an OpenAI API key (sk-…)
+```
+
+`agbox token setup codex` runs `codex login --device-auth`: open the link it
+shows and type the code. ChatGPT may first want device code sign-in allowed
+in its security settings. This sign-in is agbox's own, beside the one your
+Codex may have here: each renewal of a ChatGPT login replaces it, so two
+programs sharing one would sign each other out. agbox takes the login file
+from the container, without printing it, and removes the container.
+
+A ChatGPT login has to be renewed before it ends. Only your machine does it:
+at a start, and during a session, whose proxy then gets the new access token.
+The part that renews it never enters the sandbox. If OpenAI no longer takes
+the login, the start stops and says to sign in again.
+
+In the sandbox Codex gets a login file with your account's id, your user id
+and your plan, and no secret; it is read-only, so signing in there doesn't
+work. Codex insists on calling its real addresses, so agbox's proxy opens its
+connections to `chatgpt.com` (with an API key, to `api.openai.com`), with a
+certificate made at each start that only this sandbox trusts. It adds the
+login to the calls Codex's own work needs and refuses every other: a ChatGPT
+login opens the whole account, and your conversations, files, connected apps,
+plugins and Codex cloud tasks stay out of the agent's reach. That works with
+`outbound: open` too, where the sandbox's other HTTPS connections then pass
+through the proxy unopened.
+
+`agent.settings.codex` holds the keys of Codex's `config.toml`, written to
+`/etc/codex/managed_config.toml`. agbox sets there that Codex's own command
+sandbox is off (agbox is the sandbox), and its telemetry, update check, apps
+and plugins too. `agent.env` reaches the commands Codex runs
+(`shell_environment_policy.set`), not Codex itself.
 
 ## The agent's own settings
 
@@ -763,7 +800,7 @@ change).
 
 The agent's CLI is part of the sandbox image. At a start, agbox asks for its
 latest version (for Claude Code, `downloads.claude.ai`, where its installer
-looks) at most once a day for all your folders together, and rebuilds the
+looks; for Codex, npm's registry) at most once a day for all your folders together, and rebuilds the
 folder's image when it has another. Your `sandbox.install` steps come before
 the agent in the image, so they don't run again. When the version can't be
 asked for, or the rebuild fails, the start says so and goes on with the
@@ -938,7 +975,7 @@ sandbox's own set-up, which runs as root, and its proxy never do. An agent with 
 given `agent.env`. The agent can read every one: put no token or password in
 one. Refused, in any letter case: what agbox sets in the sandbox and what
 would steer its proxy, git, ssh, the agent's login or how programs load
-their code: names starting with `AGBOX`, `ANTHROPIC_`, `CLAUDE_`, `GIT_`,
+their code: names starting with `AGBOX`, `ANTHROPIC_`, `CLAUDE_`, `CODEX_`, `GIT_`,
 `SSH_`, `LD_`, `PYTHON`, `XDG_`, `SSL_`, `WW_`, `XTABLES_`, `IPTABLES_`,
 `OPENSSL_`, `PERL5`, `RUBY`, `GEM_` or `BASH_FUNC_`; `HTTP_PROXY`,
 `HTTPS_PROXY`, `NO_PROXY`, `ALL_PROXY`, `FTP_PROXY`; `PATH`, `HOME`,

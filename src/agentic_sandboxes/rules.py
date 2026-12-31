@@ -26,7 +26,7 @@ REFERENCES = {
     "AGENTS.md": f"Follow the rules in {RULES_NAME}.",
 }
 # The instruction file to create for an agent when the project has none.
-AGENT_FILES = {"claude": "CLAUDE.md"}
+AGENT_FILES = {"claude": "CLAUDE.md", "codex": "AGENTS.md"}
 
 
 def text() -> str:

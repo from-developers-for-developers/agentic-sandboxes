@@ -21,6 +21,9 @@ sandbox; it keeps running between connections until `agbox stop`.
 folders that were moved or deleted since (not those on a drive under
 `/Volumes`, `/media` or `/mnt` that is only unmounted).
 
+A folder whose agents include Codex can't be enabled yet, and one that starts
+Codex refuses the connection.
+
 ## Three ways to use agbox
 
 | | Terminal only | `--app-login` | `--gateway` |

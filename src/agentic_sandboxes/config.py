@@ -225,13 +225,14 @@ TEMPLATE = """\
 {local_note}# Every change to these files is shown to you before the next start.
 
 agent:
-  # The coding agents this folder may run (supported: claude); the first one
-  # starts with `agbox` alone, any of them with `agbox agent NAME`.
+  # The coding agents this folder may run (supported: claude, codex); the
+  # first one starts with `agbox` alone, any of them with `agbox agent NAME`.
   use: {agents}
 
   # Settings the agent must run with, in its own format (for Claude, Claude
-  # Code's settings.json). They win over the folder's own, the agent can't
-  # change them, and a change applies at the next start. E.g.:
+  # Code's settings.json; for Codex, its config.toml's keys). They win over
+  # the folder's own, the agent can't change them, and a change applies at the
+  # next start. E.g.:
   #   settings:
   #     claude:
   #       model: opus
@@ -259,7 +260,7 @@ agent:
   # the sandbox's own set-up and proxy don't. The agent reads them: put no
   # secret in one. Names agbox sets or that steer the proxy, git, credentials
   # or how programs load code (AGBOX_*, *_PROXY, ANTHROPIC_*, CLAUDE_*,
-  # GIT_*, SSH_*, LD_*, PYTHON*, OPENSSL_*, NODE_OPTIONS, PATH, HOME, ...)
+  # CODEX_*, GIT_*, SSH_*, LD_*, PYTHON*, OPENSSL_*, NODE_OPTIONS, PATH, HOME, ...)
   # are refused.
   # agbox.local.yaml can add yours, or change one by its name. E.g.:
   #   env:
@@ -1945,6 +1946,7 @@ ENV_REFUSED_PREFIXES = (
     "AGBOX",
     "ANTHROPIC_",
     "CLAUDE_",
+    "CODEX_",
     "GIT_",
     "SSH_",
     "LD_",
@@ -2000,10 +2002,14 @@ def env_refused(name: str) -> str | None:
         for variable in [
             *agent.env,
             *(
-                [agent.credential.base_url_variable]
-                + [kind.variable for kind in agent.credential.kinds]
-                if agent.credential
-                else []
+                name
+                for name in (
+                    [agent.credential.base_url_variable]
+                    + [kind.variable for kind in agent.credential.kinds]
+                    if agent.credential
+                    else []
+                )
+                if name
             ),
         ]
     }
@@ -2481,10 +2487,6 @@ def _tool_host(host: Any, where: str) -> None:
             f"{where}: name one host as the tool calls it, lower case, without "
             "https://, a port, a path or `*` (api.github.com)"
         )
-    if host in {a.credential.api_host for a in AGENTS.values() if a.credential}:
-        raise ConfigError(
-            f"{where}: the agent's own API; its token is `agbox token set`'s"
-        )
 
 
 def _tool(host: str, entry: Any, where: str) -> ToolAccess:
@@ -2585,15 +2587,24 @@ def _tools(
 def _tool_conflicts(config: Config, path: Path) -> None:
     """What can't go with security.api_tokens. A remote MCP server's host: its
     calls get their token on the proxy's API port, where they are logged
-    (security.mcp_log); here they would pass by the log."""
+    (security.mcp_log); here they would pass by the log. Nor the API of an
+    agent of the folder's, which gets the agent's own login."""
+    for agent in config.agents:
+        credential = AGENTS[agent].credential
+        for host in sorted(credential.hosts() if credential else ()):
+            if host in config.tools:
+                raise ConfigError(
+                    f"{path}: security.api_tokens: `{host}`: the agent's own API; "
+                    "its token is `agbox token set`'s"
+                )
     for servers in (config.agent_mcp, config.local_mcp):
         for entries in servers.values():
             for name, entry in entries.items():
                 url = entry.get("url") if isinstance(entry, dict) else None
-                host = _url_host(url) if isinstance(url, str) else None
-                if host in config.tools:
+                mcp_host = _url_host(url) if isinstance(url, str) else None
+                if mcp_host in config.tools:
                     raise ConfigError(
-                        f"{path}: security.api_tokens: `{host}` is the MCP server "
+                        f"{path}: security.api_tokens: `{mcp_host}` is the MCP server "
                         f"`{name}`'s host: give the server its token with `auth:` "
                         "in agent.mcp instead"
                     )

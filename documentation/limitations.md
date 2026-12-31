@@ -172,11 +172,20 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   alone, from a start until no sandbox of the folder runs. A login the agent
   makes itself in the sandbox (Claude Code's `/login`) is kept there, where
   it can read it; agbox names one at each start.
-- **`agbox token setup` runs Claude with Docker's network.** The throwaway
+- **Codex's ChatGPT login is used for the calls agbox lists.** The proxy adds
+  it to those Codex's work needs alone, but Codex can use your plan with them
+  while it runs. What the service answers (your account's id, plan and usage)
+  the agent can read. The access token in the proxy opens your whole account
+  until it ends; what renews it stays on your machine. A workspace whose
+  ChatGPT is served from another host than `chatgpt.com` isn't supported. For
+  a short while, the container of `agbox token setup codex` holds the whole
+  login; if agbox is killed then, remove it (`docker rm -f`, its name starts
+  with `agbox-token-setup-`).
+- **`agbox token setup` runs the agent's CLI with Docker's network.** The throwaway
   container that runs `claude setup-token` mounts nothing of your machine
   and has no capabilities, but it has no firewall or proxy, so it reaches
   what Docker's default network does while you sign in. Its image is agbox's
-  own (the default base, its base tools and Claude Code, never a folder's
+  own (the default base, its base tools and the agent's CLI, never a folder's
   image or `sandbox.install`): what that holds sees the token it prints.
 - **The MCP log covers calls to the servers it can, and no more.**
   `security.mcp_log` doesn't see the servers started in the sandbox
@@ -275,7 +284,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 
 ## Not yet
 
-- Other agents (Codex, Cursor CLI, …): one small module each in
+- For Codex: `agent.mcp`, the self-analysis at the first start, leaving the
+  setup to the agent, SSH apps, and its ChatGPT apps and plugins.
+- Other agents (Cursor CLI, …): one small module each in
   `src/agentic_sandboxes/agents/`.
 - Control of a running stack through a filtered Docker API proxy (logs,
   restart; no create, no exec).

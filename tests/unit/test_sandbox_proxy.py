@@ -520,7 +520,10 @@ def test_the_proxy_knows_every_header_form_agents_name() -> None:
     for agent in AGENTS.values():
         for kind in agent.credential.kinds if agent.credential else ():
             assert kind.header in sandbox_proxy.CREDENTIAL_HEADERS
-            assert kind.placeholder.startswith(kind.prefix)
+            if kind.login:  # its stand-in is made at each start, not fixed
+                assert not kind.placeholder
+            else:
+                assert kind.placeholder.startswith(kind.prefix)
 
 
 def test_the_token_replaces_the_placeholder_on_the_way_to_the_api(

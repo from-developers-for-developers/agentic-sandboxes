@@ -7,7 +7,8 @@ In a strict sandbox it is the only process that may connect to the internet
 the list mounted read-only at /run/agbox/outbound/domains. That list is
 re-read whenever it changes, so `agbox allow` on the host applies at once.
 
-HTTPS is not decrypted, but for the hosts of security.api_tokens (below): the
+HTTPS is not decrypted, but for the hosts of security.api_tokens and, for
+some agents, the agent's API (below): the
 proxy sees the domain a connection is for, not what is sent; it checks that
 the TLS handshake names that same domain, so a connection to an allowed
 server can't ask it for another site it hosts.
@@ -32,6 +33,13 @@ header of the token's kind (AGBOX_CREDENTIAL_HEADER: `Authorization: Bearer`
 or `x-api-key`), in place of the placeholder the agent holds; any other
 credential header the agent sends is dropped.
 
+An agent that takes no other address than its API's own (Codex;
+AGBOX_CREDENTIAL_OPENED) goes through the proxy as any program does, and its
+HTTPS connections to that host end here, as those of security.api_tokens' do
+(below): only the calls listed go on, each with the login agbox renews on
+the user's machine (see OpenedHandler). With `outbound: open` the proxy then
+passes every other connection on as it is.
+
 With remote MCP servers given a token (`auth:` on an agent.mcp entry) it
 listens on another port for their calls, in plain HTTP as /HOST/PATH: it sends
 each on to https://HOST/PATH with that host's token, for the methods given
@@ -50,6 +58,8 @@ where to and how many bytes each way, never what they were (see Egress).
   agbox-proxy serve               run the proxy (as its own user, from the entrypoint)
   agbox-proxy wait                return once the proxy accepts connections
   agbox-proxy connect HOST PORT   tunnel stdin/stdout through it (ssh ProxyCommand)
+  agbox-proxy credential          take the agent's renewed login on stdin (as the
+                                  proxy's user, by agbox on the user's machine)
 """
 
 from __future__ import annotations
@@ -116,6 +126,21 @@ CREDENTIAL_FILE = "/run/agbox-proxy/credential"
 CREDENTIAL_HEADERS = {"bearer": "Authorization: Bearer ", "x-api-key": "x-api-key: "}
 # What the agent may not send on itself: the proxy adds the one credential.
 CREDENTIAL_FIELDS = ("authorization:", "x-api-key:", "proxy-authorization:")
+CREDENTIAL_LIMIT = 256 * 1024
+# The cookies that belong to the servers' own infrastructure, not to an
+# account (as Codex's http-client keeps them): they pass where others don't.
+INFRASTRUCTURE_COOKIES = (
+    "__cf_bm",
+    "__cflb",
+    "__cfruid",
+    "__cfseq",
+    "__cfwaitingroom",
+    "__oailb",
+    "_cfuvid",
+    "cf_clearance",
+    "cf_ob_info",
+    "cf_use_ob",
+)
 # The folder's remotes with a stored token (gitrepos.GIT_PORT): their git
 # requests, and each repository's token ("user:token") in GIT_TOKENS/<n>.
 GIT_LISTEN = ("127.0.0.1", 3130)
@@ -134,7 +159,8 @@ MCP_LOG_DESCRIPTOR = 3
 EGRESS_LOG_DESCRIPTOR = 4
 EGRESS_INTERVAL = 5
 # security.api_tokens: what to add to which requests (generate.tools_setup), and
-# the certificate for their hosts, all put there by the entrypoint.
+# the certificate for the hosts whose connections end in the proxy, all put
+# there by the entrypoint.
 TOOLS_SETUP = "/run/agbox-proxy/tools/tools.json"
 TOOLS_CERTIFICATE = "/run/agbox-proxy/tools/server.crt"
 TOOLS_KEY = "/run/agbox-proxy/tools/server.key"
@@ -158,9 +184,16 @@ class Rules:
     """
 
     def __init__(
-        self, path: str, local_nets: Iterable[str] = (), blocked: Iterable[str] = ()
+        self,
+        path: str,
+        local_nets: Iterable[str] = (),
+        blocked: Iterable[str] = (),
+        everything: bool = False,
     ) -> None:
         self.path = path
+        # `outbound: open`: any host but this machine; the firewall refuses it
+        # too, and the local network.
+        self.everything = everything
         self.local = [ipaddress.ip_network(n, strict=False) for n in local_nets]
         # The host and the networks' gateways: never, even in a local network.
         self.blocked = {ipaddress.ip_address(ip) for ip in blocked}
@@ -201,10 +234,12 @@ class Rules:
 
     def address(self, host: str, port: int = HTTPS_PORT) -> str | None:
         """Where to connect for `host` on `port`, or None when it is not allowed."""
-        self.reload()
         host = host.lower().rstrip(".")
         if not host:
             return None
+        if self.everything:
+            return None if self.this_machine(host) else host
+        self.reload()
         if any(p in (0, port) and _matches(host, (d,)) for d, p in self.denied):
             return None
         if any(
@@ -229,6 +264,17 @@ class Rules:
             if any(ip in net for net in self.local):
                 return str(ip)
         return None
+
+    def this_machine(self, host: str) -> bool:
+        """Whether `host` is, or resolves to, the user's machine or a gateway."""
+        try:
+            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            return False  # connecting says why
+        found = (ipaddress.ip_address(info[4][0]) for info in infos)
+        return any(
+            (getattr(ip, "ipv4_mapped", None) or ip) in self.blocked for ip in found
+        )
 
 
 def _entry(line: str) -> tuple[str, int] | None:
@@ -457,6 +503,13 @@ class Handler(socketserver.BaseRequestHandler):
                 return
 
         address = self.rules.address(host, port)
+        if address is None and self.rules.everything:
+            self.reply(
+                403,
+                f"{host} is your machine, never reached through agbox's proxy; "
+                "security.host_ports opens ports of it, at host.docker.internal",
+            )
+            return
         if address is None:
             # Off the usual ports, allowing the bare domain would not help.
             if port in USUAL_PORTS:
@@ -475,9 +528,13 @@ class Handler(socketserver.BaseRequestHandler):
                 )
             return
         if tunnel and port == HTTPS_PORT:
-            tool = ToolHandler.tools.get(host.lower().rstrip("."))
+            name = host.lower().rstrip(".")
+            tool = ToolHandler.tools.get(name)
             if tool is not None:
-                self.with_token(tool, rest)
+                self.with_token(name, ToolHandler, rest, tool)
+                return
+            if name == OpenedHandler.host:
+                self.with_token(name, OpenedHandler, rest)
                 return
         try:
             made = socket.create_connection((address, port), timeout=15)
@@ -490,7 +547,7 @@ class Handler(socketserver.BaseRequestHandler):
         try:
             if tunnel:
                 client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-                if port == HTTPS_PORT:
+                if port == HTTPS_PORT and not self.rules.everything:
                     started = self.checked_hello(host, rest)
                     if started is None:
                         client.close()
@@ -540,20 +597,26 @@ class Handler(socketserver.BaseRequestHandler):
         self.log_blocked(f"{host} (TLS for {named or 'no name'})")
         return None
 
-    def with_token(self, tool: Tool, rest: bytes) -> None:
+    def with_token(
+        self,
+        host: str,
+        handler: type[TokenHandler],
+        rest: bytes,
+        tool: Tool | None = None,
+    ) -> None:
         """End the tunnel's TLS here, for its request to get the host's token
-        (security.api_tokens)."""
+        (`tool`: security.api_tokens' entry; None: the agent's API)."""
         client = self.request
         with contextlib.suppress(OSError):
             client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            hello = self.checked_hello(tool.host, rest)
+            hello = self.checked_hello(host, rest)
             if hello is None:
                 return
             client.settimeout(30)
-            opened = OpenedTls(client, ToolHandler.certificate, hello, tool)
+            opened = OpenedTls(client, handler.certificate, hello, tool)
             try:
                 # Handles the request as it is made; `opened` stands for a socket.
-                ToolHandler(
+                handler(
                     opened,  # type: ignore[arg-type]
                     self.client_address,
                     self.server,
@@ -566,6 +629,7 @@ class Handler(socketserver.BaseRequestHandler):
             400: "Bad Request",
             403: "Forbidden",
             405: "Method Not Allowed",
+            426: "Upgrade Required",
             502: "Bad Gateway",
         }[status]
         body = f"agbox: {message}\n".encode()
@@ -735,10 +799,12 @@ def relay_response(
     client: socket.socket,
     call: mcplog.Call | None = None,
     dropped: tuple[bytes, ...] = (),
+    passed: tuple[bytes, ...] = (),
 ) -> None:
     """Pass the response on, saying the connection closes after it, then close
     both: the client cannot send a second, unchecked request. `call`: what
-    logs it; `dropped`: headers not passed on (lower case, with their colon)."""
+    logs it; `dropped`: headers not passed on (lower case, with their colon),
+    but for those starting with one of `passed`."""
     try:
         head = b""
         while b"\r\n\r\n" not in head:
@@ -758,6 +824,7 @@ def relay_response(
             line
             for line in lines[1:]
             if not line.lower().startswith((b"connection:", b"keep-alive:", *dropped))
+            or line.lower().startswith(passed)
         ]
         client.sendall(b"\r\n".join(kept) + b"\r\nConnection: close\r\n\r\n" + rest)
         upstream.settimeout(IDLE_LIMIT)
@@ -944,12 +1011,23 @@ class TokenHandler(Handler):
     # server's answer that never reach it (lower case, with their colon).
     replaced = CREDENTIAL_FIELDS  # type: tuple[str, ...]
     withheld = ()  # type: tuple[bytes, ...]
+    passed = ()  # type: tuple[bytes, ...]  # though `withheld` holds them
+    # For the hosts whose connections end here; set by serve().
+    certificate: ssl.SSLContext
 
     def route(self, method: str, path: str) -> tuple[str, str | None] | None:
         """(host, the credential's header line) for this request, or None
         after replying with the refusal. No credential (a logged MCP server
         without `auth:`): the client's own headers go as they are."""
         raise NotImplementedError
+
+    def refused(self, fields: dict[str, str]) -> bool:
+        """Whether the request's headers are refused, after replying so."""
+        return False
+
+    def kept(self, fields: dict[str, str]) -> list[str]:
+        """Header lines made of the client's that `replaced` took out."""
+        return []
 
     def logged(self, method: str, path: str) -> mcplog.Call | None:
         """What logs this request, once routed; None: nothing does."""
@@ -983,6 +1061,9 @@ class TokenHandler(Handler):
         if "." in segments or ".." in segments:
             self.reply(403, "no dot segments or escapes through " + self.port_name)
             return
+        fields = _fields(lines[1:])
+        if self.refused(fields):
+            return
         routed = self.route(method, path)
         if routed is None:
             return
@@ -994,7 +1075,6 @@ class TokenHandler(Handler):
         if _repeated(lines[1:]) & {"content-length", "transfer-encoding"}:
             self.reply(400, "repeated Content-Length or Transfer-Encoding header")
             return
-        fields = _fields(lines[1:])
         chunked = fields.get("transfer-encoding", "").lower() == "chunked"
         if "transfer-encoding" in fields and not chunked:
             self.reply(400, "unsupported Transfer-Encoding")
@@ -1017,7 +1097,7 @@ class TokenHandler(Handler):
         headers = [h for h in lines[1:] if not h.lower().startswith(dropped)]
         headers += ["Host: " + host, "Connection: close"]
         if credential is not None:
-            headers.append(credential)
+            headers += [*self.kept(fields), *credential.split("\r\n")]
         request_line = f"{method} {self.upstream_target(target)} {version}"
         head = "".join(h + "\r\n" for h in [request_line, *headers]) + "\r\n"
         try:
@@ -1055,7 +1135,7 @@ class TokenHandler(Handler):
             client.close()
             upstream.close()
             return
-        relay_response(upstream, client, call, self.withheld)
+        relay_response(upstream, client, call, self.withheld, self.passed)
 
     def upstream_target(self, target: str) -> str:
         """The request target as sent on."""
@@ -1237,7 +1317,11 @@ class OpenedTls:
     stands for. `start`: what was read of it already."""
 
     def __init__(
-        self, sock: socket.socket, context: ssl.SSLContext, start: bytes, tool: Tool
+        self,
+        sock: socket.socket,
+        context: ssl.SSLContext,
+        start: bytes,
+        tool: Tool | None,
     ) -> None:
         self.tool = tool
         self.sock = sock
@@ -1343,7 +1427,6 @@ class ToolHandler(TokenHandler):
     # A session's cookie would be a credential of its own, usable elsewhere.
     withheld = (b"set-cookie:",)
     tools = {}  # type: dict[str, Tool]
-    certificate: ssl.SSLContext  # set by serve(), with `tools`
 
     def route(self, method: str, path: str) -> tuple[str, str | None] | None:
         tool = self.request.tool
@@ -1388,6 +1471,88 @@ class ToolHandler(TokenHandler):
         return not tool.paths or any(
             plain == below or plain.startswith(below + "/") for below in tool.paths
         )
+
+
+class Login:
+    """The agent's login as agbox on the user's machine last gave it: the
+    token, then header lines that go with it (the account it is for). Read
+    again whenever the file is replaced: a session outlives a token."""
+
+    def __init__(self, path: str, header: str) -> None:
+        self.path = path
+        self.header = header  # a value of CREDENTIAL_HEADERS
+        self.stamp = None  # type: tuple[int, int, int] | None
+        self.lines = ()  # type: tuple[str, ...]
+        self.lock = threading.Lock()
+
+    def read(self) -> tuple[str, ...]:
+        """The header lines to add; none: there is no login."""
+        with self.lock, contextlib.suppress(OSError):
+            info = Path(self.path).stat()
+            stamp = (info.st_ino, info.st_mtime_ns, info.st_size)
+            if stamp != self.stamp:
+                lines = Path(self.path).read_text(encoding="ascii").split("\n")
+                lines = [line.strip() for line in lines if line.strip()]
+                if lines:
+                    self.lines = (self.header + lines[0], *lines[1:])
+                    self.stamp = stamp
+        return self.lines
+
+
+class OpenedHandler(TokenHandler):
+    """One call of the agent to its API's own address, whose connection ends
+    here: sent on with the login when it is one of `calls`, else refused. The
+    login may open more than that API (a whole ChatGPT account), so nothing
+    else of the host is reachable through it, with the login or without."""
+
+    port_name = "agbox's proxy with the agent's login"
+    replaced: tuple[str, ...] = CREDENTIAL_FIELDS + (
+        "cookie:",
+        "x-http-method:",
+        "x-http-method-override:",
+        "x-method-override:",
+        "x-original-url:",
+        "x-rewrite-url:",
+    )
+    withheld = (b"set-cookie:",)
+    passed = tuple(
+        b"set-cookie: " + name.encode() + b"=" for name in INFRASTRUCTURE_COOKIES
+    )
+    host = ""  # set by serve(), with the next two
+    login: Login
+    calls = frozenset()  # type: frozenset[tuple[str, str]]  # (method, path)
+
+    def route(self, method: str, path: str) -> tuple[str, str] | None:
+        if (method, path) not in self.calls:
+            self.log_blocked(f"{self.host}{path[:200]} ({method}, agent API)")
+            self.reply(
+                403,
+                f"{method} {self.host}{path[:200]} is not among the calls the "
+                "agent's login is added to",
+            )
+            return None
+        lines = self.login.read()
+        # What the login's own lines say is the proxy's alone.
+        self.replaced = type(self).replaced + tuple(
+            line.partition(":")[0].lower() + ":" for line in lines
+        )
+        return self.host, "\r\n".join(lines)
+
+    def refused(self, fields: dict[str, str]) -> bool:
+        """A WebSocket would carry any number of requests unseen: agents go on
+        over plain HTTPS when told so."""
+        if "upgrade" not in fields:
+            return False
+        self.reply(426, "no WebSocket here: use plain HTTPS requests")
+        return True
+
+    def kept(self, fields: dict[str, str]) -> list[str]:
+        cookies = [
+            cookie.strip()
+            for cookie in fields.get("cookie", "").split(";")
+            if cookie.partition("=")[0].strip() in INFRASTRUCTURE_COOKIES
+        ]
+        return ["Cookie: " + "; ".join(cookies)] if cookies else []
 
 
 # A header name (RFC 9110 token), with nothing between it and its colon.
@@ -1503,10 +1668,14 @@ class Server(socketserver.ThreadingTCPServer):
 
 
 def serve() -> None:
+    host = os.environ.get("AGBOX_CREDENTIAL_HOST", "")
+    opened = bool(host and os.environ.get("AGBOX_CREDENTIAL_OPENED"))
     Handler.rules = Rules(
         LIST_FILE,
         os.environ.get("AGBOX_LOCAL_NETS", "").split(),
         os.environ.get("AGBOX_BLOCKED_IPS", "").split(),
+        # Only for an agent whose connections must come through here.
+        everything=opened and os.environ.get("AGBOX_OUTBOUND") == "open",
     )
     if os.environ.get("AGBOX_OUTBOUND") == "strict":
         # On the class every port's handler shares.
@@ -1518,8 +1687,12 @@ def serve() -> None:
         DnsUdpServer(DNS_LISTEN, DnsUdpHandler),
         Server(DNS_LISTEN, DnsTcpHandler),
     ]
-    host = os.environ.get("AGBOX_CREDENTIAL_HOST", "")
-    if host:
+    if opened:
+        OpenedHandler.host = host
+        OpenedHandler.login, OpenedHandler.calls = opened_login()
+        OpenedHandler.rules = Handler.rules
+        OpenedHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
+    elif host:
         # Unreadable or empty: the proxy stops, and the sandbox doesn't start.
         CredentialHandler.token = Path(CREDENTIAL_FILE).read_text().strip()
         if not CredentialHandler.token:
@@ -1554,13 +1727,45 @@ def serve() -> None:
     hosts = os.environ.get("AGBOX_TOOL_HOSTS", "").split()
     if hosts:
         ToolHandler.tools = tools(hosts)
-        ToolHandler.certificate = tools_certificate()
         ToolHandler.rules = Handler.rules
         ToolHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
+    if opened or hosts:
+        TokenHandler.certificate = tools_certificate()
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
     with Server(LISTEN, Handler) as server:
         server.serve_forever()
+
+
+def opened_login() -> tuple[Login, frozenset[tuple[str, str]]]:
+    """The agent's login and the calls it is for (AGBOX_CREDENTIAL_PATHS:
+    "METHOD:/path …"); either missing stops the proxy, and with it the
+    sandbox."""
+    header = CREDENTIAL_HEADERS.get(os.environ.get("AGBOX_CREDENTIAL_HEADER", ""))
+    calls = [
+        call.partition(":")[::2]
+        for call in os.environ.get("AGBOX_CREDENTIAL_PATHS", "").split()
+    ]
+    if header is None or not calls or not all(m and p[:1] == "/" for m, p in calls):
+        sys.exit("agbox: the agent's login has no known kind or calls")
+    login = Login(CREDENTIAL_FILE, header)
+    if not login.read():
+        sys.exit("agbox: the agent's login is empty")
+    return login, frozenset(calls)
+
+
+def take_login() -> None:
+    """`agbox-proxy credential`: put the login read on stdin in place of the
+    one there, at once, for the proxy's user alone."""
+    text = sys.stdin.read(CREDENTIAL_LIMIT + 1)
+    if not text.strip() or len(text) > CREDENTIAL_LIMIT:
+        sys.exit("agbox: no login on stdin")
+    path = Path(CREDENTIAL_FILE)
+    new = path.with_name(f"credential.{os.getpid()}")
+    descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="ascii") as handle:
+        handle.write(text)
+    new.replace(path)
 
 
 def egress_log() -> Egress:
@@ -1671,13 +1876,13 @@ def tools(hosts: Iterable[str]) -> dict[str, Tool]:
 
 
 def tools_certificate() -> ssl.SSLContext:
-    """TLS as the proxy speaks it for security.api_tokens' hosts."""
+    """TLS as the proxy speaks it for the hosts whose connections it ends."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     try:
         context.load_cert_chain(TOOLS_CERTIFICATE, TOOLS_KEY)
     except (OSError, ssl.SSLError):
-        sys.exit("agbox: the certificate for security.api_tokens is missing")
+        sys.exit("agbox: the proxy's certificate is missing")
     context.set_alpn_protocols(["http/1.1"])
     return context
 
@@ -1718,7 +1923,9 @@ def wait(seconds: float = 10) -> None:
         try:
             socket.create_connection(LISTEN, timeout=1).close()
             socket.create_connection(DNS_LISTEN, timeout=1).close()
-            if os.environ.get("AGBOX_CREDENTIAL_HOST"):
+            if os.environ.get("AGBOX_CREDENTIAL_HOST") and not os.environ.get(
+                "AGBOX_CREDENTIAL_OPENED"
+            ):
                 socket.create_connection(CREDENTIAL_LISTEN, timeout=1).close()
             if git_repos():
                 socket.create_connection(GIT_LISTEN, timeout=1).close()
@@ -1772,6 +1979,8 @@ def main(argv: list[str]) -> None:
         serve()
     elif argv[:1] == ["wait"]:
         wait()
+    elif argv[:1] == ["credential"]:
+        take_login()
     elif len(argv) == CONNECT_ARGS and argv[0] == "connect":
         connect(argv[1], argv[2])
     else:

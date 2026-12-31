@@ -345,6 +345,9 @@ def _left_to_agent(ui: UI, answers: Answers) -> bool:
         )
         return False
     agent = AGENTS[answers.agents[0]]
+    if agent.skills_dir is None:
+        ui.note(f"{agent.title} can't set the sandbox up yet; choose another way.")
+        return False
     host = agent.credential.api_host if agent.credential else "its provider"
     ui.write()
     ui.write(f"   {ui.bold(f'Before {agent.title} starts, what it can read:')}")

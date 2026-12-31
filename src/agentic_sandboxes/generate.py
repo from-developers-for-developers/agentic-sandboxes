@@ -27,6 +27,7 @@ import yaml
 
 from . import (
     access,
+    chatgptlogin,
     egress,
     mcplog,
     outbound,
@@ -37,6 +38,7 @@ from . import (
     sandbox_fetch,
     sandbox_project_setup,
     sessionrequests,
+    tomltext,
     workspace,
 )
 from .agents import Agent, CredentialKind
@@ -57,7 +59,7 @@ from .rules import RULES_NAME
 
 HOME = "/home/agent"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "14"
+IMAGE_FORMAT = "15"
 # The image's label with the version of the agent in it.
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
@@ -266,6 +268,7 @@ def write_all(
     ignored = [
         proposal.FOLDER_NAME,
         "credentials",
+        "standin",
         "ssh_authorized_keys",
         "ssh.lock",
         "ssh-started-*",
@@ -292,7 +295,13 @@ def write_all(
         # as a whole needn't be).
         _write(ssh_authorized_file(config), ssh_client_key)
     if token is not None:
-        private.write(credential_file(config, agent), token + "\n")
+        assert kind is not None
+        given = chatgptlogin.parse(token).for_proxy() if kind.login else token
+        private.write(credential_file(config, agent), given + "\n")
+        if agent.credential and agent.credential.opened:
+            private.write(
+                standin_file(config, agent), chatgptlogin.standin(kind, token)
+            )
     if git is not None and git.tokens:
         shutil.rmtree(git_token_folder(config), ignore_errors=True)
         for number, route in enumerate(git.tokens, 1):
@@ -458,6 +467,10 @@ def setup_dockerfile(agent: Agent) -> tuple[str, str]:
         "USER agent",
         f"WORKDIR {HOME}",
     ]
+    if agent.credential is not None and agent.credential.setup_file:
+        # Where the login is left, which must be there already.
+        folder = PurePosixPath(HOME, agent.credential.setup_file).parent
+        lines.append(f"RUN mkdir -p {folder}")
     body = "\n".join(lines) + "\n"
     digest = hashlib.sha256((body + SETUP_SH).encode()).hexdigest()[:16]
     return body + f'LABEL agbox.recipe="{digest}"\n', digest
@@ -566,6 +579,11 @@ def credential_file(config: Config, agent: Agent) -> Path:
     return config.state_dir / "credentials" / agent.name
 
 
+def standin_file(config: Config, agent: Agent) -> Path:
+    """The login file without secrets the agent gets (Credential.opened)."""
+    return config.state_dir / "standin" / agent.name
+
+
 def managed_files(
     config: Config, agent: Agent, kind: CredentialKind | None = None
 ) -> tuple[Path, str, dict[str, str]] | None:
@@ -580,7 +598,11 @@ def managed_files(
     settings = agent_settings(config, agent, kind)
     if agent.managed_settings and settings:
         path = PurePosixPath(agent.managed_settings)
-        files[path.name] = json.dumps(settings, indent=2, sort_keys=True) + "\n"
+        files[path.name] = (
+            tomltext.dumps(settings)
+            if path.suffix == ".toml"
+            else json.dumps(settings, indent=2, sort_keys=True) + "\n"
+        )
         folders.add(str(path.parent))
     servers = config.mcp_servers(agent.name)
     if agent.managed_mcp and servers is not None:
@@ -620,14 +642,26 @@ def agent_settings(
         # proxy never see it. config.load refuses agent.env for an agent
         # without settings_env.
         assert agent.settings_env, f"{agent.name}: agent.env needs settings_env"
-        settings = _merge(settings, {agent.settings_env: config.environment})
+        settings = _merge(settings, _nested(agent.settings_env, config.environment))
     credential = agent.credential
-    if config.ssh and credential and agent.settings_env:
+    if (
+        config.ssh
+        and credential
+        and credential.base_url_variable
+        and agent.settings_env
+    ):
         env = {credential.base_url_variable: f"http://127.0.0.1:{CREDENTIAL_PORT}"}
         if kind is not None:
             env[kind.variable] = kind.placeholder
-        settings = _merge(settings, {agent.settings_env: env})
+        settings = _merge(settings, _nested(agent.settings_env, env))
     return settings
+
+
+def _nested(path: tuple[str, ...], value: dict) -> dict:
+    """`value` at `path` in otherwise empty settings."""
+    for key in reversed(path):
+        value = {key: value}
+    return value
 
 
 def _merge(base: dict, extra: dict) -> dict:
@@ -810,15 +844,25 @@ def compose_yaml(
         # The agent holds a placeholder and calls the proxy; the token stays
         # with the proxy's user. Without a kind (no token given), the proxy
         # stops at the start, and so does the sandbox.
-        environment[credential.base_url_variable] = (
-            f"http://127.0.0.1:{CREDENTIAL_PORT}"
-        )
         if kind is not None:
-            environment[kind.variable] = kind.placeholder
             environment["AGBOX_CREDENTIAL_HEADER"] = kind.header
-        environment["AGBOX_CREDENTIAL_HOST"] = credential.api_host
-        environment["AGBOX_CREDENTIAL_PATHS"] = " ".join(credential.paths)
-        environment["AGBOX_STORED_LOGIN"] = f"{HOME}/{credential.stored_login}"
+        environment["AGBOX_CREDENTIAL_HOST"] = credential.host_of(kind)
+        environment["AGBOX_CREDENTIAL_PATHS"] = " ".join(credential.paths_of(kind))
+        stored_login = f"{HOME}/{credential.stored_login}"
+        if credential.opened:
+            # It calls its API's own address, through the proxy, which ends
+            # the connection; its login file is one without secrets, over any
+            # it had, and it can't put another there.
+            environment["AGBOX_CREDENTIAL_OPENED"] = "1"
+            environment["CODEX_CA_CERTIFICATE"] = CA_BUNDLE
+            volumes.append(over(Path(stored_login), str(standin_file(config, agent))))
+        else:
+            environment[credential.base_url_variable] = (
+                f"http://127.0.0.1:{CREDENTIAL_PORT}"
+            )
+            if kind is not None:
+                environment[kind.variable] = kind.placeholder
+            environment["AGBOX_STORED_LOGIN"] = stored_login
         volumes.append(
             {
                 "type": "bind",
@@ -927,8 +971,11 @@ def compose_yaml(
         "environment": environment,
         "volumes": volumes,
     }
-    if config.outbound == "strict":
-        # Set on the container, so `agbox bash` sessions get them too.
+    strict = config.outbound == "strict"
+    if strict or (credential is not None and credential.opened):
+        # Set on the container, so `agbox bash` sessions get them too. With
+        # open outbound only HTTPS goes through the proxy, for the agent's
+        # API connections (above); it passes the others on as they are.
         proxy = f"http://127.0.0.1:{PROXY_PORT}"
         no_proxy = ",".join(
             [
@@ -941,9 +988,11 @@ def compose_yaml(
                 *([HOST_NAME] if config.host_ports else []),
             ]
         )
-        for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        for name in ("HTTPS_PROXY", "https_proxy"):
             environment[name] = proxy
         environment["NO_PROXY"] = environment["no_proxy"] = no_proxy
+    if strict:
+        environment["HTTP_PROXY"] = environment["http_proxy"] = proxy
         volumes += [
             {
                 "type": "bind",

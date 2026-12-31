@@ -1,8 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # @HEADER@
-# agbox-certificate FOLDER HOST...: what the proxy shows a tool that calls a
-# host of security.api_tokens, whose connection it opens to add the token.
+# agbox-certificate FOLDER HOST...: what the proxy shows a program that calls a
+# host whose connection it opens to add a token (security.api_tokens, and the
+# agent's API for some agents).
 # Writes FOLDER/ca.crt, for the sandbox to trust, and FOLDER/server.crt and
 # server.key, for the proxy. The authority's own key is gone once it has
 # signed that one certificate, so nothing else can ever be signed with it, and
