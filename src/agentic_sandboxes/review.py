@@ -17,7 +17,6 @@ import contextlib
 import difflib
 import sys
 import termios
-import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -159,7 +158,7 @@ def wrap(text: str, width: int) -> list[str]:
     while True:
         used = space = 0
         for end, char in enumerate(text):
-            used += 2 if unicodedata.east_asian_width(char) in "WF" else 1
+            used += tui.width(char)
             if used > width:
                 break
             if char == " ":

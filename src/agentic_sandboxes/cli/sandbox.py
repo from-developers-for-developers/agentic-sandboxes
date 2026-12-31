@@ -23,6 +23,7 @@ from .. import (
     egress,
     generate,
     gitrepos,
+    hostwatch,
     mcplog,
     outbound,
     progress,
@@ -542,6 +543,7 @@ def run(
                     else sandbox_project_setup.TELL_NEW
                 )
                 options += ["--env", f"{sandbox_project_setup.TELL}={tell}"]
+            watcher = _watcher(config, agent)
             began = time.monotonic()
             try:
                 code = _compose(
@@ -550,6 +552,14 @@ def run(
                 lasted = time.monotonic() - began
                 progress.note(f"the container exited (code {code})")
             finally:
+                watcher.stop()
+                if watcher.problem:
+                    print(
+                        "agbox: warning: your newer commits did not reach the "
+                        f"session ({approval.shown(watcher.problem)}); the next "
+                        "start or `agbox push` brings them",
+                        file=sys.stderr,
+                    )
                 if requests is not None:
                     requests.stop()
                 tokens.release()
@@ -640,6 +650,16 @@ def _requests(config: cfg.Config, agent: Agent) -> sessionrequests.Server | None
         )
         return None
     return server
+
+
+def _watcher(config: cfg.Config, agent: Agent) -> hostwatch.Watcher:
+    """Sends your new commits in until the session ends."""
+    watcher = hostwatch.Watcher(
+        workspace.clones(config),
+        lambda clones: workspace_cli.send_for_session(config, agent, clones),
+    )
+    watcher.start()
+    return watcher
 
 
 def _new_container(config: cfg.Config, agent: Agent) -> Callable[[], bool]:

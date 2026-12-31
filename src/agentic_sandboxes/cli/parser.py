@@ -20,6 +20,8 @@ agbox mcp-log                the agent's calls to remote MCP servers (security.m
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
 agbox pull                   the agent's commits, as agbox/<branch> here, and its files
                              of sandbox.copy (asks before storing them)
+agbox git                    look through the agent's branches and commits; check one
+                             out, or take it as your own branch
 agbox push                   your commits and sandbox.copy into the sandbox's clone
 agbox token [set|setup|clear] [AGENT]  the agent's token, kept on this machine
 agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
@@ -116,6 +118,12 @@ def build_parser() -> argparse.ArgumentParser:
             "push",
             "into the sandbox: your commits (as host/<branch>) and sandbox.copy, "
             "but for what the agent changed there since",
+        ),
+        (
+            "git",
+            "look through the branches and commits the agent made in the sandbox, "
+            "with the arrow keys: check a branch out here, or make or update your "
+            "own branch of its name with it",
         ),
         ("blocked", "domains the running sandboxes tried to reach and were refused"),
         (
@@ -301,6 +309,7 @@ def build_parser() -> argparse.ArgumentParser:
             "auth",
             "pull",
             "push",
+            "git",
             "add-project",
             "remove-project",
             "projects",

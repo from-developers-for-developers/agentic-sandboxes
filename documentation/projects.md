@@ -155,7 +155,8 @@ must be the top of a git repository with a commit; `agbox add-project`
 checks, and so does every start.
 
 - A start or `agbox push` takes each project's branches in, following the
-  branch checked out in its folder; its `sandbox.copy` comes from its own
+  branch checked out in its folder, and its new commits go in while a session
+  runs, as the main folder's do; its `sandbox.copy` comes from its own
   `agbox.yaml`.
 - `agbox pull`, and the fetch when a session ends or the agent commits,
   bring every clone's branches out. An added project's arrive in its own
@@ -163,7 +164,7 @@ checks, and so does every start.
   (`agbox-shop-3f9a1c/feature/x` in billing's; the hash is of the main
   folder's path, so two folders named `shop` that both add billing keep
   apart), never under the `agbox/<branch>` a sandbox of billing's own
-  fetches there. One clone that fails to fetch doesn't stop the others.
+  fetches there. `agbox git` in the main folder lists them all. One clone that fails to fetch doesn't stop the others.
 - Its clone is the main sandbox's, not billing's own sandbox's: the two never
   share a checkout. The clone belongs to the folder, not to the name it goes
   by: renaming a project keeps its clone; pointing a name at another folder

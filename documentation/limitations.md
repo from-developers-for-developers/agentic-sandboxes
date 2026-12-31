@@ -91,6 +91,11 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `agbox/<branch>`, and only when you switch to or merge them do its files
   reach your working tree. Hook managers whose hook code lives in the
   working tree (husky, pre-commit, lefthook) run what such a commit holds.
+  `agbox git` runs no hook when it checks a branch out or takes it, but later
+  git commands of yours do. A git filter you configured yourself with a command
+  from the working tree runs as with any checkout.
+- **Your commits reach a running session within seconds.** On any branch, a
+  secret included: once in, it is in the clone's history.
 - **What you store with `agbox pull` is the agent's work.** The new and
   changed files of `sandbox.copy` you leave checked are written into your
   folder, where no git diff shows them later. agbox leaves out hidden files,
