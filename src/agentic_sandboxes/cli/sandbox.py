@@ -13,6 +13,7 @@ from typing import Any
 
 from .. import (
     access,
+    agentsetup,
     agentversion,
     approval,
     auth,
@@ -459,10 +460,19 @@ def run(
     the self-analysis. With verify, once you agree to what the agent proposed
     for its sandbox, the agent goes on with its last conversation in the
     rebuilt one, to check it, up to ROUNDS times. Both only for the agent
-    without arguments of yours."""
+    without arguments of yours. After `agbox init` left the settings to the
+    agent (agentsetup.py), this run is its setup: it may propose more, and one
+    agbox won't take goes back to it."""
+    setup = analyse and verify and _setting_up(config)
     # One left from before (a session without a terminal, or ended early).
-    applied = proposals.offer(config)
+    applied = proposals.offer(config, wide=setup)
+    if setup and applied is not None:
+        agentsetup.end(config)
     rounds = 0
+    # Why agbox didn't take the setup's proposal, for the agent to correct it.
+    refused: list[str] = []
+    correcting = False
+    changed = applied is not None
     # Whether the agent had no conversation to go on with: it starts anew.
     anew = False
     try:
@@ -470,19 +480,40 @@ def run(
             # From writing the tokens it mounts until its container runs.
             tokens = startlock.Tokens(config)
             try:
-                if anew:  # the proposal is applied, or undone, already
+                if setup and applied is None:
+                    bare = agentsetup.bare(config, agent)
+                    _, compose, why, label = _ready(bare, agent, None)
+                elif anew:  # the proposal is applied, or undone, already
                     compose = prepare(config, agent)
                 else:
                     config, compose, why, label = _ready(config, agent, applied)
             except BaseException:
                 tokens.release()
                 raise
-            checks = verify and applied is not None
+            if not anew:  # else it is told the same again
+                correcting = bool(refused)
+                if setup and applied is None:
+                    why = agentsetup.START
+                    if refused:
+                        why = agentsetup.refused(refused[0])
+                refused.clear()
+            checks = verify and (applied is not None or correcting)
             if checks:
                 command = agent.command + ([] if anew else agent.resume)
-            if not ((analyse or checks) and agent.skills_dir and config.self_analysis):
+            asks = config.self_analysis or setup
+            if not ((analyse or checks) and agent.skills_dir and asks):
                 why = None
-            if why and not anew:
+            if why and setup:
+                selfanalysis.record(config)
+            if why and setup and not checks:
+                print(
+                    f"agbox: {agent.title} sets this sandbox up now: it reads the "
+                    "project and asks you in the chat; at the end, type /exit to "
+                    "see what it proposes",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            elif why and not setup and not anew:
                 print(
                     f"agbox: the agent starts by checking this sandbox ({label}); "
                     "`agent.self_analysis: false` in agbox.yaml turns it off",
@@ -490,7 +521,8 @@ def run(
                     flush=True,
                 )
                 selfanalysis.record(config)
-            started = [*command, selfanalysis.prompt(why)] if why else command
+            skill = agentsetup.SKILL if setup else selfanalysis.SKILL
+            started = [*command, selfanalysis.prompt(why, skill)] if why else command
             tokens.release_when(_new_container(config, agent))
             progress.note(
                 "starting the container: it sets up its firewall and proxy as "
@@ -546,9 +578,24 @@ def run(
                     )
                 return code
             progress.note("looking for what the agent proposed for its sandbox")
-            applied = proposals.offer(config)
+            applied = proposals.offer(config, wide=setup, refused=refused)
+            if setup and refused:
+                print("agbox: the agent goes on, to correct it", file=sys.stderr)
+                rounds += 1
+                continue
+            if setup and not proposal.pending(config):
+                agentsetup.end(config)  # asked about, or there was none
+                if applied is None and not changed:
+                    print(
+                        "agbox: the sandbox keeps the settings `agbox init` wrote; "
+                        "`agbox` goes on with them, /agbox-setup in the agent "
+                        "proposes what is missing, and `agbox init` changes the "
+                        "rest (git remotes' tokens among it)",
+                        file=sys.stderr,
+                    )
             if applied is None:
                 return code
+            changed = True
             rounds += 1
             if not verify:
                 print("agbox: the next start uses it", file=sys.stderr)
@@ -556,6 +603,22 @@ def run(
     finally:
         with progress.step("removing the tokens' copies the start mounted"):
             drop_token(config, agent)
+
+
+def _setting_up(config: cfg.Config) -> bool:
+    """Whether this run is the setup you left to the agent: not once the
+    settings give it what a setup session must not have."""
+    if not agentsetup.pending(config):
+        return False
+    given = agentsetup.gives(config)
+    if given:
+        agentsetup.end(config)
+        print(
+            f"agbox: the settings give {', '.join(given)} now, so the agent starts "
+            "as usual instead of setting the sandbox up",
+            file=sys.stderr,
+        )
+    return not given
 
 
 def _requests(config: cfg.Config, agent: Agent) -> sessionrequests.Server | None:
@@ -615,7 +678,8 @@ def _ready(
     except AgboxError as error:
         print(
             f"agbox: the sandbox did not start with the proposal ({error}); "
-            f"{cfg.CONFIG_NAME} is back as it was",
+            f"{cfg.CONFIG_NAME} is back as it was"
+            + (f", and so is {cfg.OVERRIDE_NAME}" if applied.local else ""),
             file=sys.stderr,
         )
         config = proposal.undo(applied)

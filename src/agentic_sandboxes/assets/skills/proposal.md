@@ -4,7 +4,7 @@ You can't change the sandbox's settings: `agbox.yaml` is read-only here, and
 the outbound list is on the user's machine. You propose; agbox shows the
 user your proposal when this session ends, and applies it only if they
 agree. Write it to `@PROPOSAL_FILE@` (replace the whole file; it is the only
-file there that agbox reads). Only these five keys, each entry with its
+file there that agbox reads). These five keys, each entry with its
 reason in `why` (one line, said plainly: the user decides from it):
 
 ```yaml
@@ -46,7 +46,8 @@ domains:    # allowed on the outbound list (subdomains included)
   image's system (`apt-get` on Debian/Ubuntu, `apk` on Alpine).
 - Anything else agbox refuses, and the whole proposal with it: no
   `host_values`, `security.*`, `auth`, `git` or `agbox.local.yaml`. When
-  those are what is needed, tell the user what to change and why instead.
+  those are what is needed, tell the user what to change and why instead,
+  unless this skill lists more keys below.
 - When the file is written, say in a few lines what you proposed and tell
   the user to type `/exit`: agbox then shows the proposal on their machine,
   asks, and on a yes applies it, rebuilds the sandbox and goes on with

@@ -212,6 +212,12 @@ def approve_written(config: Config, written: str, name: str = CONFIG_NAME) -> bo
     return True
 
 
+def approve_gone(config: Config, name: str) -> None:
+    """Approve that the settings file `name` is not there (again)."""
+    if not (config.config_dir / config.file_name(name)).exists():
+        (store(config) / name).unlink(missing_ok=True)
+
+
 def approved_text(config: Config, name: str) -> str | None:
     """The approved text of one settings file; None if there is none."""
     path = store(config) / name
@@ -308,6 +314,29 @@ def _save_pins(config: Config, text: str) -> None:
     path = _pins_store(config)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
+
+
+def pins(config: Config) -> str | None:
+    """The approved remotes' text as it is now, for `restore_pins`."""
+    return _read_pins(config)
+
+
+def restore_pins(config: Config, text: str | None) -> None:
+    if text is None:
+        forget_remotes(config)
+    else:
+        _save_pins(config, text)
+
+
+def approve_remotes(config: Config, shown: set[tuple[str, str, str]]) -> None:
+    """Approve that these remotes, (name, URL, auth), get their credential:
+    exactly those you were shown with their address and agreed to. With any
+    other new or changed one, none is: the next start asks about them."""
+    now = remotes_text(config)
+    before, _ = _parse_pins(_read_pins(config) or "")
+    after, _ = _parse_pins(now)
+    if shown and after - before == shown and not before - after:
+        _save_pins(config, now)
 
 
 def pin_changes(config: Config, now: str) -> list[str]:

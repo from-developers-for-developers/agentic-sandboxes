@@ -30,8 +30,11 @@ what the sandbox says it cannot. For example:
   approving it;
 - having agbox apply a proposal the user did not agree to, or one that
   changes anything but `sandbox.install`, `sandbox.setup`, `sandbox.image`,
-  `sandbox.services` and the outbound list, or getting agbox to read or
-  write through the proposal folder anything outside it;
+  `sandbox.services` and the outbound list (and, in the setup you left to the
+  agent in `agbox init`, what
+  [configuration.md](documentation/configuration.md#letting-the-agent-set-it-up)
+  lists), or getting agbox to read or write through the proposal folder
+  anything outside it;
 - gaining root or capabilities inside the container;
 - reaching an SSH key or SSH agent of yours (none goes into the sandbox;
   git reaches every remote over HTTPS);
@@ -74,7 +77,11 @@ The agent can propose additions to `sandbox.install`, `sandbox.setup`,
 `sandbox.image` and `sandbox.services`, and domains to allow, in one file
 agbox mounts for it;
 agbox shows them, each with the agent's reason, when the session ends, and
-writes them into `agbox.yaml` only if you agree. Read an install command
+writes them into `agbox.yaml` only if you agree. When you leave the setup to
+the agent in `agbox init`, that one run's proposal may also hold more hidden
+patterns, stand-ins, files to copy, variables, MCP servers and which remotes
+and hosts need a token; the session that writes the first one has no token but
+the agent's own and no MCP server, and you give the tokens on your machine. Read an install command
 before agreeing to it as you would one you were about to run.
 
 **The agent works in a clone.** The folder is never mounted: the agent

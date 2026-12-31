@@ -3011,7 +3011,8 @@ def _copy(data: dict[str, Any], path: Path) -> list[str]:
                 "folder, relative to it (no leading /, no ..)"
             )
         normal = str(PurePosixPath(*parts))
-        if normal in (".", ".git") or normal.startswith(".git/"):
+        # A disk may ignore letter case: .GIT is the git directory there.
+        if normal == "." or parts[0].casefold() == ".git":
             raise ConfigError(
                 f"{path}: `sandbox.copy`: {entry!r} would copy the folder or its "
                 "git directory; name the files and folders git doesn't hold"

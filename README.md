@@ -67,9 +67,17 @@ starts the agent; the first start builds the sandbox image (a minute or two).
  │ rules      AGBOX-RULES.md, from CLAUDE.md                       │
  ╰─────────────────────────────────────────────────────────────────╯
   ❯ ● Use these  recommended
+    ○ Let the agent set it up  it reads the project, asks you, proposes the rest
     ○ Go through each setting
     ○ Cancel  write nothing
 ```
+
+"Let the agent set it up" asks you nothing more about settings: agbox writes
+safe defaults, tells you what the agent will be able to read (all git holds
+here, nothing it ignores) and, once you agree, starts it. The agent explores
+the project, asks you in the chat what it can't work out, and proposes the
+whole configuration; you see it in your terminal, decide, and give any token
+there, never to the agent.
 
 In a folder that is not a repository it offers to make it one and commit
 what is there, with what is hidden from the agent kept out; in a folder of

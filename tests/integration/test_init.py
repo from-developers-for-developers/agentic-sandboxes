@@ -130,7 +130,8 @@ def test_global_settings_are_approved_once_for_all_folders(
 
 @pytest.mark.usefixtures("home")
 def test_global_wizard_skips_project_steps() -> None:
-    ui = ScriptedUI(wizard.GO_THROUGH, *[None] * 8)
+    # "Go through each setting" is second here: there is no agent choice.
+    ui = ScriptedUI(1, *[None] * 8)
     answers = wizard.run(cfg.global_dir(), ui, global_=True)
     assert answers is not None
     assert ui.steps == [
