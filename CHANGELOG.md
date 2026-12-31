@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-31
 
+- Added: Codex gets MCP servers of its own (`agent.mcp.codex`) and agbox's skills, called with `$`: it checks its sandbox, proposes what is missing, and can do the setup `agbox init` leaves to the agent. Every image is rebuilt once. `af49f18`
 - Added: Codex as an agent (`agent.use: [codex]`), without MCP servers or SSH apps yet. `agbox token setup codex` signs in to ChatGPT, or store an OpenAI API key; the login stays on your machine. Every image is rebuilt once. `d8aa2fc`
 - Added: every sandbox has a folder to exchange files in without git, `.agbox/shared`, which `agbox push` and `agbox pull` include. `sandbox.shared: live` in `agbox.local.yaml` (off by default) syncs it both ways within seconds; the agent's files are then stored on your machine without asking. `6cfde78`
 - Added: `agbox my`, a personal sandbox for no project, from any folder. Files go through `~/.agbox/my/files`; when a session ends in a terminal, agbox lists what the agent made or changed there, for you to choose what is stored. `9e18ac0`
