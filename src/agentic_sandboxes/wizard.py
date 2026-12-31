@@ -85,7 +85,7 @@ Step = Callable[[UI, int, int, "Answers", Context], None]
 @dataclass(frozen=True)
 class GitChoice:
     """How the agent reaches one remote: with a token, whose place init asks
-    after (this machine or 1Password), or with nothing."""
+    after (this machine or a password manager), or with nothing."""
 
     remote: gitrepos.Remote
     token: bool = False

@@ -17,32 +17,39 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import auth, credentials, gitrepos, onepassword, projects
+from .. import auth, credentials, gitrepos, projects, providers
 from .. import config as cfg
 from ..errors import AgboxError
+from ..providers import Account
 
 ACTIONS = ("set", "clear")
-ONEPASSWORD = "1password"
-USAGE = "usage: agbox auth [set NAME | clear NAME | 1password [set | clear]]"
+
+
+def _usage() -> AgboxError:
+    accounts = "".join(
+        f" | {m.name} [set | clear]" for m in providers.MANAGERS if m.account
+    )
+    return AgboxError(f"usage: agbox auth [set NAME | clear NAME{accounts}]")
 
 
 def command(words: list[str], start: Path) -> int:
-    if words[:1] == [ONEPASSWORD]:
-        return _service_account(words[1:])
+    manager = providers.manager(words[0]) if words else None
+    if manager is not None and manager.account is not None:
+        return _account(manager.account, words[1:])
     config = cfg.find(start)
     if not words:
         return _status(config)
     action, names = words[0], words[1:]
     if action not in ACTIONS or len(names) != 1:
-        raise AgboxError(USAGE)
+        raise _usage()
     entry = config.auth.get(names[0])
     if entry is None:
         raise AgboxError(
             f"`{names[0]}` is not in auth ({', '.join(config.auth) or 'none'})"
         )
-    if entry.op is not None:
+    if entry.reference is not None:
         raise AgboxError(
-            f"`{entry.name}`'s token is read from 1Password ({entry.op}) at each "
+            f"`{entry.name}`'s token is read from {_from(entry)} at each "
             "start: change it there"
         )
     if action == "clear":
@@ -66,29 +73,21 @@ def command(words: list[str], start: Path) -> int:
     return 0
 
 
-def _service_account(words: list[str]) -> int:
+def _account(account: Account, words: list[str]) -> int:
     """`agbox auth 1password [set|clear]`: one account for every folder."""
     if len(words) > 1 or words[:1] not in ([], ["set"], ["clear"]):
-        raise AgboxError(USAGE)
-    name = onepassword.SERVICE_ACCOUNT
+        raise _usage()
     if not words:
-        print(f"agbox: {_read_through()}")
+        print(f"agbox: {_read_through(account)}")
         return 0
     if words[0] == "clear":
-        if credentials.clear(name):
-            print(
-                "agbox: removed the 1Password service account; op:// tokens are "
-                "read through the 1Password app again"
-            )
+        if credentials.clear(account.stored_as):
+            print(f"agbox: removed the {account.title}; {account.removed}")
         else:
-            print("agbox: no 1Password service account was stored")
+            print(f"agbox: no {account.title} was stored")
         return 0
     if sys.stdin.isatty():
-        print(
-            "agbox: the token of a 1Password service account that reads only the "
-            "vault holding agbox's tokens (1Password › Developer › Service "
-            "accounts, or `op service-account create`)"
-        )
+        print(f"agbox: {account.how_to_get}")
         try:
             secret = getpass.getpass("agbox: the token (not shown; empty: none): ")
         except EOFError:
@@ -97,25 +96,21 @@ def _service_account(words: list[str]) -> int:
         secret = sys.stdin.readline()
     if not secret.strip():
         raise AgboxError("nothing stored")
-    credentials.store(name, credentials.checked(secret))
-    print(
-        "agbox: stored the 1Password service account on this machine; op:// "
-        "tokens are read with it, never through the 1Password app"
-    )
+    credentials.store(account.stored_as, credentials.checked(secret))
+    print(f"agbox: stored the {account.title} on this machine; {account.stored}")
     return 0
 
 
-def _read_through() -> str:
-    if credentials.load(onepassword.SERVICE_ACCOUNT) is not None:
-        return (
-            "op:// tokens are read with the 1Password service account stored "
-            "here (`agbox auth 1password clear` removes it)"
-        )
-    return (
-        "op:// tokens are read through the 1Password app, which lets op read "
-        "your whole account for a while; `agbox auth 1password set` stores a "
-        "service account that reads only its own vaults"
-    )
+def _read_through(account: Account) -> str:
+    stored = credentials.load(account.stored_as) is not None
+    return account.with_it if stored else account.without_it
+
+
+def _from(entry: cfg.Auth) -> str:
+    """Where a password manager holds the entry's token."""
+    manager = providers.manager_of(entry.reference)
+    assert manager is not None  # config checked it
+    return f"{manager.title} ({entry.reference})"
 
 
 def _status(config: cfg.Config) -> int:
@@ -128,9 +123,9 @@ def _status(config: cfg.Config) -> int:
     code = 0
     for name, entry in config.auth.items():
         note = "" if name in used else "; nothing uses it"
-        if entry.op is not None:
-            # Not read here: that would ask 1Password for it.
-            print(f"agbox: {name}: token, read from 1Password ({entry.op}){note}")
+        if entry.reference is not None:
+            # Not read here: that would ask the password manager for it.
+            print(f"agbox: {name}: token, read from {_from(entry)}{note}")
             continue
         stored = auth.token(entry) is not None
         code = code if stored else 1
@@ -139,8 +134,12 @@ def _status(config: cfg.Config) -> int:
             + ("stored" if stored else f"not stored (`agbox auth set {name}`)")
             + note
         )
-    if any(entry.op is not None for entry in config.auth.values()):
-        print(f"agbox: {_read_through()}")
+    used_managers = {
+        providers.manager_of(entry.reference) for entry in config.auth.values()
+    }
+    for manager in providers.MANAGERS:
+        if manager in used_managers and manager.account is not None:
+            print(f"agbox: {_read_through(manager.account)}")
     return code
 
 

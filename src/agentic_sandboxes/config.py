@@ -144,8 +144,8 @@ USER_NAME = re.compile(r"[^\s:]+")
 # An `auth` entry's name.
 AUTH_NAME = re.compile(r"[A-Za-z0-9_-]+")
 # What `token:` may say: where the token comes from. `stored`: kept by agbox
-# on this machine (`agbox auth set`); else a 1Password secret reference
-# (onepassword.REFERENCE), read at each start.
+# on this machine (`agbox auth set`); else a password manager's reference
+# (providers.manager_of), read at each start.
 TOKEN_STORED = "stored"
 # The proxy's port for a remote MCP server's calls that get a token of `auth`
 # (an entry's `auth:`; sandbox_proxy.API_LISTEN).
@@ -502,7 +502,7 @@ agent:
 @dataclass(frozen=True)
 class Auth:
     """One `auth` entry: where a token comes from, never its secret
-    (`token: stored`, or in 1Password)."""
+    (`token: stored`, or in a password manager)."""
 
     name: str
     # Where its token is stored (`auth_token_name`): GLOBAL_SCOPE for your
@@ -510,10 +510,11 @@ class Auth:
     scope: str
     # Relative paths resolve from here (the settings file's folder).
     base: Path
-    # `token: "op://…"`: where 1Password holds it, and `user:` with it (a
-    # text or another reference), when the field holds the token alone.
-    op: str | None = None
-    op_user: str | None = None
+    # `token: "op://…"`: where a password manager (providers.manager_of) holds
+    # it, and `user:` with it (a text or another reference), when the field
+    # holds the token alone.
+    reference: str | None = None
+    user: str | None = None
     # An added project's entry is named `PROJECT.NAME` in the main project's
     # settings; its token stays stored under the project's own name for it.
     stored: str | None = None
@@ -526,9 +527,9 @@ class Auth:
     @property
     def written(self) -> dict[str, Any]:
         """As the settings write it."""
-        if self.op is not None:
-            user = {"user": self.op_user} if self.op_user else {}
-            return {"token": self.op, **user}
+        if self.reference is not None:
+            user = {"user": self.user} if self.user else {}
+            return {"token": self.reference, **user}
         return {"token": TOKEN_STORED}
 
 
@@ -2852,38 +2853,51 @@ def _folder_id(root: Path) -> str:
     return f"{found + '-' if found else ''}{docker_name(root.name)}-{digest}"
 
 
+def _managers(what: str) -> str:
+    """ "1Password token": of any password manager agbox reads."""
+    from . import providers
+
+    return " or ".join(f"{m.title} {what}" for m in providers.MANAGERS)
+
+
 def _token_entry(
     entry: dict[str, Any], name: str, scope: str, base: Path, where: str
 ) -> Auth:
-    """A `token:` entry: stored by agbox, or read from 1Password (with
+    """A `token:` entry: stored by agbox, or read from a password manager (with
     `user:` when the field holds the token alone)."""
-    from . import onepassword
+    from . import providers
 
     token, user = entry["token"], entry.get("user")
     if token == TOKEN_STORED:
         if "user" in entry:
             raise ConfigError(
-                f"{where}: `user` goes with a 1Password token; a stored one "
+                f"{where}: `user` goes with a {_managers('token')}; a stored one "
                 f"holds its user name (`agbox auth set {name}`)"
             )
         return Auth(name, scope, base)
-    if not onepassword.is_reference(token):
+    if providers.manager_of(token) is None:
         raise ConfigError(
             f"{where}: token: `{TOKEN_STORED}` (kept on this machine: `agbox "
-            f"auth set {name}`) or a 1Password secret reference "
-            '("op://vault/item/field": names of letters, digits, spaces, `-`, '
-            "`_` and `.`; for another, the item's ID, from `op item get NAME "
-            "--format json`); the token itself is never written here"
+            f"auth set {name}`) or "
+            + " or ".join(
+                f"a {m.title} secret reference "
+                f'("{m.reference_form}": {m.reference_note})'
+                for m in providers.MANAGERS
+            )
+            + "; the token itself is never written here"
         )
     if user is not None and not (
-        onepassword.is_reference(user)
+        providers.manager_of(user) is not None
         or (isinstance(user, str) and USER_NAME.fullmatch(user))
     ):
         raise ConfigError(
-            f"{where}: user: a user name or email, or a 1Password secret "
-            'reference ("op://vault/item/username")'
+            f"{where}: user: a user name or email, or "
+            + " or ".join(
+                f'a {m.title} secret reference ("{m.user_form}")'
+                for m in providers.MANAGERS
+            )
         )
-    return Auth(name, scope, base, op=token, op_user=user)
+    return Auth(name, scope, base, reference=token, user=user)
 
 
 def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str, Auth]:
@@ -2912,10 +2926,12 @@ def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str,
             or "token" not in entry
             or not (set(entry) <= {"token", "user"})
         ):
-            raise ConfigError(
-                f'{where}: give `token: {TOKEN_STORED}` (or `token: "op://vault/'
-                'item/field"`)'
+            from . import providers
+
+            forms = " or ".join(
+                f'`token: "{m.reference_form}"`' for m in providers.MANAGERS
             )
+            raise ConfigError(f"{where}: give `token: {TOKEN_STORED}` (or {forms})")
         found[name] = _token_entry(entry, name, scope, base, where)
     return found
 

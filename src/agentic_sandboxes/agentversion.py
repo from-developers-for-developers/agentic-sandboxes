@@ -14,9 +14,9 @@ import time
 import urllib.request
 from pathlib import Path
 
+from . import private
 from .agents import Agent
 from .config import cache_dir
-from .credentials import write_private
 from .errors import AgboxError
 
 CHECK_SECONDS = 24 * 3600
@@ -55,7 +55,7 @@ def latest(agent: Agent, now: bool = False) -> str | None:
         raise AgboxError(
             f"{agent.latest_url} did not answer with {agent.title}'s version"
         )
-    write_private(path, version + "\n")
+    private.write(path, version + "\n")
     return version
 
 

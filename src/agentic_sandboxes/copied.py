@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO
 
-from . import credentials, workspace
+from . import private, workspace
 from .config import CONFIG_NAME, OVERRIDE_NAME, replacements
 from .errors import AgboxError
 from .rules import RULES_NAME
@@ -101,7 +101,7 @@ def base(clone: workspace.Clone) -> Base:
 
 def _remember(clone: workspace.Clone, entries: Base) -> None:
     text = json.dumps({**base(clone), **entries}, sort_keys=True)
-    credentials.write_private(_base_file(clone), text)
+    private.write(_base_file(clone), text)
 
 
 def remember_sent(clone: workspace.Clone, entries: Iterable[str]) -> None:

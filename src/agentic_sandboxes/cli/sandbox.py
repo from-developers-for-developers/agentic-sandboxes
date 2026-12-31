@@ -112,14 +112,14 @@ def ssh_client_key(config: cfg.Config) -> str | None:
 
 def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
     """The tokens a start gives the sandbox, as stored now (to tell a running
-    sandbox's from them: never shown or written as they are). A 1Password
-    token counts by its reference, not read: reading asks for an approval
-    each time, and a value changed in 1Password is the next start's."""
+    sandbox's from them: never shown or written as they are). A password
+    manager's token counts by its reference, not read: reading asks for an
+    approval each time, and a value changed there is the next start's."""
     given: dict[str, str | None] = {"agent": credentials.load(agent.name)}
     tools = [config.auth[tool.auth] for tool in config.tools.values()]
     for entry in [*access.used(config), *tools]:
-        if entry.op is not None:
-            given[f"auth.{entry.name}"] = f"{entry.op} {entry.op_user}"
+        if entry.reference is not None:
+            given[f"auth.{entry.name}"] = f"{entry.reference} {entry.user}"
         else:
             given[f"auth.{entry.name}"] = auth.token(entry)
     return given
@@ -339,9 +339,9 @@ def _git(config: cfg.Config, remotes: list[gitrepos.Remote]) -> access.Setup:
 
 
 def _read_ahead(config: cfg.Config, agent: str) -> None:
-    """The 1Password tokens _git, _api_tokens and _tool_tokens take, read in
-    one go: each read alone signs in to 1Password anew. No MCP server's or
-    tool's when a strict outbound list refuses one of their hosts: the start
+    """The password managers' tokens _git, _api_tokens and _tool_tokens take,
+    read in one go: each read alone may sign in anew. No MCP server's or tool's
+    when a strict outbound list refuses one of their hosts: the start
     stops there, and reads none after it."""
     entries = access.used(config)
     apis: list[cfg.ApiAccess | cfg.ToolAccess] = [

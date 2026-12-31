@@ -13,6 +13,7 @@ from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import domains, initialization, sandbox
 from agentic_sandboxes.errors import AgboxError
+from agentic_sandboxes.providers.keychain import Keychain
 from tests.helpers import commit, project
 
 
@@ -244,7 +245,7 @@ def test_an_auth_token_is_set_shown_and_cleared(
 
     _auth(root, "  bb:\n    token: stored\n", "    origin: bb\n")
     name = cfg.load(root).auth["bb"].token_name
-    with mock.patch.object(credentials, "_keychain", return_value=False):
+    with mock.patch.object(Keychain, "available", return_value=False):
         assert agbox(root, "auth") == 1  # not stored yet
         assert "bb: token, not stored (`agbox auth set bb`)" in capsys.readouterr().out
         # No terminal: one line; a token alone goes with the default user.

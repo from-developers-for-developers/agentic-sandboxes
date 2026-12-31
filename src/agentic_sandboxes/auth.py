@@ -3,45 +3,53 @@
 
 An entry names a token, never its secret: `token: stored`, kept in the
 Keychain (elsewhere ~/.config/agbox) and set with `agbox auth set NAME`, or
-`token: "op://vault/item/field"`, read from 1Password at each start. agbox's
-proxy adds it to git requests (`git.access`), to remote MCP servers' calls
-(`agent.mcp`'s `auth:`) and to command-line tools' (`security.api_tokens`).
+`token: "op://vault/item/field"`, read from a password manager (1Password;
+see `providers/`) at each start. agbox's proxy adds it to git requests
+(`git.access`), to remote MCP servers' calls (`agent.mcp`'s `auth:`) and to
+command-line tools' (`security.api_tokens`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
 
-from . import credentials, gitrepos, onepassword
+from . import credentials, gitrepos, providers
 from .config import Auth, Config
+from .providers import PasswordManager
 
 
 def token(entry: Auth) -> str | None:
     """A `token:` entry's "user:token": stored (None when it isn't), or read
-    from 1Password now (stopping when it can't be)."""
-    if entry.op is None:
+    from its password manager now (stopping when it can't be)."""
+    if entry.reference is None:
         return credentials.load(entry.token_name)
-    secret = credentials.checked(onepassword.read(entry.op))
-    if entry.op_user is None:
+    secret = _read(entry.reference)
+    if entry.user is None:
         # The field's "user:token", or a token alone.
         return secret if ":" in secret else f"{gitrepos.DEFAULT_USER}:{secret}"
-    user = entry.op_user
-    if onepassword.is_reference(user):
-        user = credentials.checked(onepassword.read(user))
+    user = entry.user
+    if providers.manager_of(user) is not None:
+        user = _read(user)
     return f"{user}:{secret}"
 
 
+def _read(reference: str) -> str:
+    manager = providers.manager_of(reference)
+    assert manager is not None  # config checked it
+    return credentials.checked(manager.read(reference))
+
+
 def read_ahead(entries: Iterable[Auth]) -> None:
-    """Read the 1Password references of the entries at once, for token() to
-    find (onepassword.read_all)."""
-    onepassword.read_all(
-        [
-            reference
-            for entry in entries
-            for reference in (entry.op, entry.op_user)
-            if onepassword.is_reference(reference)
-        ]
-    )
+    """Have each password manager read the entries' references at once, for
+    token() to find."""
+    found: dict[PasswordManager, list[str]] = {}
+    for entry in entries:
+        for reference in (entry.reference, entry.user):
+            manager = providers.manager_of(reference)
+            if manager is not None and reference is not None:
+                found.setdefault(manager, []).append(reference)
+    for manager, references in found.items():
+        manager.read_ahead(references)
 
 
 def token_alone(config: Config, name: str, remotes: Iterable[gitrepos.Remote]) -> bool:

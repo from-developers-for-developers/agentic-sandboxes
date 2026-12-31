@@ -16,6 +16,7 @@ from agentic_sandboxes import credentials
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import token
 from agentic_sandboxes.errors import AgboxError
+from agentic_sandboxes.providers.keychain import Keychain
 
 # Plainly fake, in the forms the kinds start with.
 SUBSCRIPTION = "sk-ant-oat01-test-made-up-for-agbox"
@@ -24,7 +25,7 @@ API_KEY = "sk-ant-api03-test-made-up-for-agbox"
 
 @pytest.fixture(autouse=True)
 def no_keychain() -> Iterator[None]:
-    with mock.patch.object(credentials, "_keychain", return_value=False):
+    with mock.patch.object(Keychain, "available", return_value=False):
         yield
 
 

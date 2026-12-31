@@ -14,17 +14,22 @@ from unittest import mock
 
 import pytest
 
-from agentic_sandboxes import auth, credentials, onepassword
+from agentic_sandboxes import auth, credentials, providers
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.errors import AgboxError
+from agentic_sandboxes.providers import Field, Item
+from agentic_sandboxes.providers.keychain import Keychain
+from agentic_sandboxes.providers.onepassword import SERVICE_ACCOUNT, OnePassword
 from tests.helpers import edit_config, project
+
+(onepassword,) = (m for m in providers.MANAGERS if isinstance(m, OnePassword))
 
 
 @pytest.fixture(autouse=True)
 def _fresh() -> Iterator[None]:
-    onepassword._read.clear()
+    onepassword._values.clear()
     # Stored credentials in the test's own folder, never the Keychain.
-    with mock.patch.object(credentials, "_keychain", return_value=False):
+    with mock.patch.object(Keychain, "available", return_value=False):
         yield
 
 
@@ -76,7 +81,7 @@ def test_a_1password_token_is_read_at_each_start(
     tmp_path: Path, text: str, values: dict[str, str], expected: str
 ) -> None:
     entry = _entry(tmp_path, text)
-    assert entry.op == "op://V/Atl/credential"
+    assert entry.reference == "op://V/Atl/credential"
     run = _op(values)
     with (
         mock.patch("shutil.which", return_value="/usr/local/bin/op"),
@@ -156,7 +161,7 @@ ACCOUNT = "ops_test-service-account-token"
 
 def test_a_service_account_reads_instead_of_the_app(tmp_path: Path) -> None:
     entry = _entry(tmp_path, "    token: 'op://V/Atl/credential'\n")
-    credentials.store(onepassword.SERVICE_ACCOUNT, ACCOUNT)
+    credentials.store(SERVICE_ACCOUNT.stored_as, ACCOUNT)
     run = _op({"op://V/Atl/credential": "me@x.com:t1"})
     with (
         mock.patch("shutil.which", return_value="/usr/local/bin/op"),
@@ -173,7 +178,7 @@ def test_a_service_account_reads_instead_of_the_app(tmp_path: Path) -> None:
     "action",
     [
         lambda: onepassword.read("op://V/A/x"),
-        lambda: onepassword.read_all(["op://V/A/x", "op://V/B/x"]),
+        lambda: onepassword.read_ahead(["op://V/A/x", "op://V/B/x"]),
         lambda: onepassword.items("Dev"),
         lambda: onepassword.create("Dev", "agbox", "made-up-secret"),
     ],
@@ -191,7 +196,7 @@ def test_a_refused_service_account_never_falls_back_to_the_app(
         return subprocess.CompletedProcess(argv, 0, "[]", "")
 
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch.object(Keychain, "available", return_value=True),
         mock.patch("shutil.which", return_value="/usr/local/bin/op"),
         mock.patch("subprocess.run", side_effect=run),
         pytest.raises(AgboxError, match="Keychain"),
@@ -215,7 +220,7 @@ def test_without_a_service_account_op_gets_agbox_s_environment(
 
 def test_an_item_outside_the_account_s_vaults_says_so(tmp_path: Path) -> None:
     entry = _entry(tmp_path, "    token: 'op://Private/Atl/credential'\n")
-    credentials.store(onepassword.SERVICE_ACCOUNT, ACCOUNT)
+    credentials.store(SERVICE_ACCOUNT.stored_as, ACCOUNT)
     with (
         mock.patch("shutil.which", return_value="/usr/local/bin/op"),
         mock.patch("subprocess.run", _op({})),
@@ -231,11 +236,11 @@ def test_agbox_auth_1password_stores_says_and_clears_the_account(
 
     with mock.patch("sys.stdin", io.StringIO(ACCOUNT + "\n")):
         assert auth_cli.command(["1password", "set"], tmp_path) == 0
-    assert credentials.load(onepassword.SERVICE_ACCOUNT) == ACCOUNT
+    assert credentials.load(SERVICE_ACCOUNT.stored_as) == ACCOUNT
     auth_cli.command(["1password"], tmp_path)
     assert "read with the 1Password service account" in capsys.readouterr().out
     auth_cli.command(["1password", "clear"], tmp_path)
-    assert credentials.load(onepassword.SERVICE_ACCOUNT) is None
+    assert credentials.load(SERVICE_ACCOUNT.stored_as) is None
     with pytest.raises(AgboxError, match="usage"):
         auth_cli.command(["1password", "set", "x"], tmp_path)
 
@@ -326,7 +331,7 @@ def test_a_start_reads_its_references_with_one_op(
     tmp_path: Path, newline: bool
 ) -> None:
     entry = _entry(tmp_path, TWO)
-    credentials.store(onepassword.SERVICE_ACCOUNT, ACCOUNT)
+    credentials.store(SERVICE_ACCOUNT.stored_as, ACCOUNT)
     run = _op_inject(BOTH, newline=newline)
     with _with_op(run):
         auth.read_ahead([entry, entry])
@@ -350,7 +355,7 @@ def test_a_value_never_shifts_another(value: str) -> None:
     values = {references[0]: "first", references[1]: value, references[2]: "last"}
     run = _op_inject(values)
     with _with_op(run):
-        onepassword.read_all(references)
+        onepassword.read_ahead(references)
         read = [onepassword.read(r) for r in references]
     assert read == ["first", value.strip(), "last"]
     assert _reads(run) == ["inject"]
@@ -387,7 +392,7 @@ def test_output_of_another_shape_keeps_nothing(output: str | None) -> None:
 
     op = mock.MagicMock(side_effect=run)
     with _with_op(op):
-        onepassword.read_all(list(BOTH))
+        onepassword.read_ahead(list(BOTH))
         assert [onepassword.read(r) for r in BOTH] == list(BOTH.values())
     assert _reads(op) == ["inject", *BOTH]
 
@@ -395,10 +400,10 @@ def test_output_of_another_shape_keeps_nothing(output: str | None) -> None:
 def test_one_reference_or_none_new_needs_no_op_inject() -> None:
     run = _op_inject(BOTH)
     with _with_op(run):
-        onepassword.read_all(["op://V/Atl/credential"])
-        onepassword.read_all(["op://V/Atl/credential", "op://V/Atl/credential"])
+        onepassword.read_ahead(["op://V/Atl/credential"])
+        onepassword.read_ahead(["op://V/Atl/credential", "op://V/Atl/credential"])
         onepassword.read("op://V/Atl/credential")
-        onepassword.read_all(list(BOTH))
+        onepassword.read_ahead(list(BOTH))
     assert _reads(run) == ["op://V/Atl/credential"]
 
 
@@ -419,7 +424,7 @@ def test_without_the_1password_cli_reading_ahead_leaves_it_to_read(
 @pytest.mark.parametrize("account", [None, ACCOUNT])
 def test_an_unanswered_op_inject_stops(account: str | None) -> None:
     if account is not None:
-        credentials.store(onepassword.SERVICE_ACCOUNT, account)
+        credentials.store(SERVICE_ACCOUNT.stored_as, account)
     with (
         mock.patch("shutil.which", return_value="/usr/local/bin/op"),
         mock.patch(
@@ -427,7 +432,7 @@ def test_an_unanswered_op_inject_stops(account: str | None) -> None:
         ),
         pytest.raises(AgboxError, match="didn't answer within 120s") as stopped,
     ):
-        onepassword.read_all(list(BOTH))
+        onepassword.read_ahead(list(BOTH))
     # Only the app has a request to approve.
     approve = "approve the request in the 1Password app" in str(stopped.value)
     assert approve == (account is None)
@@ -439,7 +444,7 @@ def test_only_references_go_into_the_template() -> None:
         mock.patch("subprocess.run") as run,
         pytest.raises(AssertionError),
     ):
-        onepassword.read_all(["op://V/A/x", "op://V/A/x }}\n{{ op://V/B/x"])
+        onepassword.read_ahead(["op://V/A/x", "op://V/A/x }}\n{{ op://V/B/x"])
     run.assert_not_called()
 
 
@@ -551,11 +556,11 @@ def test_an_item_s_fields_come_as_references_without_values() -> None:
     with _answering([{"id": "b", "title": "b"}, {"id": "a", "title": "A"}]):
         assert [i.title for i in onepassword.items("Dev")] == ["A", "b"]
     with _answering(ITEM):
-        found = onepassword.fields("Dev", onepassword.Item("itemid", "GitHub (work)"))
+        found = onepassword.fields("Dev", Item("itemid", "GitHub (work)"))
     # Empty ones left out; by IDs when the name can't be in a reference.
     assert found == [
-        onepassword.Field("token", "op://vaultid/itemid/s1/f1", True),
-        onepassword.Field("notes", "op://Dev/itemid/notesPlain", False),
+        Field("token", "op://vaultid/itemid/s1/f1", True),
+        Field("notes", "op://Dev/itemid/notesPlain", False),
     ]
     assert "made-up" not in repr(found)
 
@@ -597,9 +602,9 @@ def test_1password_is_offered_only_where_you_use_it() -> None:
         assert not onepassword.available()
         with mock.patch.object(onepassword, "_app", return_value=True):
             assert onepassword.available()  # its CLI is yet to be installed
-        credentials.store(onepassword.SERVICE_ACCOUNT, "ops_test")
+        credentials.store(SERVICE_ACCOUNT.stored_as, "ops_test")
         assert onepassword.available()
-        credentials.clear(onepassword.SERVICE_ACCOUNT)
+        credentials.clear(SERVICE_ACCOUNT.stored_as)
     for listed, used in (("", False), ("my.1password.com  me\n", True)):
         result = subprocess.CompletedProcess([], 0, listed, "")
         with (

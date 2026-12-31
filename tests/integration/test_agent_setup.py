@@ -16,7 +16,6 @@ from agentic_sandboxes import (
     approval,
     credentials,
     docker,
-    onepassword,
     outbound,
     proposal,
     review,
@@ -27,6 +26,7 @@ from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization, main, proposals, sandbox
 from agentic_sandboxes.errors import AgboxError
+from agentic_sandboxes.providers.onepassword import OnePassword
 from tests.helpers import ScriptedUI, commit, touch
 
 GIT = "git_tokens: [{name: origin, why: you want pushes}]\n"
@@ -56,7 +56,7 @@ def init(root: Path, *answers: object) -> tuple[int, ScriptedUI]:
         mock.patch.object(docker, "checks", return_value=[]),
         mock.patch.object(initialization, "_offer_tokens"),
         mock.patch.object(initialization, "_offer_git_token"),
-        mock.patch.object(onepassword, "available", return_value=False),
+        mock.patch.object(OnePassword, "available", return_value=False),
     ):
         return initialization.init(root, "claude", interactive=True), ui
 
@@ -75,7 +75,7 @@ def stored() -> Iterator[dict[str, str]]:
     with (
         mock.patch.object(credentials, "store", found.__setitem__),
         mock.patch.object(credentials, "load", found.get),
-        mock.patch.object(onepassword, "available", return_value=False),
+        mock.patch.object(OnePassword, "available", return_value=False),
         mock.patch.object(review.termios, "tcflush"),
         mock.patch.object(proposals.sys, "stdin") as stdin,
     ):

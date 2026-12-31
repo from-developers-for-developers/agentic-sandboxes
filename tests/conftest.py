@@ -71,10 +71,10 @@ def isolated_agbox_home(tmp_path: Path) -> Iterator[Path]:
 def no_keychain() -> Iterator[None]:
     """Tokens are kept in files of the test's own home, as on Linux CI: the
     macOS Keychain is the user's, whatever HOME says. A test of the Keychain
-    patches `credentials._keychain` itself."""
-    from agentic_sandboxes import credentials
+    patches `Keychain.available` itself."""
+    from agentic_sandboxes.providers.keychain import Keychain
 
-    with patch.object(credentials, "_keychain", return_value=False):
+    with patch.object(Keychain, "available", return_value=False):
         yield
 
 
@@ -82,9 +82,9 @@ def no_keychain() -> Iterator[None]:
 def no_1password_app() -> Iterator[None]:
     """`agbox init` offers 1Password where its app is installed: never by
     what this machine has."""
-    from agentic_sandboxes import onepassword
+    from agentic_sandboxes.providers.onepassword import OnePassword
 
-    with patch.object(onepassword, "_app", return_value=False):
+    with patch.object(OnePassword, "_app", return_value=False):
         yield
 
 
