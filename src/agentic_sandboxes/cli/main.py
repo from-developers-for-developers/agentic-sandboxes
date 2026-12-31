@@ -12,6 +12,7 @@ from .. import (
     approval,
     buildguard,
     docker,
+    personal,
     progress,
     projects,
 )
@@ -24,6 +25,7 @@ from . import (
     gitview,
     initialization,
     mcplog,
+    my,
     sandbox,
     ssh,
     sshconnect,
@@ -42,16 +44,34 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.verbose:  # read by progress, wherever agbox is in a start
         os.environ[progress.VARIABLE] = "1"
+    mine = args.command == "my"
+    if mine:  # any command, in your personal sandbox's folder
+        if args.directory:
+            parser.error("`agbox my` has a folder of its own: leave out -C")
+        args = parser.parse_args(args.words)
+        if args.command == "my" or args.directory:
+            parser.error("`agbox my` takes one of the other commands")
+        if args.verbose:
+            os.environ[progress.VARIABLE] = "1"
     if not args.command:  # `agbox` alone: start the agent
         args.command, args.agent = "agent", None
     if passthrough and args.command not in ("agent", "resume"):
         parser.error("arguments after -- are only for `agbox agent` and `agbox resume`")
 
-    start = Path(args.directory) if args.directory else Path.cwd()
-    if not start.is_dir():
-        parser.error(f"-C {args.directory}: no such folder")
+    if mine:
+        start = personal.folder()
+    else:
+        start = Path(args.directory) if args.directory else Path.cwd()
+        if not start.is_dir():
+            parser.error(f"-C {args.directory}: no such folder")
     workspace_cli.started_in = start.resolve()
+    workspace_cli.agbox = "agbox my" if mine else "agbox"
     try:
+        if mine:
+            new = not personal.exists()
+            code = my.ready(sys.stdin.isatty() and sys.stdout.isatty())
+            if code or (new and args.command == "init"):
+                return code
         if args.command == "ssh-connect":  # stdout is the SSH connection
             return sshconnect.command(args.name)
         if args.command == "token":  # yours, for every folder: needs none

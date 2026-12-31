@@ -18,6 +18,7 @@ from .. import (
     copied,
     docker,
     generate,
+    personal,
     progress,
     startlock,
     tui,
@@ -30,6 +31,10 @@ from ..errors import AgboxError
 # Where agbox was started (`-C DIR` or the current folder): the branch checked
 # out there is the one the sandbox follows. Set by cli.main.
 started_in: Path | None = None
+
+# How you ran agbox here, for the commands messages name: `agbox my` in your
+# personal sandbox. Set by cli.main.
+agbox = "agbox"
 
 # Where a line for you goes: the terminal, or a list (agbox-fetch's answer).
 Say = Callable[[str], None]
@@ -89,7 +94,7 @@ def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
         _tell(
             f"warning: {clone.label}sandbox.copy was not copied in: what the agent "
             f"changed there can't be told ({approval.shown(str(error))}); "
-            "`agbox push --force` replaces it"
+            f"`{agbox} push --force` replaces it"
         )
         return list(clone.folder.copy)
     finally:
@@ -98,8 +103,8 @@ def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
         count = sum(c.kind != copied.DELETED for c in changes.by_entry[entry])
         _tell(
             f"{clone.label}{approval.shown(entry)} was not copied in: the agent "
-            f"changed {count} file(s) there. `agbox pull` shows them and asks "
-            "whether to store them here; `agbox push --force` replaces them "
+            f"changed {count} file(s) there. `{agbox} pull` shows them and asks "
+            f"whether to store them here; `{agbox} push --force` replaces them "
             "with yours"
         )
     return changes.changed_entries
@@ -244,22 +249,27 @@ def after_session(config: cfg.Config) -> None:
     agbox/<branch> here (Clone.namespace in an added project's), so it is
     there once you are back at your prompt. A
     failure only warns: `agbox pull` tries again, and the commits stay in the
-    clone meanwhile."""
+    clone meanwhile. Files it changed in sandbox.copy are only counted; in
+    your personal sandbox they are what it is for, so you are asked at once,
+    as `agbox pull` asks."""
     try:
         fetch(config, prune=False, hint=False)
     except (AgboxError, OSError, subprocess.SubprocessError) as error:
         print(
             "agbox: warning: the sandbox's branches were not fetched "
-            f"({approval.shown(str(error))}); `agbox pull` tries again",
+            f"({approval.shown(str(error))}); `{agbox} pull` tries again",
             file=sys.stderr,
         )
     if any(clone.folder.copy for clone in workspace.clones(config)):
         try:
-            _note_changes(config)
+            if personal.is_personal(config) and _in_terminal():
+                _bring_files(config, yes=False)
+            else:
+                _note_changes(config)
         except (AgboxError, OSError, subprocess.SubprocessError) as error:
             _tell(
                 "warning: what the agent changed in sandbox.copy can't be told "
-                f"({approval.shown(str(error))}); `agbox pull` tries again"
+                f"({approval.shown(str(error))}); `{agbox} pull` tries again"
             )
 
 
@@ -277,7 +287,7 @@ def _note_changes(config: cfg.Config) -> None:
             if count:
                 _tell(
                     f"{clone.label}the agent changed {count} file(s) of sandbox.copy, "
-                    "which no commit brings: `agbox pull` shows them and asks "
+                    f"which no commit brings: `{agbox} pull` shows them and asks "
                     "whether to store them here"
                 )
 
@@ -286,9 +296,17 @@ def pull(config: cfg.Config, prune: bool, yes: bool) -> int:
     """`agbox pull`: the agent's branches, then what it changed in
     sandbox.copy, for you to choose what is stored here."""
     fetch(config, prune)
+    if any(clone.folder.copy for clone in workspace.clones(config)) and (
+        not _bring_files(config, yes)
+    ):
+        _tell("the agent changed nothing in sandbox.copy")
+    return 0
+
+
+def _bring_files(config: cfg.Config, yes: bool) -> bool:
+    """Show what the agent changed in sandbox.copy, for you to choose what is
+    stored here; whether it changed anything."""
     clones = [c for c in workspace.clones(config) if c.folder.copy]
-    if not clones:
-        return 0
     image = _ready(config)
     with tempfile.TemporaryDirectory(prefix="agbox-pull-") as folder:
         found = []
@@ -305,9 +323,11 @@ def pull(config: cfg.Config, prune: bool, yes: bool) -> int:
                 found.append(changes)
         for changes in found:
             _offer(changes, yes)
-        if not any(changes.found for changes in found):
-            _tell("the agent changed nothing in sandbox.copy")
-    return 0
+    return any(changes.found for changes in found)
+
+
+def _in_terminal() -> bool:
+    return sys.stdin.isatty() and sys.stdout.isatty()
 
 
 def _offer(changes: copied.Changes, yes: bool) -> None:
@@ -323,10 +343,10 @@ def _offer(changes: copied.Changes, yes: bool) -> None:
     options = [_option(change) for change in asked]
     checked = [change.kind != copied.DELETED for change in asked]
     _tell(f"{clone.label}the agent changed these files of sandbox.copy:")
-    if yes or not (sys.stdin.isatty() and sys.stdout.isatty()):
+    if yes or not _in_terminal():
         sys.stderr.writelines(f"  {option}\n" for option in options)
         if not yes:
-            _tell("nothing stored: run `agbox pull` in a terminal, or with --yes")
+            _tell(f"nothing stored: run `{agbox} pull` in a terminal, or with --yes")
             return
         chosen = [change for change, on in zip(asked, checked, strict=True) if on]
     else:
@@ -353,12 +373,12 @@ def _offer(changes: copied.Changes, yes: bool) -> None:
     if kept:
         _tell(
             f"{kept} file(s) the agent deleted are kept here, and go in again with "
-            "the next start or `agbox push`"
+            f"the next start or `{agbox} push`"
         )
     if len(left) > kept:
         _tell(
-            f"{len(left) - kept} file(s) stay in the sandbox only: `agbox pull` asks "
-            "again, `agbox push --force` replaces them with yours"
+            f"{len(left) - kept} file(s) stay in the sandbox only: `{agbox} pull` asks "
+            f"again, `{agbox} push --force` replaces them with yours"
         )
     _tell(f"{clone.label}{len(chosen)} change(s) stored in {clone.root}")
 

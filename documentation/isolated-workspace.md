@@ -213,7 +213,9 @@ An unchecked file stays in the sandbox, and the next `agbox pull` asks again.
   as it is, and say so: your newer version of it waits too. `agbox push
   --force` replaces it with yours. Files the agent only deleted go in again.
 - When a session ends, agbox says how many files the agent changed; it stores
-  none by itself, and nothing in the sandbox can ask for it.
+  none by itself, and nothing in the sandbox can ask for it. In your personal
+  sandbox ([`agbox my`](configuration.md#a-sandbox-for-no-project-agbox-my))
+  it shows the list right then.
 
 Read what you store as you would a stranger's file: a script, a document that
 runs macros or an agent's instruction file acts on your machine once

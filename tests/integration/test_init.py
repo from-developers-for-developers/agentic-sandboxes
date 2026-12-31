@@ -305,7 +305,7 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(initialization, "_offer_tokens"),
+        mock.patch.object(initialization, "offer_tokens"),
         mock.patch.object(Keychain, "available", return_value=False),
         mock.patch("builtins.input", return_value="me"),
         mock.patch("getpass.getpass", return_value="test-token"),
@@ -352,7 +352,7 @@ def _init(root: Path, how: str) -> None:
     with (
         mock.patch.object(tui, "Terminal", return_value=ScriptedUI(*answers)),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(initialization, "_offer_tokens"),
+        mock.patch.object(initialization, "offer_tokens"),
     ):
         assert initialization.init(root, "claude", interactive=True) == 0
 
@@ -390,7 +390,7 @@ def test_the_first_run_approves_no_agbox_local_yaml(home: Path, tmp_path: Path) 
         mock.patch("sys.stdout.isatty", return_value=True),
         mock.patch.object(tui, "Terminal", return_value=ScriptedUI(None, None)),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(initialization, "_offer_tokens"),
+        mock.patch.object(initialization, "offer_tokens"),
         mock.patch.object(sandbox, "run", return_value=0) as run,
     ):
         assert main(["-C", str(root)]) == 0
@@ -450,7 +450,7 @@ def _again(root: Path, *answers: object) -> ScriptedUI:
     with (
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
-        mock.patch.object(initialization, "_offer_tokens"),
+        mock.patch.object(initialization, "offer_tokens"),
     ):
         assert initialization.init(root, "claude", interactive=True) == 0
     return ui

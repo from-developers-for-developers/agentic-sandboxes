@@ -44,7 +44,8 @@ changelog and in [limitations.md](limitations.md):
   host and `git apply` applies in the clone, the agent's come out as `agbox/<branch>` refs, every object
   checked by git; nothing the agent writes reaches the folder, its git
   config or hooks, but for files of `sandbox.copy` you agree to store in
-  `agbox pull` (never a hidden one, one in a git directory, a link or agbox's
+  `agbox pull`, or in the same list when a session of your personal sandbox
+  (`agbox my`) ends (never a hidden one, one in a git directory, a link or agbox's
   own, and nothing the sandbox can ask for), and for a branch you check out or
   take with a key in `agbox git`: the commit you were shown, none of the
   repository's hooks run, your branches only fast-forwarded. Every folder the sandbox clones is the top of a git

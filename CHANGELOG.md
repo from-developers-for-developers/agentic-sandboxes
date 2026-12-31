@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-31
 
+- Added: `agbox my`, a personal sandbox for no project, from any folder. Files go through `~/.agbox/my/files`; when a session ends in a terminal, agbox lists what the agent made or changed there, for you to choose what is stored. `9e18ac0`
 - Added: `agbox git`, a screen to look through the agent's branches and new commits, check a branch out or take it as yours; and your new commits, on any branch, now reach a running session within seconds. `0da11d9`
 - Changed: you agree to each change the agent proposes, or to changed settings, one at a time, and a no to any applies nothing; the agent also suggests the hosts the project needs for the outbound list. `1c3b64e`
 - Added: `agbox init` can leave the setup to the agent: it explores the project with safe defaults and no tokens but its own, then proposes the whole configuration, which you review, giving any token, in your terminal. `4b6c81b`
