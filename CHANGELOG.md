@@ -8,8 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-31
 
-- Added: `agbox git`, a screen of the agent's branches and new commits you go through with the arrow keys: `c` checks a branch out, `t` makes your branch of its name or fast-forwards it.
-- Added: your new commits reach a running session by themselves, within seconds, as `host/<branch>`; the agent's checkout stays as it is. Until now they waited for `agbox push` or the next start.
+- Added: `agbox git`, a screen to look through the agent's branches and new commits, check a branch out or take it as yours; and your new commits, on any branch, now reach a running session within seconds. `0da11d9`
 - Changed: you agree to each change the agent proposes, or to changed settings, one at a time, and a no to any applies nothing; the agent also suggests the hosts the project needs for the outbound list. `1c3b64e`
 - Added: `agbox init` can leave the setup to the agent: it explores the project with safe defaults and no tokens but its own, then proposes the whole configuration, which you review, giving any token, in your terminal. `4b6c81b`
 
