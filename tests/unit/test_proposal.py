@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from agentic_sandboxes import approval, outbound, proposal
+from agentic_sandboxes import approval, outbound, proposal, review
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.proposal import Entry, Proposal, ProposalError
 from tests.helpers import edit_config, project
@@ -233,8 +233,10 @@ def test_settings_that_would_not_load_change_nothing(tmp_path: Path) -> None:
     assert (cfg.global_dir() / cfg.CONFIG_NAME).read_text() == before
 
 
-def test_what_is_shown_escapes_what_the_agent_wrote(root: Path) -> None:
-    lines = proposal.describe(
-        cfg.load(root), Proposal(domains=[Entry("crates.io", "a\x1b[2J")])
-    )
-    assert not any("\x1b" in line for line in lines)
+def test_what_is_shown_escapes_what_the_agent_wrote(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    found = Proposal(domains=[Entry("crates.io", "a\x1b[2J")])
+    review.show(proposal.changes(cfg.load(root), found))
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and "a\\x1b[2J" in err

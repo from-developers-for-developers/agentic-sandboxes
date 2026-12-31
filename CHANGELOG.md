@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-31
 
+- Changed: you agree to each change the agent proposes, or to changed settings, one at a time, and a no to any applies nothing; the agent also suggests the hosts the project needs for the outbound list. `1c3b64e`
 - Added: `agbox init` can leave the setup to the agent: it explores the project with safe defaults and no tokens but its own, then proposes the whole configuration, which you review, giving any token, in your terminal. `4b6c81b`
 
 ## 2026-12-30

@@ -72,6 +72,22 @@ def test_answering_no_refuses_and_yes_approves(root: Path) -> None:
     approval.check(config, interactive=False)
 
 
+def test_each_place_that_changed_is_asked_about(root: Path) -> None:
+    approval.approve(cfg.load(root))
+    text = (root / cfg.CONFIG_NAME).read_text()
+    (root / cfg.CONFIG_NAME).write_text(f"# first\n{text}# last\n")
+    config = cfg.load(root)
+    with (
+        mock.patch("builtins.input", side_effect=["y", "n"]),
+        pytest.raises(cfg.ConfigError, match="not approved"),
+    ):
+        approval.check(config, interactive=True)
+    assert not approval.is_approved(config)
+    with mock.patch("builtins.input", side_effect=["y", "y"]):
+        approval.check(config, interactive=True)
+    assert approval.is_approved(config)
+
+
 def test_what_is_approved_is_what_was_loaded_not_a_later_change(root: Path) -> None:
     """An agent changing the files after they were read cannot get its change
     approved or used: approval uses the text agbox loaded."""
@@ -152,7 +168,7 @@ def test_a_remote_pointed_elsewhere_is_asked_about(
     assert (
         "remote origin: example.com/team/app (https://example.com/team/app.git) → "
         "https://evil.test/x.git, gets bb"
-    ) in capsys.readouterr().err
+    ) in capsys.readouterr().err.replace("\n    ↪ ", "")
     with (
         mock.patch("builtins.input", return_value="n"),
         pytest.raises(cfg.ConfigError),
@@ -206,7 +222,7 @@ def test_an_unrelated_settings_change_shows_the_remote_change(
     with mock.patch("builtins.input", return_value="y"):
         approval.check(cfg.load(root), interactive=True)
     assert "(https://example.com/team/app.git) → https://evil.test/x.git" in (
-        capsys.readouterr().err
+        capsys.readouterr().err.replace("\n    ↪ ", "")
     )
 
 

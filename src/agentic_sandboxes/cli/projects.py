@@ -294,7 +294,8 @@ def _write(
         f"{cfg.CONFIG_NAME} ({what})",
         lineterm="",
     )
-    sys.stdout.writelines(f"{shown(line)}\n" for line in diff)
+    color = tui.Terminal().color
+    sys.stdout.writelines(f"{tui.diff_line(shown(line), color)}\n" for line in diff)
     if not yes:
         if not interactive:
             raise AgboxError("not written; run it in a terminal, or with --yes")

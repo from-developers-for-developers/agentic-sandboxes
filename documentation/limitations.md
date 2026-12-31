@@ -64,7 +64,9 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   with any `sandbox.host_values` it names as `$NAME`): read it before
   agreeing, as you would a command you were about to run. A Dockerfile
   outside the folder can't be proposed; one in the folder is shown and
-  asked about again before it is built.
+  asked about again before it is built. The hosts it suggests come from the
+  project's files, which others may have written: each one you agree to can
+  receive what the agent reads.
 - **Leaving the setup to the agent trusts your reading of its proposal
   more.** In that run (see
   [configuration.md](configuration.md#letting-the-agent-set-it-up)) it may

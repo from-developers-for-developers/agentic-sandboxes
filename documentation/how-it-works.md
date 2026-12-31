@@ -80,7 +80,7 @@ can't rewrite its own rules. agbox only starts with settings you approved.
 The first start in a folder shows the settings and asks too, unless you
 created them yourself with `agbox init`: a cloned repository's `agbox.yaml`
 was written by someone else. When they changed since your last approval (by
-you, or by a commit you took in), agbox shows the difference and asks first;
+you, or by a commit you took in), agbox shows each change and asks first;
 without a terminal it refuses until you run `agbox approve`. The approved copies are
 kept in `~/.config/agbox/`, out of the sandbox's reach. agbox writes the
 sandbox's compose file itself from the settings as approved; nothing of the
@@ -98,11 +98,12 @@ Anything but additions to `sandbox.install`, `sandbox.setup` and
 with its reason, is refused whole. The one run that sets the sandbox up, when
 you left that to the agent in `agbox init`, may hold more (see
 [configuration.md](configuration.md#letting-the-agent-set-it-up)); a note in
-agbox's state, out of the sandbox's reach, says it is that run. agbox shows the rest and asks; only on a
-yes does it edit `agbox.yaml` (checking that the result means the old
-settings plus the proposal, nothing else) and allow the domains. The edited
+agbox's state, out of the sandbox's reach, says it is that run. agbox shows
+the rest one change at a time; only after a yes to each does it edit
+`agbox.yaml` (checking that the result means the old settings plus the
+proposal, nothing else) and allow the domains. The edited
 file is approved when the one it changed was; otherwise the next start shows
-the whole difference, as for any change. A Dockerfile the proposal names is
+the difference, as for any change. A Dockerfile the proposal names is
 still shown and asked about before it is built. When the sandbox won't start
 with the change, `agbox.yaml` goes back as it was and the agent is told so,
 without the error, which stays in your terminal. The folder is left out of

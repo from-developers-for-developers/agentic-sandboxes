@@ -14,7 +14,6 @@ between cannot get unapproved settings used.
 
 from __future__ import annotations
 
-import difflib
 import hashlib
 import shutil
 import sys
@@ -31,11 +30,14 @@ from .config import (
 )
 
 if TYPE_CHECKING:
+    from . import review
     from .gitrepos import Remote
 
 FILES = (CONFIG_NAME, OVERRIDE_NAME)
 # Where added projects' approved settings are kept, in the store.
 PROJECTS_DIR = "projects"
+NOT_REVIEWED = "not started; review the settings, then run `agbox approve`"
+NOT_APPROVED = "not started; the settings were not approved"
 
 
 def store(config: Config) -> Path:
@@ -68,8 +70,7 @@ def check(
             "approved them:",
             file=sys.stderr,
         )
-        _show_changes(changes)
-        confirm(interactive, "give the credentials to these remotes?")
+        confirm_each(interactive, _remotes_change(changes), "give them the credentials")
         _save_pins(config, pins)
         return
     _check_settings(config, interactive, changes)
@@ -97,6 +98,8 @@ def _label(config: Config, name: str) -> str:
 def _check_settings(
     config: Config, interactive: bool | None, changes: list[str]
 ) -> None:
+    from . import review
+
     folder = store(config)
     current = _current(config)
     if not folder.exists():
@@ -119,23 +122,22 @@ def _check_settings(
         approve(config, pins=False)
         return
     approved = _read(folder, list(current))
+    found = [
+        change
+        for name in current
+        if current[name] != approved[name]
+        for change in review.of_texts(
+            "The sandbox settings changed",
+            _label(config, name),
+            approved[name],
+            current[name],
+        )
+    ]
     print(
         "agbox: the sandbox settings changed since you last approved them:",
         file=sys.stderr,
     )
-    for name in current:
-        if current[name] != approved[name]:
-            diff = difflib.unified_diff(
-                (approved[name] or "").splitlines(),
-                (current[name] or "").splitlines(),
-                f"{_label(config, name)} (approved)",
-                f"{_label(config, name)} (now)",
-                lineterm="",
-            )
-            sys.stderr.writelines(f"{shown(line)}\n" for line in diff)
-            sys.stderr.write("\n")
-    _show_changes(changes)
-    confirm(interactive)
+    confirm_each(interactive, [*found, *_remotes_change(changes)])
     approve(config, pins=False)
 
 
@@ -154,7 +156,7 @@ def confirm(interactive: bool | None, question: str | None = None) -> None:
     if interactive is None:
         interactive = sys.stdin.isatty()
     if not interactive:
-        raise ConfigError("not started; review the settings, then run `agbox approve`")
+        raise ConfigError(NOT_REVIEWED)
     question = question or "start with these settings?"
     try:
         answer = input(f"agbox: {question} [y/N] ").strip().lower()
@@ -162,7 +164,24 @@ def confirm(interactive: bool | None, question: str | None = None) -> None:
         print(file=sys.stderr)
         answer = ""
     if answer not in ("y", "yes"):
-        raise ConfigError("not started; the settings were not approved")
+        raise ConfigError(NOT_APPROVED)
+
+
+def confirm_each(
+    interactive: bool | None,
+    changes: list[review.Change],
+    then: str = "start with these settings",
+) -> None:
+    """`confirm`, for changes you go through one at a time."""
+    from . import review
+
+    if interactive is None:
+        interactive = sys.stdin.isatty()
+    if not interactive:
+        review.show(changes)
+        raise ConfigError(NOT_REVIEWED)
+    if not review.agreed(changes, then):
+        raise ConfigError(NOT_APPROVED)
 
 
 def approve(
@@ -391,6 +410,22 @@ def _where(url: str) -> str:
 
 def _host(where: str) -> str:
     return where.partition("/")[0]
+
+
+def _remotes_change(changes: list[str]) -> list[review.Change]:
+    """`pin_changes`' lines as one change to go through; none for none."""
+    from . import review
+
+    if not changes:
+        return []
+    return [
+        review.Change(
+            "Remotes that get a git credential changed",
+            "git.access, and the folder's git remotes",
+            tuple((review.NEW, line) for line in changes),
+            careful=("the agent can fetch from and push to them with it",),
+        )
+    ]
 
 
 def _show_changes(changes: list[str]) -> None:

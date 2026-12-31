@@ -82,6 +82,8 @@ class ScriptedUI:
 
     An answer of None takes the default; a callable gets the options."""
 
+    color = False
+
     def __init__(self, *answers: Any) -> None:
         self.answers = list(answers)
         self.asked: list[tuple[str, Any]] = []

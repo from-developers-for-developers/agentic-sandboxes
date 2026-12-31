@@ -350,8 +350,9 @@ def _option(change: copied.Change) -> str:
 
 
 def _show_difference(changes: copied.Changes, change: copied.Change) -> None:
+    color = tui.Terminal().color
     for line in copied.difference(changes, change):
-        print(f"   {approval.shown(line)}")
+        print(f"   {tui.diff_line(approval.shown(line), color)}")
     print(flush=True)
 
 

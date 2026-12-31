@@ -19,6 +19,7 @@ from agentic_sandboxes import (
     onepassword,
     outbound,
     proposal,
+    review,
     tui,
     wizard,
 )
@@ -75,7 +76,7 @@ def stored() -> Iterator[dict[str, str]]:
         mock.patch.object(credentials, "store", found.__setitem__),
         mock.patch.object(credentials, "load", found.get),
         mock.patch.object(onepassword, "available", return_value=False),
-        mock.patch.object(proposals.termios, "tcflush"),
+        mock.patch.object(review.termios, "tcflush"),
         mock.patch.object(proposals.sys, "stdin") as stdin,
     ):
         stdin.isatty.return_value = True
@@ -235,7 +236,7 @@ mcp:
 git_tokens: [{name: origin, why: you want pushes}]
 api_tokens: [{name: api.github.com, why: pull requests, methods: [GET, POST]}]
 """
-    commands = session(left, text, says=("y",), tokens=("a", "b", "c"))
+    commands = session(left, text, says=("y",) * 11, tokens=("a", "b", "c"))
     config = cfg.load(left.root)
     assert config.install == ["make deps"]
     assert config.hidden == [*left.hidden, "config/prod.yml"]
@@ -263,7 +264,7 @@ api_tokens: [{name: api.github.com, why: pull requests, methods: [GET, POST]}]
 def test_what_gets_no_token_is_left_out(
     left: cfg.Config, stored: dict[str, str]
 ) -> None:
-    session(left, GIT + MINE, says=("y",), tokens=("",))
+    session(left, GIT + MINE, says=("y",) * 2, tokens=("",))
     config = cfg.load(left.root)
     assert config.git_access == {} and config.auth == {}
     assert config.local_env == {"MINE": "1"}
@@ -299,7 +300,7 @@ def test_a_start_that_fails_puts_both_files_back(
     left: cfg.Config, stored: dict[str, str]
 ) -> None:
     both = MINE + "install: [{command: x, why: y}]\n" + GIT
-    session(left, both, says=("y",), tokens=("a",), breaks=True)
+    session(left, both, says=("y",) * 3, tokens=("a",), breaks=True)
     config = cfg.load(left.root)
     assert config.texts == left.texts
     assert not (left.root / cfg.OVERRIDE_NAME).exists()

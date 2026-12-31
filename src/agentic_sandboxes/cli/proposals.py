@@ -3,12 +3,10 @@
 
 from __future__ import annotations
 
-import contextlib
 import getpass
 import sys
-import termios
 
-from .. import approval, auth, credentials, gitrepos, proposal, setupproposal
+from .. import approval, auth, credentials, gitrepos, proposal, review, setupproposal
 from .. import config as cfg
 from ..errors import AgboxError
 
@@ -16,11 +14,11 @@ from ..errors import AgboxError
 def offer(
     config: cfg.Config, wide: bool = False, refused: list[str] | None = None
 ) -> proposal.Applied | None:
-    """Show the agent's proposal, if it left one, and apply it if you agree;
-    what was applied, or None. One that can't be applied is said so and
-    dropped, its problem added to `refused`; without a terminal, it waits for
-    a start in one. wide: the agent sets the sandbox up (agentsetup.py), and
-    may propose more."""
+    """Show the agent's proposal, if it left one, a change at a time, and apply
+    it if you agree to each; what was applied, or None. One that can't be
+    applied is said so and dropped, its problem added to `refused`; without a
+    terminal, it waits for a start in one. wide: the agent sets the sandbox up
+    (agentsetup.py), and may propose more."""
     try:
         found = proposal.read(config, wide)
         after = proposal.preview(config, found) if wide and found else None
@@ -39,9 +37,11 @@ def offer(
     if not sys.stdin.isatty():
         _say("the agent left a proposal; start agbox in a terminal to review it")
         return None
-    _say("the agent proposes these changes to its sandbox:")
-    sys.stderr.writelines(f"  {line}\n" for line in proposal.describe(config, found))
-    if not _yes("apply them and rebuild the sandbox?"):
+    changes = proposal.changes(config, found)
+    many = f"{len(changes)} changes" if len(changes) > 1 else "a change"
+    _say(f"the agent proposes {many} to its sandbox")
+    then = "apply all of them" if len(changes) > 1 else "apply it"
+    if not review.agreed(changes, f"{then} and rebuild the sandbox"):
         proposal.clear(config)
         _say("nothing changed; the proposal is dropped")
         return None
@@ -134,17 +134,3 @@ def _say(text: str) -> None:
 def _shown(error: Exception) -> str:
     """An error that quotes what the agent wrote, safe for the terminal."""
     return "\n".join(approval.shown(line) for line in str(error).split("\n"))
-
-
-def _yes(question: str) -> bool:
-    # Only what is typed after the question answers it: the agent's session
-    # just ended on this terminal, and what it printed last can have the
-    # terminal type a reply (or you typed ahead).
-    with contextlib.suppress(termios.error, OSError, ValueError):
-        termios.tcflush(sys.stdin.fileno(), termios.TCIFLUSH)
-    try:
-        answer = input(f"agbox: {question} [y/N] ").strip().lower()
-    except EOFError:  # Ctrl-D: no
-        print(file=sys.stderr)
-        answer = ""
-    return answer in ("y", "yes")

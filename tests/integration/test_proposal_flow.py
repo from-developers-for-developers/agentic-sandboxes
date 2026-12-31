@@ -10,7 +10,7 @@ from unittest import mock
 
 import pytest
 
-from agentic_sandboxes import approval, proposal, selfanalysis
+from agentic_sandboxes import approval, outbound, proposal, review, selfanalysis
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import proposals, sandbox
@@ -34,7 +34,7 @@ def terminal() -> Iterator[mock.MagicMock]:
     """A terminal; yields the stand-in for flushing what was typed ahead."""
     with (
         mock.patch.object(proposals.sys, "stdin") as stdin,
-        mock.patch.object(proposals.termios, "tcflush") as flush,
+        mock.patch.object(review.termios, "tcflush") as flush,
     ):
         stdin.isatty.return_value = True
         yield flush
@@ -107,6 +107,32 @@ def test_a_no_changes_nothing_and_ends_the_run(root: Path, terminal: None) -> No
     assert (root / cfg.CONFIG_NAME).read_text() == before
     assert len(sessions.commands) == 1
     assert not proposal.pending(cfg.load(root))
+
+
+def test_a_no_after_a_yes_applies_nothing(
+    root: Path, terminal: mock.MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    before = (root / cfg.CONFIG_NAME).read_text()
+    domains = "domains: [{name: crates.io, why: cargo}, {name: docs.rs, why: docs}]\n"
+    start(root, Sessions(INSTALL + domains), ["y", "", "n"])  # Enter asks again
+    assert terminal.call_count == 2  # nothing typed ahead answers either
+    err = capsys.readouterr().err
+    assert "2 of 3" in err and "stopped at 2 of 3" in err and "docs.rs" not in err
+    config = cfg.load(root)
+    assert (root / cfg.CONFIG_NAME).read_text() == before
+    assert not outbound.reaches(config, "crates.io")
+    assert not proposal.pending(config)
+
+
+def test_the_hosts_agreed_to_go_on_the_list_not_in_the_folder(
+    root: Path, terminal: None
+) -> None:
+    before = (root / cfg.CONFIG_NAME).read_text()
+    domains = "domains: [{name: crates.io, why: cargo}, {name: docs.rs, why: docs}]\n"
+    start(root, Sessions(domains, None), ["y", "y"])
+    config = cfg.load(root)
+    assert outbound.reaches(config, "crates.io") and outbound.reaches(config, "docs.rs")
+    assert (root / cfg.CONFIG_NAME).read_text() == before
 
 
 def test_a_proposal_asking_for_more_is_dropped_unasked(

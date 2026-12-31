@@ -67,8 +67,8 @@ def test_a_change_shows_a_diff(root: Path, capsys: pytest.CaptureFixture[str]) -
     with pytest.raises(cfg.ConfigError):
         buildguard.check(config, store, interactive=False)
     err = capsys.readouterr().err
-    assert "+RUN curl x\n" in err
-    assert "(approved)" in err
+    assert "    + RUN curl x\n" in err
+    assert "1 of 1" in err
 
 
 def test_nothing_to_approve_without_a_built_image(root: Path) -> None:
@@ -202,7 +202,7 @@ def test_escape_sequences_in_a_dockerfile_are_shown_not_run(
         buildguard.check(config, store, interactive=False)
     err = capsys.readouterr().err
     assert "\x1b" not in err and "‮" not in err
-    assert "+RUN curl x\\x1b[1A\\x1b[2K\\u202e\n" in err
+    assert "+ RUN curl x\\x1b[1A\\x1b[2K\\u202e\n" in err
 
 
 def test_a_dockerfile_through_a_link_in_the_folder_is_refused(

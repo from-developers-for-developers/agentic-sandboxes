@@ -109,18 +109,16 @@ def test_each_host_has_a_token_of_its_own(config: cfg.Config) -> None:
     assert len(read(config, text).domains) == 2
 
 
-def test_what_lets_something_in_or_out_is_shown_apart(config: cfg.Config) -> None:
+def test_what_lets_something_in_or_out_is_shown_last(config: cfg.Config) -> None:
     text = """
 git_tokens: [{name: origin, why: "push\\e[2J"}]
 hidden: [{name: x.txt, why: w}]
 copy: [{name: ignored.txt, why: w}]
 """
-    lines = proposal.describe(config, read(config, text))
-    apart = next(i for i, line in enumerate(lines) if "look at these" in line)
-    assert any("x.txt" in line for line in lines[:apart])
-    risky = "\n".join(lines[apart:])
-    assert "github.com/me/app" in risky and "ignored.txt" in risky
-    assert "\x1b" not in risky
+    hides, copied, remote = proposal.changes(config, read(config, text))
+    assert hides.body == (("+", "x.txt"),) and not hides.careful
+    assert "github.com/me/app" in remote.careful[0]
+    assert copied.body == (("+", "ignored.txt"),) and copied.careful
 
 
 def test_what_is_set_is_left_out_and_a_change_names_the_old(
@@ -131,8 +129,8 @@ def test_what_is_set_is_left_out_and_a_change_names_the_old(
     now = cfg.load(config.root)
     assert now.env == {"A": "1"} and now.hidden == config.hidden
     assert read(now, text).empty
-    changed = proposal.describe(now, read(now, text.replace("'1'", "'2'")))
-    assert any("instead of: 1" in line for line in changed)
+    (change,) = proposal.changes(now, read(now, text.replace("'1'", "'2'")))
+    assert change.body == (("-", "A=1"), ("+", "A=2"))
 
 
 def test_comments_in_agbox_yaml_stay(config: cfg.Config) -> None:

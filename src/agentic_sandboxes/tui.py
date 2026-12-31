@@ -60,6 +60,9 @@ class Terminal:
     def warn(self, text: str) -> str:
         return self._c("33", text)
 
+    def bad(self, text: str) -> str:
+        return self._c("31", text)
+
     def write(self, text: str = "") -> None:
         self.out.write(text + "\n")
         self.out.flush()
@@ -214,12 +217,22 @@ class Terminal:
                 return answer.startswith("y")
 
 
+def columns() -> int:
+    """The terminal's width."""
+    found = shutil.get_terminal_size((DEFAULT_COLUMNS, 24)).columns
+    return found if found >= MIN_COLUMNS else DEFAULT_COLUMNS  # some report 0
+
+
+def diff_line(line: str, color: bool) -> str:
+    """A unified diff's line, coloured by what it says."""
+    codes = {"+": "32", "-": "31", "@": "36"}
+    code = "1" if line.startswith(("+++ ", "--- ")) else codes.get(line[:1])
+    return f"\x1b[{code}m{line}\x1b[0m" if color and code else line
+
+
 def _fit(text: str, indent: int) -> str:
     """Cut to one terminal line: the redraw counts lines, so none may wrap."""
-    columns = shutil.get_terminal_size((DEFAULT_COLUMNS, 24)).columns
-    if columns < MIN_COLUMNS:  # some terminals report 0
-        columns = DEFAULT_COLUMNS
-    width = columns - indent - 1
+    width = columns() - indent - 1
     return text if len(text) <= width else text[: max(width - 1, 1)] + "…"
 
 
