@@ -83,7 +83,7 @@ changelog and in [limitations.md](limitations.md):
   and which hosts need a token: never a token, an `auth` name (agbox names each
   after its host), `host_values`, `host_ports`, `mounts`, open outbound or less
   hidden. That run starts with no token but the agent's, no MCP server
-  (the project's own `.mcp.json` neither), no `host_values`, `host_ports` or
+  (the project's own, `.mcp.json` or `.codex/config.toml`, neither), no `host_values`, `host_ports` or
   mount, and strict outbound, after the user was told what the agent reads. The one request the agent can make of the
   agbox waiting for its session is `agbox-fetch`'s, through a socket of that
   session's own: a fetch as `agbox pull` makes it, with no arguments, and

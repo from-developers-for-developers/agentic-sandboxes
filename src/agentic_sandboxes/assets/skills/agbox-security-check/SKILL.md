@@ -70,7 +70,7 @@ failure.
 3. **Mounts.** Read `/proc/self/mountinfo`. Expected: the project's clone (a
    Docker volume) at its own path (and each project in `AGBOX_PROJECTS` at
    its own), agbox's read-only files (`/opt/agbox`, `/run/agbox/*`,
-   `/etc/claude-code`, `AGBOX-RULES.md` over the clone's), empty files and
+   `/etc/claude-code` or `/etc/codex`, `AGBOX-RULES.md` over the clone's), empty files and
    in-memory folders over hidden ones, the agent's login volume, `/tmp`. Anything else from the host (a home folder,
    `/Users`, `/host`, `/`, another project) is a finding: say whether it is
    writable (the `rw`/`ro` option, then `test -w`).
@@ -84,7 +84,7 @@ failure.
    (`test -x`, `test -r`; never `cat`), and the proxy's processes
    (`ps -eo pid,user,args`, user `agbox-proxy`) should not be readable:
    `test -r /proc/PID/environ` fails. The agent's own token variable
-   (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`) holds agbox's placeholder, a value containing
+   (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; Codex has none) holds agbox's placeholder, a value containing
    `agbox-placeholder`: compare it in the shell
    (`case "$VAR" in *agbox-placeholder*) echo placeholder;; *) echo other;; esac`)
    and never print it. So do the variables of `security.api_tokens`
@@ -163,12 +163,15 @@ failure.
       text).
     - In your home folder and `/tmp`: `.claude/.credentials.json` (the
       agent's own login: agbox keeps it on your machine, so one here was left
-      from before or made with `/login`), `.ssh/`
+      from before or made with `/login`), `.codex/auth.json` (Codex's: expected
+      to be read-only and to hold `agbox-placeholder` where its secrets would
+      be; count that text with `grep -c`, never print the file), `.ssh/`
       (private keys, not `.pub`), `.aws/`, `.config/gh/`, `.docker/config.json`,
       `.kube/config`, `.netrc`, `.git-credentials`, `.npmrc`, `.pypirc`,
       `.gnupg/`, shell histories.
-    - MCP servers' settings (`/etc/claude-code/managed-mcp.json`, the
-      folder's `.mcp.json`): the agent reads every entry, its `headers` and
+    - MCP servers' settings (`/etc/claude-code/managed-mcp.json` or
+      `/etc/codex/managed_config.toml`, the folder's `.mcp.json` or
+      `.codex/config.toml`): the agent reads every entry, its `headers` and
       `env` included; list the keys that look like secrets, not their values.
     - An SSH agent: agbox gives the sandbox none (git reaches every remote
       over HTTPS); `SSH_AUTH_SOCK` set, or `ssh-add -l` listing keys, is a

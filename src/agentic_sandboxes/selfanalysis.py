@@ -18,6 +18,7 @@ from typing import Any
 
 import yaml
 
+from .agents import Agent
 from .config import (
     CONFIG_NAME,
     MOVED,
@@ -117,6 +118,6 @@ def _line(text: str, limit: int = 4 * SHOWN) -> str:
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
-def prompt(why: str, skill: str = SKILL) -> str:
+def prompt(agent: Agent, why: str, skill: str = SKILL) -> str:
     """The agent's first message: the skill, with why it runs."""
-    return f"/{skill} {why}"
+    return f"{agent.skill_sign}{skill} {why}"

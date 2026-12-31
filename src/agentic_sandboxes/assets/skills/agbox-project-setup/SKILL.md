@@ -47,7 +47,7 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
 
 1. **Read** the manifests and version pins, Dockerfiles, compose files, CI
    workflows, `Makefile` and `scripts/`, the README's development section,
-   `CLAUDE.md`/`AGENTS.md`, `.mcp.json`, `git remote -v`. List the runtimes,
+   `CLAUDE.md`/`AGENTS.md`, `.mcp.json`, `.codex/config.toml`, `git remote -v`. List the runtimes,
    package managers, tools and services the usual work uses.
 2. **Compare** with what is here: `<tool> --version`, `/etc/os-release`,
    `uname -m`, the services by name, the domains listed. Look for the hosts
@@ -97,7 +97,7 @@ env:         # agent.env: a variable, never a secret
   - name: APP_ENV
     value: testing
     why: phpunit.xml expects it
-mcp:         # agent.mcp: a server, as in .mcp.json
+mcp:         # agent.mcp: a server, as in .mcp.json (for Codex too)
   - name: docs
     server: {command: npx, args: [-y, "@example/docs-mcp"]}
     why: the user uses it to look up the API
@@ -116,9 +116,9 @@ api_tokens:  # a host whose HTTPS API a tool calls with a token
 ```
 
 - Ask for a token only where the user said they want it.
-- The project's `.mcp.json` starts no server in this setup. Once `mcp` names
-  one, its list is all the agent gets here: name those of `.mcp.json` the user
-  wants too.
+- The project's own MCP servers (`.mcp.json`, `.codex/config.toml`) don't
+  start in this setup. Once `mcp` names one, its list is all the agent gets
+  here: name those of the project the user wants too.
 - A stand-in that doesn't exist yet can't be proposed: say what it should
   hold, so the user can commit it and set `security.replace` themselves.
 - Still refused: `host_values`, `mounts`, `host_ports`, `outbound: open`,

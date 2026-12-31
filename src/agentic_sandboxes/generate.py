@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -59,7 +60,7 @@ from .rules import RULES_NAME
 
 HOME = "/home/agent"
 # Bumped when the image and the generated compose file must change together.
-IMAGE_FORMAT = "15"
+IMAGE_FORMAT = "16"
 # The image's label with the version of the agent in it.
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
@@ -93,6 +94,23 @@ SKILLS = {
         "agbox-security-check",
     )
 }
+# In a skill's text, how to run another; and in its header, that only the user
+# starts it, which Codex reads from a file of its own beside it.
+_SKILL_CALL = re.compile(r"(?<=`)/(?=agbox-)")
+_USER_ONLY = "\ndisable-model-invocation: true\n"
+_CODEX_USER_ONLY = "policy:\n  allow_implicit_invocation: false\n"
+# The sandbox's variables an MCP server started in it needs, for an agent that
+# doesn't pass its own on (Agent.mcp_settings), beside config.tool_environment.
+MCP_VARIABLES = (
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "GH_REPO",
+    "AGBOX",
+)
 PROXY_PORT = 3128
 # The proxy's port for the agent's API calls (sandbox_proxy.CREDENTIAL_LISTEN),
 # and where the agent's token is mounted: in a folder the entrypoint closes to
@@ -256,9 +274,10 @@ def write_all(
     _write(state / "project_setup.py", PROJECT_SETUP_PY)
     _write(state / "ssh_session.py", SSH_SESSION_PY)
     _write(state / "workspace.sh", WORKSPACE_SH)
-    for name, text in SKILLS.items():
-        (state / "skills" / name).mkdir(parents=True, exist_ok=True)
-        _write(state / "skills" / name / "SKILL.md", text)
+    for file, text in skill_files(agent).items():
+        path = skills_folder(config, agent) / file
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write(path, text)
     proposals = proposal.folder(config)
     if proposals.is_symlink():
         raise ConfigError(f"{proposals} is a symbolic link; remove it and start again")
@@ -584,6 +603,25 @@ def standin_file(config: Config, agent: Agent) -> Path:
     return config.state_dir / "standin" / agent.name
 
 
+def skills_folder(config: Config, agent: Agent) -> Path:
+    return config.state_dir / "skills" / agent.name
+
+
+def skill_files(agent: Agent) -> dict[str, str]:
+    """agbox's skills for the agent: path in its skills folder -> text."""
+    found = {}
+    for name, text in SKILLS.items():
+        call = agent.skill_sign + name
+        if agent.skill_sign != "/":  # it doesn't fill in Claude's $ARGUMENTS
+            text = text.replace(
+                "$ARGUMENTS", f"what follows `{call}` in the message that started it"
+            )
+        found[f"{name}/SKILL.md"] = _SKILL_CALL.sub(lambda _: agent.skill_sign, text)
+        if _USER_ONLY in text:
+            found[f"{name}/agents/openai.yaml"] = _CODEX_USER_ONLY
+    return found
+
+
 def managed_files(
     config: Config, agent: Agent, kind: CredentialKind | None = None
 ) -> tuple[Path, str, dict[str, str]] | None:
@@ -596,30 +634,30 @@ def managed_files(
     files: dict[str, str] = {}
     folders: set[str] = set()
     settings = agent_settings(config, agent, kind)
-    if agent.managed_settings and settings:
-        path = PurePosixPath(agent.managed_settings)
-        files[path.name] = (
-            tomltext.dumps(settings)
-            if path.suffix == ".toml"
-            else json.dumps(settings, indent=2, sort_keys=True) + "\n"
-        )
-        folders.add(str(path.parent))
-    servers = config.mcp_servers(agent.name)
-    if agent.managed_mcp and servers is not None:
-        path = PurePosixPath(agent.managed_mcp)
+    documents: dict[str, dict] = {}
+    entries = config.mcp_servers(agent.name)
+    if agent.managed_mcp and entries is not None:
         logged = mcplog.servers(config, agent.name)
+        servers = {
+            name: mcp_proxied(entry, name if name in logged else None)
+            for name, entry in entries.items()
+        }
+        documents[agent.managed_mcp] = agent.mcp_file(servers)
+        if agent.mcp_settings:
+            passed = tuple(dict.fromkeys([*MCP_VARIABLES, *config.tool_environment]))
+            # In place of any that agent.settings lists: these are the only ones.
+            settings = {
+                **settings,
+                **agent.mcp_settings(servers, config.environment, passed),
+            }
+    if agent.managed_settings and settings:
+        documents[agent.managed_settings] = settings
+    for file, document in documents.items():
+        path = PurePosixPath(file)
         files[path.name] = (
-            json.dumps(
-                {
-                    "mcpServers": {
-                        name: mcp_proxied(entry, name if name in logged else None)
-                        for name, entry in servers.items()
-                    }
-                },
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n"
+            tomltext.dumps(document)
+            if path.suffix == ".toml"
+            else json.dumps(document, indent=2, sort_keys=True) + "\n"
         )
         folders.add(str(path.parent))
     if not files:
@@ -752,7 +790,7 @@ def compose_yaml(
         volumes.append(
             {
                 "type": "bind",
-                "source": str(config.state_dir / "skills"),
+                "source": str(skills_folder(config, agent)),
                 "target": SKILLS_TARGET,
                 "read_only": True,
             }

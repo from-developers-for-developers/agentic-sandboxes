@@ -4,8 +4,8 @@
 sandbox that works in its own clone of one git repository and sees nothing
 else of your machine. Only its commits come out, when you fetch them. It
 fits next to an existing Docker Compose setup. Today it
-supports **Claude Code** and, newly, **Codex** (without MCP servers or SSH apps
-yet); it is built so other agents can follow.
+supports **Claude Code** and, newly, **Codex** (without SSH apps yet); it is
+built so other agents can follow.
 
 What it protects:
 
@@ -102,7 +102,8 @@ that set the project up for everyone (`sandbox.setup`). When you type
 applies them, rebuilds and lets the agent check the result only if you agree
 to every one. The hosts it suggests (registries, documentation, APIs) are among
 them.
-Later, `/agbox-setup` in the agent does the same for whatever is missing.
+Later, `/agbox-setup` in the agent does the same for whatever is missing
+(Codex calls skills with `$`: `$agbox-setup`).
 `/agbox-security-check` has the agent check from the inside that the sandbox
 holds, and list the secrets still readable in it (by place, never value).
 

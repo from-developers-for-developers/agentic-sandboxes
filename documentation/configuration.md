@@ -100,8 +100,8 @@ says what the agent will be able to read, and asks:
 - the files that look like secrets, which are empty (but not in git's history).
 
 On a yes the agent starts. The agent's own token stays on your machine; it
-has no git token, no tool's token and no MCP server (nor the project's own
-`.mcp.json`). It explores the project,
+has no git token, no tool's token and no MCP server (nor the project's own,
+in `.mcp.json` or `.codex/config.toml`). It explores the project,
 tries the build and the tests, asks you in the chat what it can't work out,
 and writes one proposal. When you type `/exit`, agbox shows it, as
 [below](#the-agent-checks-its-own-sandbox), with what lets something in or out
@@ -538,7 +538,11 @@ through the proxy unopened.
 `/etc/codex/managed_config.toml`. agbox sets there that Codex's own command
 sandbox is off (agbox is the sandbox), and its telemetry, update check, apps
 and plugins too. `agent.env` reaches the commands Codex runs
-(`shell_environment_policy.set`), not Codex itself.
+(`shell_environment_policy.set`) and the MCP servers `agent.mcp` starts, not
+Codex itself.
+
+Its [MCP servers](#mcp-servers) are listed as Claude's are. Codex calls skills
+with `$`, not `/`: where this page says `/agbox-setup`, type `$agbox-setup`.
 
 ## The agent's own settings
 
@@ -561,13 +565,15 @@ agent:
 
 ## MCP servers
 
-`agent.mcp` gives an agent its MCP servers, each under a name, in the agent's
-own format (for Claude, the entries of a `.mcp.json`: `command`, `args`,
+`agent.mcp` gives an agent its MCP servers, each under a name, as the entries
+of a `.mcp.json`, whichever the agent (`command`, `args`,
 `env` and optionally `type: stdio` for a server started in the sandbox;
-`type` (`http` or `sse`), `url`, `headers`, `headersHelper` for a remote
+`type` (`http`, or `sse` for Claude alone), `url`, `headers`, `headersHelper` for a remote
 one). A server's name is letters, digits, `-` and `_`. Any other key is refused, as is a value that isn't text: quote a
 number or a date in `env` or `headers`. agbox writes them as the agent's managed MCP servers (for
-Claude: `/etc/claude-code/managed-mcp.json`), outside the folder at each
+Claude: `/etc/claude-code/managed-mcp.json`; for Codex, in its own format:
+`/etc/codex/managed_config.toml`, and the list of those it may start in
+`requirements.toml` there), outside the folder at each
 start and mounted read-only beside the managed settings.
 
 ```yaml
@@ -576,6 +582,8 @@ agent:
     claude:
       docs: {type: http, url: "https://docs.example.com/mcp"}
       browser: {command: npx, args: ["@playwright/mcp@latest"]}
+    codex:
+      docs: {type: http, url: "https://docs.example.com/mcp"}
 ```
 
 Once an agent is listed under `agent.mcp`, these are its only servers: Claude
@@ -585,6 +593,15 @@ leaves it with none; a bare `claude:` is refused, so that a list whose
 entries are all commented out doesn't do that unnoticed. Without `agent.mcp`, nothing changes: a committed
 `.mcp.json` works as before, and the agent can edit it like any file in the
 folder.
+
+It is the same for Codex, with the folder's `.codex/config.toml` and
+`codex mcp add`. Three things differ there. A server of `.codex/config.toml`
+with the same name as one of yours adds to it the keys yours leaves out, and
+Codex doesn't start when the two don't fit together (one a `command`, the
+other a `url`): give yours another name. Codex starts a `command` with few of
+its own variables: agbox passes on the proxy's, those of
+`security.api_tokens` and `agent.env`; give any other in the entry's `env`.
+And `${NAME}` in an entry is not filled in.
 
 `agbox.local.yaml` can list your own servers under the same key. They are
 matched by name: yours is added, or replaces the shared one of the same name,
@@ -779,8 +796,8 @@ name without a port, with `auth:` or not. Their calls go through the proxy's
 port (`http://127.0.0.1:3131/NAME/PATH`), which passes each server's own URL
 only. The others are not, and each start names them: a server started in the
 sandbox (`command:`), a `type: sse` one, and one of a compose service. Without
-`agent.mcp` for the agent, nothing is (a `.mcp.json` is the agent's to
-change).
+`agent.mcp` for the agent, nothing is (a `.mcp.json` or `.codex/config.toml`
+is the agent's to change).
 
 **Good to know**:
 

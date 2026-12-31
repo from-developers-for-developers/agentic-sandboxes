@@ -527,7 +527,9 @@ def run(
                 )
                 selfanalysis.record(config)
             skill = agentsetup.SKILL if setup else selfanalysis.SKILL
-            started = [*command, selfanalysis.prompt(why, skill)] if why else command
+            started = (
+                [*command, selfanalysis.prompt(agent, why, skill)] if why else command
+            )
             tokens.release_when(_new_container(config, agent))
             progress.note(
                 "starting the container: it sets up its firewall and proxy as "
@@ -544,7 +546,7 @@ def run(
                 tell = (
                     sandbox_project_setup.TELL_ADD
                     if why
-                    else sandbox_project_setup.TELL_NEW
+                    else sandbox_project_setup.TELL_NEW + selfanalysis.prompt(agent, "")
                 )
                 options += ["--env", f"{sandbox_project_setup.TELL}={tell}"]
             watcher = _watcher(config, agent)
@@ -608,9 +610,10 @@ def run(
                 if applied is None and not changed:
                     print(
                         "agbox: the sandbox keeps the settings `agbox init` wrote; "
-                        "`agbox` goes on with them, /agbox-setup in the agent "
-                        "proposes what is missing, and `agbox init` changes the "
-                        "rest (git remotes' tokens among it)",
+                        "`agbox` goes on with them, "
+                        f"{agent.skill_sign}agbox-setup in the agent proposes what "
+                        "is missing, and `agbox init` changes the rest (git "
+                        "remotes' tokens among it)",
                         file=sys.stderr,
                     )
             if applied is None:

@@ -94,7 +94,7 @@ def test_a_yes_applies_it_and_the_agent_verifies_it(
     assert "- make  # the build uses it" in (root / cfg.CONFIG_NAME).read_text()
     assert approval.approved_settings(config) == config.texts[cfg.CONFIG_NAME]
     first, second = sessions.commands
-    assert first[-1] == selfanalysis.prompt(selfanalysis.FIRST)
+    assert first[-1] == selfanalysis.prompt(CLAUDE, selfanalysis.FIRST)
     assert second[:-1] == RESUMED  # in the same conversation
     assert second[-1].startswith(VERIFIES)
     assert not proposal.pending(config)

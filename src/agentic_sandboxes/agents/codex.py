@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from __future__ import annotations
 
-from . import HEADER_BEARER, Agent, Credential, CredentialKind
+from typing import Any
+
+from . import HEADER_BEARER, Agent, Credential, CredentialKind, McpServers
 
 _REGISTRY = "https://registry.npmjs.org/@openai/codex"
 _FIELD = "python3 -I -c 'import json, sys; {}' /tmp/codex.json"
@@ -19,6 +21,48 @@ def _field(*keys: str) -> str:
     """The shell's `$(...)` of a value in the registry's answer."""
     path = "".join(f'["{key}"]' for key in keys)
     return f"$({_FIELD.format(f'print(json.load(open(sys.argv[1])){path})')})"
+
+
+def _mcp_settings(
+    servers: McpServers, environment: dict[str, str], passed: tuple[str, ...]
+) -> dict[str, Any]:
+    """agent.mcp's servers as config.toml's `mcp_servers`. `args`, `enabled`
+    are always said: a server of the same name in the folder's own
+    .codex/config.toml would fill in what is left out."""
+    found = {}
+    for name, entry in servers.items():
+        if "url" in entry:
+            server = {
+                "url": entry["url"],
+                "http_headers": entry.get("headers", {}),
+            }
+            if "headersHelper" in entry:
+                server["http_headers_helper"] = entry["headersHelper"]
+        else:
+            server = {
+                "command": entry["command"],
+                "args": entry.get("args", []),
+                "env": {**environment, **entry.get("env", {})},
+                # Codex starts a server with hardly any of its own variables:
+                # without these it wouldn't find the proxy.
+                "env_vars": list(passed),
+            }
+        found[name] = {**server, "enabled": True}
+    return {"mcp_servers": found}
+
+
+def _mcp_allowed(servers: McpServers) -> dict[str, Any]:
+    """requirements.toml's `mcp_servers`: Codex starts a server only when it is
+    listed there with the same command and arguments, or the same URL."""
+    allowed: dict[str, Any] = {}
+    for name, entry in servers.items():
+        if "url" in entry:
+            identity: dict[str, Any] = {"url": entry["url"]}
+        else:
+            args = [{"match": "exact", "value": arg} for arg in entry.get("args", [])]
+            identity = {"command": {"executable": entry["command"], "args": args}}
+        allowed[name] = {"identity": identity}
+    return {"mcp_servers": allowed}
 
 
 CODEX = Agent(
@@ -70,6 +114,12 @@ CODEX = Agent(
         # give them the login.
         "features": {"apps": False, "plugins": False},
     },
+    managed_mcp="/etc/codex/requirements.toml",
+    mcp_file=_mcp_allowed,
+    mcp_settings=_mcp_settings,
+    mcp_types=("http",),
+    skills_dir=".codex/skills",
+    skill_sign="$",
     # Not AGENTS.md, which many agents read.
     markers=[".codex"],
     # What strict outbound lists for it, beside the defaults.

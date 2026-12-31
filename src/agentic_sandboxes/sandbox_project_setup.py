@@ -48,12 +48,12 @@ LOCK = ".git/agbox-setup.lock"
 REPORT = "/tmp/agbox-setup.log"
 REPORT_BYTES = 64 * 1024
 # How the agent is told of a failure: TELL_ADD, in the message agbox already
-# starts it with (the last argument); TELL_NEW, in a message of its own; not
-# set: it isn't (a session with arguments of the user's, a shell).
+# starts it with (the last argument); TELL_NEW and how the message starts
+# (selfanalysis.prompt), in a message of its own; not set: it isn't (a session
+# with arguments of the user's, a shell).
 TELL = "AGBOX_SETUP_TELL"
 TELL_ADD = "add"
-TELL_NEW = "new"
-PROMPT = "/agbox-self-analysis "  # selfanalysis.prompt
+TELL_NEW = "new "
 SHOWN = 200
 # Seconds a command that ended may still have its output read: one it left
 # running in the background keeps the output open.
@@ -297,8 +297,8 @@ def failed(error: FailedError, argv: list[str], tell: str | None) -> list[str]:
     )
     if tell == TELL_ADD:
         return [*argv[:-1], argv[-1].rstrip(".") + ". Also: " + what]
-    if tell == TELL_NEW:
-        return [*argv, PROMPT + what]
+    if tell and tell.startswith(TELL_NEW):
+        return [*argv, tell[len(TELL_NEW) :] + what]
     return argv
 
 
