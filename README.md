@@ -127,7 +127,7 @@ unreviewed (see
 | `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). For Codex, add `codex`: it signs in to ChatGPT, or takes an OpenAI API key. |
 | `agbox auth set NAME` | Store a token of `auth` (for git, an MCP server, `gh`) on this machine; also asked for at the first start. |
 | `agbox auth 1password set` | Read `op://` tokens with a 1Password service account, which reads only its own vaults, instead of through the 1Password app. |
-| `agbox my` | Your personal sandbox, for no project, from any folder; files go through `~/.agbox/my/files`. Other commands work there too: `agbox my resume`. |
+| `agbox my` | Your personal sandbox, for no project, from any folder, with Claude Code or Codex; files go through `~/.agbox/my/files`. Other commands work there too: `agbox my resume`. |
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history), approvals and logs. |
