@@ -53,8 +53,9 @@ what the sandbox says it cannot. For example:
   for what limitations.md says of it);
 - with `security.mcp_log`, reading or changing the log from inside, or using
   a token of `auth` on an MCP server without the call being logged;
-- reading the agent's token or API key, or having the proxy send it
-  anywhere but the agent's API paths.
+- reading the agent's token, API key or ChatGPT login, or having the proxy
+  send it anywhere but the agent's API paths; getting what renews a ChatGPT
+  login into the sandbox at all.
 
 What [documentation/limitations.md](documentation/limitations.md) lists as not
 protected (data leaving through an allowed domain, DNS with `security.outbound: open`, a reachable container
@@ -121,7 +122,7 @@ adds it to the git requests of the repositories `git.access` gives it, and
 nothing else.
 
 **Command-line tools' tokens, when you ask for them.** For the hosts
-`security.api_tokens` lists, and no other, the proxy decrypts the sandbox's
+`security.api_tokens` lists, and no other (but Codex's API, below), the proxy decrypts the sandbox's
 HTTPS requests to add your token, and sends them on over HTTPS. The
 certificate authority this takes is made in the sandbox at each start, trusted
 there alone, limited to those hosts, and its key is deleted before the agent
@@ -142,6 +143,18 @@ is dropped. `agbox token setup` runs `claude setup-token` in a throwaway
 container of agbox's own image (the default base with Claude Code alone,
 never the folder's image or `sandbox.install`), with nothing of your machine
 mounted, and stores the token it prints without showing it.
+
+**Codex's login.** `agbox token setup codex` runs `codex login --device-auth`
+in such a container, takes the login file from it without showing it, and
+removes the container. The login is agbox's own, beside your Codex's, and is
+kept where the agent's token is. Only your machine renews it, one agbox at a
+time: the sandbox's proxy gets the access token and the account's id, and the
+part that renews it stays on your machine. Codex gets a read-only login file
+with made-up tokens (your account's id, user id and plan in it are real).
+It takes no other address than its API's, so the proxy decrypts the sandbox's HTTPS connections to that one host
+(`chatgpt.com`, or `api.openai.com` with an API key), with a certificate
+authority as the one above. It adds the login to the exact calls agbox lists
+and refuses every other one there.
 
 **agbox runs Docker for you.** It builds images, creates networks, connects
 the services you list to the sandbox's network, and runs containers, all
@@ -164,8 +177,10 @@ harden it, share only your projects' folders, `~/.cache/agbox`,
 `~/.config/agbox/outbound` and the folders `sandbox.mounts` lists
 (see [documentation/limitations.md](documentation/limitations.md)).
 
-**agbox makes no network requests of its own.** The sandbox reaches what you
-allow it to; building the image fetches the agent's CLI and the packages your
+**agbox makes few network requests of its own.** It asks for the latest
+version of the agent's CLI, at most once a day (`agent.upgrade: false` turns
+it off once the image is built), and renews a ChatGPT login at `auth.openai.com`. The sandbox reaches
+what you allow it to; building the image fetches the agent's CLI and the packages your
 `install` commands name.
 
 **The MCP log, when you ask for it.** `security.mcp_log` has the proxy log

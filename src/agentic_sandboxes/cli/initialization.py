@@ -656,7 +656,11 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
         return
     later = f"Before starting: {credential.how_to_get}."
     setup = " ".join(credential.setup)
-    if credential.setup and shutil.which(credential.setup[0]):
+    if (
+        credential.setup
+        and not credential.setup_file
+        and shutil.which(credential.setup[0])
+    ):
         if ui.confirm(
             f"Run `{setup}` now for {agent.title}'s token? (it opens your browser)",
             True,
@@ -667,7 +671,7 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
     elif credential.setup and ui.confirm(
         f"Sign in now? `{setup}` runs in a throwaway container of agbox's own "
         f"image with {agent.title} alone (built first, a minute or two), and "
-        "agbox stores the token it prints",
+        "agbox stores the login it makes",
         True,
     ):
         try:

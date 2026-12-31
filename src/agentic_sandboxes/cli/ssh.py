@@ -33,6 +33,8 @@ def enable(config: cfg.Config, mode: str | None, interactive: bool) -> int:
             )
         mode = _ask_mode()
     agent = sandbox.agent_for(config, None)
+    for each in _agents(config):
+        sshconnect.check_agent(each)
     if mode == cfg.SSH_GATEWAY:
         if agent.credential is None:
             raise AgboxError(

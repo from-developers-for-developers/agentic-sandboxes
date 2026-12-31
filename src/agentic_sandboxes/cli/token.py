@@ -10,7 +10,8 @@ proxy to add; the agent never holds it. Git's credentials are `agbox auth`.
 
 The stored secret's start says its kind (agents.Credential.kinds): for
 Claude, a subscription token from `claude setup-token` or an Anthropic API
-key. One agbox doesn't recognise is refused.
+key; for Codex, a ChatGPT login of agbox's own or an OpenAI API key. One agbox
+doesn't recognise is refused.
 """
 
 from __future__ import annotations
@@ -18,20 +19,23 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import getpass
+import io
 import os
 import pty
 import re
+import secrets
 import select
 import shutil
 import struct
 import subprocess
 import sys
+import tarfile
 import termios
 import tty
 from pathlib import Path
 from typing import BinaryIO
 
-from .. import credentials, docker, generate
+from .. import chatgptlogin, credentials, docker, generate
 from ..agents import Agent, Credential, CredentialKind
 from ..errors import AgboxError
 from ..tokenswap import Rule, Swapper
@@ -168,6 +172,8 @@ def setup_in(
     credential = agent.credential
     if credential is None or not credential.setup:
         raise AgboxError(f"{agent.title} has no command that prints a token")
+    if credential.setup_file:
+        return _signed_in(agent, image, stdin, out)
     rules = [
         Rule(k.prefix.encode(), k.prefix.encode() + HIDDEN) for k in credential.kinds
     ]
@@ -182,8 +188,58 @@ def setup_in(
     return store(agent, token)
 
 
-def container_command(agent: Agent, image: str) -> list[str]:
-    """`docker run` of the agent's setup command: removed when it ends, as
+def _signed_in(
+    agent: Agent, image: str, stdin: int | None, out: BinaryIO
+) -> CredentialKind:
+    """For a setup command that leaves the login in a file: it is taken from
+    the container once the command ended, never printed, and the container
+    removed whatever happens."""
+    assert agent.credential is not None
+    name = f"agbox-token-setup-{secrets.token_hex(6)}"
+    command = " ".join(agent.credential.setup)
+    try:
+        _, code = _run_hidden(container_command(agent, image, name), stdin, out, [])
+        if code != 0:
+            raise AgboxError(
+                f"`{command}` ended with {code}; nothing was stored. If ChatGPT "
+                "refused the code, allow device code sign-in in its security "
+                "settings, then try again"
+            )
+        copied = subprocess.run(
+            [
+                "docker",
+                "cp",
+                f"{name}:{generate.HOME}/{agent.credential.setup_file}",
+                "-",
+            ],
+            capture_output=True,
+        )
+        if copied.returncode != 0:
+            raise AgboxError(f"`{command}` left no login; nothing was stored")
+        login = chatgptlogin.from_auth_file(_only_file(copied.stdout))
+    finally:
+        subprocess.run(
+            ["docker", "rm", "--force", "--volumes", name], capture_output=True
+        )
+    return store(agent, login.text())
+
+
+def _only_file(archive: bytes) -> str:
+    """The one regular file of what `docker cp` answers with."""
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            member = tar.next()
+            handle = tar.extractfile(member) if member and member.isreg() else None
+            if handle is not None:
+                return handle.read(OUTPUT_KEPT).decode("utf-8")
+    except (tarfile.TarError, UnicodeDecodeError):
+        pass
+    raise AgboxError("the sign-in left no login agbox can read; nothing was stored")
+
+
+def container_command(agent: Agent, image: str, name: str = "") -> list[str]:
+    """`docker run` of the agent's setup command: removed when it ends (with
+    `name`, by the caller, who takes a file from it first), as
     the image's unprivileged user with no capabilities, nothing of this
     machine mounted (no folder, no agbox state), past the image's entrypoint
     (no firewall or proxy: it reaches what Docker's default network does)."""
@@ -193,7 +249,7 @@ def container_command(agent: Agent, image: str) -> list[str]:
     return [
         "docker",
         "run",
-        "--rm",
+        *(["--name", name] if name else ["--rm"]),
         "-it",
         "--pull",
         "never",

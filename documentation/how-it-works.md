@@ -30,7 +30,7 @@ what happens at a start, and where state is kept.
 - **A placeholder for its login**, which its proxy swaps for the token or
   API key stored on your machine (`agbox token set`); its settings and
   history are kept in a Docker volume. Nothing from your own agent setup
-  (`~/.claude`) goes in.
+  (`~/.claude`, `~/.codex`) goes in.
 - **Your variables** (`agent.env`), in its managed settings: the agent and
   what it runs get them, the sandbox's set-up and proxy don't.
 - **Your git name and email**, so its commits are yours; optionally a
@@ -142,7 +142,7 @@ firewall lets nothing else out, so a tool that ignores the proxy fails rather
 than slips past it. The proxy logs where each of its connections went and how
 many bytes passed, on your machine, out of the agent's reach
 (`agbox egress-log`). HTTPS is not decrypted, but for the hosts of
-`security.api_tokens`: the proxy sees which domain a
+`security.api_tokens` and Codex's API: the proxy sees which domain a
 connection is for, not what is sent, and checks that the TLS handshake asks
 for that same domain, so a connection to an allowed server can't be turned to
 another site it hosts. git over SSH doesn't leave the sandbox: every SSH
@@ -166,6 +166,11 @@ start root makes a certificate authority limited to those hosts, signs one
 certificate with it, deletes its key, and adds it to what the sandbox trusts;
 the certificate's key is the proxy's alone. Each request is checked and sent
 on over HTTPS of the proxy's own, one per connection.
+Codex's login is added the same way, since Codex calls its API at its real
+address alone: only the calls agbox lists for it pass, and the rest of that
+host is refused. With `security.outbound: open`, a sandbox running Codex sends
+its other HTTPS connections through the proxy too, which passes them on
+unopened, but for those to your machine, which it refuses.
 With `security.mcp_log`, the calls of remote servers without a token go there
 too, all as `/NAME/PATH`, and only to each server's own URL. The proxy reads
 a copy of what passes, once it has passed, and appends to a log that root

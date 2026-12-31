@@ -68,6 +68,13 @@ def container_name(config: cfg.Config, agent: Agent) -> str:
     return f"{generate.project_name(config)}-ssh-{agent.name}"
 
 
+def check_agent(agent: Agent) -> None:
+    """Refuse an agent SSH apps can't use: the gateway has no placeholder to
+    put in place of the login an app sends for it."""
+    if agent.credential is not None and agent.credential.opened:
+        raise AgboxError(f"SSH apps can't use {agent.title}'s sandbox yet")
+
+
 def command(name: str) -> int:
     with _stdout_to_stderr(), _stdin_closed():
         # Docker's folder is on PATH (the ProxyCommand puts it there), but
@@ -83,6 +90,7 @@ def command(name: str) -> int:
         if config.ssh != mode:
             raise AgboxError(f"{name}: run `agbox enable ssh` in {root} again")
         agent = sandbox.agent_for(config, None)
+        check_agent(agent)  # it may have changed since `agbox enable ssh`
         if mode == cfg.SSH_GATEWAY:
             sshlibs.load()
         with _start_not_cut_short(), _output_kept(config):

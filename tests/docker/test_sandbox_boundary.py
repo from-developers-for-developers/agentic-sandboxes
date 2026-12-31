@@ -784,6 +784,7 @@ cp /opt/certificate.sh /usr/local/bin/agbox-certificate
 chmod 755 /usr/local/bin/agbox-certificate
 export AGBOX_TOOL_HOSTS="api.github.com b.example.com"
 take_tools
+make_certificate "$AGBOX_TOOL_HOSTS chatgpt.com"
 chown -R nobody /run/agbox-proxy
 ls /run/agbox-proxy/tools
 if setpriv --reuid="$1" --regid="$2" --clear-groups --inh-caps=-all \\
@@ -800,9 +801,12 @@ print("trusted:", len(found))'
 
 
 def test_the_tools_certificate_is_trusted_and_its_key_out_of_reach(image: str) -> None:
-    # take_tools as the entrypoint has it, with root's capabilities at a start.
+    # The functions as the entrypoint has them, with root's capabilities at a start.
     text = generate.ENTRYPOINT_SH
-    function = text[text.index("take_tools() {") :].partition("\n}\n")[0] + "\n}\n"
+    functions = "".join(
+        text[text.index(f"{name}() {{") :].partition("\n}\n")[0] + "\n}\n"
+        for name in ("take_tools", "make_certificate")
+    )
     folder = Path(tempfile.mkdtemp(prefix="agboxtest-", dir="/tmp"))
     try:
         (folder / "certificate.sh").write_text(generate.CERTIFICATE_SH)
@@ -833,7 +837,7 @@ def test_the_tools_certificate_is_trusted_and_its_key_out_of_reach(image: str) -
             "sh",
             "-ec",
             "mkdir -p /run/agbox-proxy; chmod 700 /run/agbox-proxy\n"
-            + function
+            + functions
             + TOOLS_CHECK,
             "tools",
             str(os.getuid()),

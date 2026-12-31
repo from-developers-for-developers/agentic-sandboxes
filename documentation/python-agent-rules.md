@@ -93,7 +93,12 @@ changelog and in [limitations.md](limitations.md):
   the agent's token, in the header of the kind the stored token is (told by
   its prefix on the host; none known: no start), to the agent's API host and
   paths alone, and drops every other credential header the agent sends
-  there. `agbox token setup` runs the agent's setup command in a throwaway
+  there. For an agent that takes no other address than its API's own (Codex),
+  the proxy ends its HTTPS connections to that one host, adds the login to the
+  exact calls listed for it and refuses every other call there; the agent gets
+  a login file without secrets, mounted read-only. A login that must be renewed
+  is renewed on the host alone, under a lock; the proxy gets its access token,
+  and neither it nor the sandbox ever the refresh token. `agbox token setup` runs the agent's setup command in a throwaway
   container of agbox's own image (the default base and the agent's CLI,
   never a folder's image or install steps) with nothing of the host mounted. The
   Claude app's `--app-login` still puts the app's own login in the session.
@@ -108,7 +113,8 @@ changelog and in [limitations.md](limitations.md):
   API's nor a remote MCP server's (whose calls would pass by the log). The
   sandbox trusts for it an authority made at the start, limited to those
   hosts, whose key is deleted once it has signed the proxy's one certificate,
-  before the agent runs. It needs `outbound: strict`, or there is no start. With
+  before the agent runs. `api_tokens` need `outbound: strict`, or there is no
+  start. With
   `security.mcp_log` its port passes the listed servers' own URLs alone, so
   no call with a token goes past the log. With `outbound: strict` every
   connection the proxy makes for the agent, on any of its ports (but DNS

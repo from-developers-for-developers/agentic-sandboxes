@@ -26,7 +26,10 @@ def test_detects_the_stack(tmp_path: Path) -> None:
 
 def test_detects_agents_by_their_folders(tmp_path: Path) -> None:
     touch(tmp_path, ".claude/settings.json", "{}")
-    assert detect.agents(tmp_path) == {"claude": [".claude"]}
+    touch(tmp_path, "AGENTS.md", "")  # read by many agents: no sign of Codex
+    assert detect.agents(tmp_path) == {"claude": [".claude"], "codex": []}
+    touch(tmp_path, ".codex/config.toml", "")
+    assert detect.agents(tmp_path) == {"claude": [".claude"], "codex": [".codex"]}
 
 
 def test_detects_secrets(tmp_path: Path) -> None:

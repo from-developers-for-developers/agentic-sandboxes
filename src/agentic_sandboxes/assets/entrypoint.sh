@@ -177,8 +177,7 @@ take_api_tokens() {
 }
 
 # security.api_tokens: the tokens for command-line tools' hosts, for the proxy
-# alone, and the certificate it shows for those hosts, made anew at each start
-# (agbox-certificate) and trusted in this sandbox only.
+# alone.
 take_tools() {
   if [ ! -s "@TOOLS_TARGET@" ]; then
     echo "agbox: the tokens for $AGBOX_TOOL_HOSTS did not reach the sandbox; not starting" >&2
@@ -188,14 +187,23 @@ take_tools() {
   chmod 700 /run/agbox-proxy/tools
   cp "@TOOLS_TARGET@" /run/agbox-proxy/tools/tools.json
   chmod 600 /run/agbox-proxy/tools/tools.json
+}
+
+# The hosts whose HTTPS connections end in the proxy (security.api_tokens', and
+# the agent's API when it takes no other address): the certificate it shows for
+# them, made anew at each start (agbox-certificate) and trusted in this sandbox
+# only.
+make_certificate() {
+  mkdir -p /run/agbox-proxy/tools
+  chmod 700 /run/agbox-proxy/tools
   mkdir -p "$(dirname @TOOL_CA_FILE@)"
   # shellcheck disable=SC2086 # host names, one a word
-  if ! { /usr/local/bin/agbox-certificate /run/agbox-proxy/tools $AGBOX_TOOL_HOSTS &&
+  if ! { /usr/local/bin/agbox-certificate /run/agbox-proxy/tools $1 &&
     cp /run/agbox-proxy/tools/ca.crt @TOOL_CA_FILE@ &&
     chmod 644 @TOOL_CA_FILE@ &&
     update-ca-certificates >/dev/null 2>&1 &&
     openssl verify -CAfile @CA_BUNDLE@ /run/agbox-proxy/tools/server.crt >/dev/null; }; then
-    echo "agbox: the certificate for security.api_tokens could not be set up; not starting" >&2
+    echo "agbox: the certificate for $1 could not be set up; not starting" >&2
     exit 1
   fi
 }
@@ -309,6 +317,13 @@ if [ "$(id -u)" = 0 ]; then
   fi
   if [ -n "${AGBOX_TOOL_HOSTS:-}" ]; then
     take_tools
+  fi
+  opened_hosts=${AGBOX_TOOL_HOSTS:-}
+  if [ -n "${AGBOX_CREDENTIAL_OPENED:-}" ]; then
+    opened_hosts="$opened_hosts ${AGBOX_CREDENTIAL_HOST:?}"
+  fi
+  if [ -n "$opened_hosts" ]; then
+    make_certificate "$opened_hosts"
   fi
   mcp_log=
   if [ -n "${AGBOX_MCP_LOG:-}" ]; then

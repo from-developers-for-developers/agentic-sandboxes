@@ -744,6 +744,23 @@ def look_in(container: str, folders: list[str]) -> str | None:
     return found.decode("utf-8", "replace") if code == 0 else None
 
 
+def give_login(container: str, login: str) -> bool:
+    """Hand the proxy of a running container the agent's renewed login, on
+    stdin and as the proxy's user, whose folder no one else there may enter."""
+    args = ["docker", "exec", "-i", "-u", "agbox-proxy", "-w", "/", container]
+    args += ["python3", "/usr/local/bin/agbox-proxy", "credential"]
+    progress.command(args)
+    try:
+        return (
+            subprocess.run(
+                args, input=login, text=True, capture_output=True, timeout=30
+            ).returncode
+            == 0
+        )
+    except subprocess.TimeoutExpired:
+        return False
+
+
 def volume_exists(name: str) -> bool:
     return _quiet(["docker", "volume", "inspect", name]).returncode == 0
 

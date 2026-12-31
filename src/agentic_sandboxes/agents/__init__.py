@@ -25,9 +25,15 @@ class CredentialKind:
 
     title: str  # e.g. "subscription token"
     prefix: str
-    variable: str
-    placeholder: str
     header: str  # HEADER_BEARER or HEADER_API_KEY
+    variable: str = ""
+    placeholder: str = ""
+    # When this kind's API isn't the credential's (api_host, paths).
+    api_host: str = ""
+    paths: tuple[str, ...] = ()
+    # A ChatGPT login (chatgptlogin.py), stored whole and renewed on this
+    # machine: the proxy gets its access token alone.
+    login: bool = False
 
 
 @dataclass(frozen=True)
@@ -36,10 +42,15 @@ class Credential:
     agent gets the stored kind's placeholder and the proxy's address in
     `base_url_variable`; the proxy sends what it gets on to `api_host` over
     HTTPS, for `paths` only, with the stored secret in that kind's header,
-    and drops every other credential header the agent sent."""
+    and drops every other credential header the agent sent.
+
+    With `opened`, for an agent that takes no other address than its API's
+    own: the proxy ends the agent's HTTPS connections to that host itself,
+    with a certificate only this sandbox trusts; `paths` are then the exact
+    calls that go through ("POST:/v1/responses"), and the agent gets a
+    login file without secrets, mounted over `stored_login`."""
 
     api_host: str
-    base_url_variable: str
     paths: tuple[str, ...]
     # The kinds accepted, the first the one the app gateway's placeholder is.
     kinds: tuple[CredentialKind, ...]
@@ -53,9 +64,24 @@ class Credential:
     # the first kind's placeholder on this machine (`agbox enable ssh
     # --gateway`).
     token_prefix: str = ""
+    base_url_variable: str = ""
+    opened: bool = False
     # The agent's command that signs in and prints a token of the first kind
     # (`agbox token setup` runs it in a throwaway container); empty: none.
     setup: tuple[str, ...] = ()
+    # Relative to /home/agent: the file `setup` leaves the login in, when it
+    # prints none (chatgptlogin.py reads it).
+    setup_file: str = ""
+
+    def host_of(self, kind: CredentialKind | None) -> str:
+        return (kind.api_host if kind else "") or self.api_host
+
+    def paths_of(self, kind: CredentialKind | None) -> tuple[str, ...]:
+        return (kind.paths if kind else ()) or self.paths
+
+    def hosts(self) -> set[str]:
+        """Every host one of its kinds is for."""
+        return {self.host_of(kind) for kind in self.kinds}
 
     def kind_of(self, secret: str) -> CredentialKind | None:
         """The kind a stored secret is, by how it starts; None: none."""
@@ -66,7 +92,9 @@ class Credential:
 
     def accepted(self) -> str:
         """The kinds, as a message names them."""
-        return " or ".join(f"{k.title} ({k.prefix}…)" for k in self.kinds)
+        return " or ".join(
+            k.title if k.login else f"{k.title} ({k.prefix}…)" for k in self.kinds
+        )
 
 
 @dataclass(frozen=True)
@@ -80,15 +108,22 @@ class Agent:
     # Added to `command` to go on with this folder's last session
     # (`agbox resume`, and after a proposal was applied); a message can follow.
     resume: list[str]
-    # What it exits with, at once, when there is no session to go on with.
-    resume_failed: int
+    # What it exits with, at once, when there is no session to go on with;
+    # None: it starts a new one by itself.
+    resume_failed: int | None
     # Answers with the latest version alone (agentversion.py). Empty: none,
     # and the agent is never upgraded by itself.
     latest_url: str = ""
+    # The version's key when the answer is JSON.
+    latest_key: str = ""
     env: dict[str, str] = field(default_factory=dict)
     # Relative to /home/agent; kept between sessions.
     home_dirs: list[str] = field(default_factory=list)
-    # Where the agent reads settings an administrator enforces (its folder is
+    # On a strict sandbox's outbound list when the folder uses the agent, beside
+    # the defaults (outbound.DEFAULTS).
+    domains: tuple[str, ...] = ()
+    # Where the agent reads settings an administrator enforces, as JSON or TOML
+    # by the file's name (its folder is
     # mounted read-only from agbox's state, so the agent cannot change them),
     # and agbox's defaults there.
     managed_settings: str | None = None
@@ -106,11 +141,11 @@ class Agent:
     # How the agent's login reaches its API from this machine; None: agbox
     # can't run it (its login would have to be in the sandbox).
     credential: Credential | None = None
-    # The key of its settings whose variables win over the environment the
-    # agent starts with ("env" for Claude Code), or None. An SSH app passes
+    # The path in its settings to the variables that win over the environment the
+    # agent, or for Codex each command it runs, starts with, or None. An SSH app passes
     # its own login and API address to the agent it starts; agbox's managed
     # settings put the placeholder and the proxy back.
-    settings_env: str | None = None
+    settings_env: tuple[str, ...] | None = None
     # The model `agbox init` proposes when your own settings on this machine
     # (own_settings, relative to your home) name none that `models` matches.
     # Empty: init doesn't ask.
@@ -127,5 +162,6 @@ class Agent:
 
 
 from .claude import CLAUDE  # noqa: E402
+from .codex import CODEX  # noqa: E402
 
-AGENTS: dict[str, Agent] = {CLAUDE.name: CLAUDE}
+AGENTS: dict[str, Agent] = {CLAUDE.name: CLAUDE, CODEX.name: CODEX}
