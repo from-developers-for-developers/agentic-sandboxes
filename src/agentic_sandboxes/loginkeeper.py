@@ -3,9 +3,9 @@
 renewed before it ends.
 
 Only for a login that must be (chatgptlogin.py). The agbox that waits for the
-session, or serves the connection, renews it on this machine and hands the sandbox's proxy the new access
-token; nothing in the sandbox can ask for it. A session whose agbox is gone
-keeps the token it has until that ends.
+session, or serves the connection, renews it on this machine and hands the
+sandbox's proxy the new access token; nothing in the sandbox can ask for it. A
+session whose agbox is gone keeps the token it has until that ends.
 """
 
 from __future__ import annotations

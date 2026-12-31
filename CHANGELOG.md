@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2026-12-31
 
+- Added: `agbox enable ssh` lets Codex's desktop app work in a sandbox (not tried with the real app yet); your ChatGPT login stays on your machine. Signing in from the app while connected could put that login in the sandbox. `705fda7`
 - Added: the first `agbox my` asks which agent your personal sandbox runs, Claude Code or Codex; `agbox my init` adds the other or switches. `be2fb2a`
 - Fixed: Codex sessions run the image's Codex after an upgrade, not a background server from an older copy kept in the sandbox's home. `codex agents` still starts that server. `c1a3278`
 - Added: Codex gets MCP servers of its own (`agent.mcp.codex`) and agbox's skills, called with `$`: it checks its sandbox, proposes what is missing, and can do the setup `agbox init` leaves to the agent. Every image is rebuilt once. `af49f18`
