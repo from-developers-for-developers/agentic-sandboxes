@@ -279,6 +279,10 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   sends it today; an update of the app could change that. The swap also
   changes any `sk-ant-…` text the app sends, a file it uploads included.
   See [ssh-apps.md](ssh-apps.md).
+- **A login you give Codex's server from its desktop app.** The app uses the
+  sandbox's login file, which holds no secret, but signing in from the app
+  while it is connected could put a real login in the sandbox, in either mode.
+  See [ssh-apps.md](ssh-apps.md#codexs-app).
 - **Sessions started with `docker exec` keep the container's capability
   bounding set.** `agbox bash` and SSH apps' sessions start beside the
   agent, not under agbox's entrypoint, which empties that set for the agent.
@@ -290,7 +294,8 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 
 ## Not yet
 
-- For Codex: SSH apps, and its ChatGPT apps and plugins.
+- For Codex: its ChatGPT apps and plugins, and its desktop app's tools on your
+  machine ([ssh-apps.md](ssh-apps.md#codexs-app)).
 - Other agents (Cursor CLI, …): one small module each in
   `src/agentic_sandboxes/agents/`.
 - Control of a running stack through a filtered Docker API proxy (logs,

@@ -10,9 +10,11 @@ import io
 import json
 import os
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
+import sys
 import tarfile
 import threading
 import time
@@ -561,25 +563,134 @@ def test_api_tokens_for_its_host_are_refused_only_where_it_is_used(root: Path) -
     assert "api.openai.com" in cfg.load(root).tools
 
 
-def test_ssh_apps_are_refused(root: Path) -> None:
-    with pytest.raises(AgboxError, match="can't use Codex's sandbox yet"):
-        ssh.enable(cfg.load(root), cfg.SSH_GATEWAY, interactive=False)
+# ---- its desktop app, over SSH
 
 
-def test_ssh_apps_enabled_before_codex_was_chosen_are_refused(root: Path) -> None:
-    # Else the app's own login would go into the sandbox as it is.
-    config = dataclasses.replace(cfg.load(root), ssh=cfg.SSH_GATEWAY)
+@pytest.fixture
+def ssh_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(sshconnect, "running", lambda name: False)
+
+
+@pytest.mark.usefixtures("ssh_home")
+def test_ssh_is_enabled_without_asking_how(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Its app sends no login, so there is nothing to choose.
+    assert ssh.enable(cfg.load(root), None, interactive=False) == 0
+    out = capsys.readouterr().out
+    assert "Codex desktop app: Settings > Connections; host agbox-project" in out
+    assert "Claude" not in out
+    assert cfg.find(root).ssh == cfg.SSH_APP_LOGIN
+
+
+@pytest.mark.usefixtures("ssh_home")
+def test_ssh_asks_how_when_another_agents_app_sends_its_login(root: Path) -> None:
+    edit_config(root, "use: [codex]", "use: [codex, claude]")
+    with pytest.raises(AgboxError, match="say how"):
+        ssh.enable(cfg.load(root), None, interactive=False)
+
+
+@pytest.mark.usefixtures("ssh_home")
+@pytest.mark.parametrize("mode", [None, cfg.SSH_APP_LOGIN])
+def test_an_agent_whose_app_sends_its_login_needs_the_choice(
+    root: Path, mode: str | None
+) -> None:
+    ssh.enable(cfg.load(root), mode, interactive=False)
+    edit_config(root, "use: [codex]", "use: [claude]")
     with (
         mock.patch.object(docker, "require_docker"),
-        mock.patch.object(
-            sshconnect.sshhost, "lookup", return_value=(config.root, cfg.SSH_GATEWAY)
-        ),
-        mock.patch.object(sshconnect.cfg, "find", return_value=config),
-        mock.patch.object(sshconnect, "ensure_running") as start,
-        pytest.raises(AgboxError, match="can't use Codex's sandbox yet"),
+        mock.patch.object(sshconnect, "ensure_running", return_value="box") as start,
+        mock.patch("os.execvp"),
     ):
-        sshconnect.command("agbox-project")
-    start.assert_not_called()
+        if mode is None:
+            with pytest.raises(AgboxError, match="agbox enable ssh"):
+                sshconnect.command("agbox-project")
+            start.assert_not_called()
+        else:
+            sshconnect.command("agbox-project")
+            start.assert_called_once()
+
+
+@pytest.fixture
+def given(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """The logins handed to running sandboxes."""
+    found: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        docker, "give_login", lambda cid, text: bool(found.append((cid, text))) or True
+    )
+    return found
+
+
+def test_a_connection_gives_the_sandbox_the_login_as_it_is_now(
+    openai: Answers, given: list[tuple[str, str]]
+) -> None:
+    credentials.store("codex", login(60))
+    keeper = sshconnect._login_kept(CODEX, "box")
+    assert keeper is not None
+    keeper.stop()
+    assert [cid for cid, _ in given] == ["box"]
+    assert "newaccess" in given[0][1]
+    assert "second" not in given[0][1]  # the refresh token stays here
+
+
+def test_a_connection_is_refused_when_the_sandbox_takes_no_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    credentials.store("codex", login())
+    monkeypatch.setattr(docker, "give_login", lambda cid, text: False)
+    with pytest.raises(AgboxError, match="did not take"):
+        sshconnect._login_kept(CODEX, "box")
+
+
+def test_a_connection_has_nothing_to_renew_for_an_api_key(
+    given: list[tuple[str, str]],
+) -> None:
+    credentials.store("codex", API_KEY)
+    assert sshconnect._login_kept(CODEX, "box") is None
+    assert given == []
+
+
+def test_a_renewed_login_doesn_t_make_a_sandbox_out_of_date(root: Path) -> None:
+    config = cfg.load(root)
+    credentials.store("codex", login(60))
+    before = sshconnect.settings_fingerprint(config, CODEX)
+    credentials.store("codex", login(7200))
+    assert sshconnect.settings_fingerprint(config, CODEX) == before
+    other = dataclasses.replace(chatgptlogin.parse(login()), account="acct-other")
+    credentials.store("codex", other.text())
+    assert sshconnect.settings_fingerprint(config, CODEX) != before
+    credentials.store("codex", API_KEY)
+    assert sshconnect.settings_fingerprint(config, CODEX) != before
+
+
+def test_a_connections_program_ends_when_ssh_hangs_up(tmp_path: Path) -> None:
+    script = (
+        "from agentic_sandboxes.cli import sshconnect\n"
+        "with sshconnect._until_the_end(None):\n"
+        "    sshconnect._wait_for(['sh', '-c', 'echo $$; exec sleep 60'])\n"
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True
+    )
+    assert process.stdout is not None
+    child = int(process.stdout.readline())
+    process.send_signal(signal.SIGHUP)
+    assert process.wait(timeout=20) == 128 + signal.SIGHUP
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            return
+        stat = Path(f"/proc/{child}/stat")
+        if stat.exists() and stat.read_text().rsplit(")", 1)[1].split()[0] == "Z":
+            return  # ended; only not reaped yet
+        time.sleep(0.05)
+    pytest.fail("the program outlived the connection")
+
+
+# ---- the image
 
 
 def test_its_install_is_checked_and_its_version_read_from_json() -> None:

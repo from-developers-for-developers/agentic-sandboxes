@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""While a session runs, the agent's login is renewed before it ends.
+"""While a session runs, or an SSH app is connected, the agent's login is
+renewed before it ends.
 
 Only for a login that must be (chatgptlogin.py). The agbox that waits for the
-session renews it on this machine and hands the sandbox's proxy the new access
+session, or serves the connection, renews it on this machine and hands the sandbox's proxy the new access
 token; nothing in the sandbox can ask for it. A session whose agbox is gone
 keeps the token it has until that ends.
 """

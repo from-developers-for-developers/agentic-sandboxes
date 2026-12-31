@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """`agbox enable ssh`, `agbox disable ssh` and `agbox stop`: the folder's
-sandbox for apps that work over SSH (the Claude desktop app)."""
+sandbox for apps that work over SSH (Claude's and Codex's desktop apps)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,13 @@ How should SSH apps (the Claude desktop app) reach this folder's sandbox?
 
 
 def enable(config: cfg.Config, mode: str | None, interactive: bool) -> int:
+    agent = sandbox.agent_for(config, None)
+    # No question when it makes no difference: no app here sends a login.
+    asked = mode is not None or any(
+        sshconnect.app_sends_login(each) for each in _agents(config)
+    )
+    if not asked:
+        mode = cfg.SSH_APP_LOGIN
     if mode is None:
         if not interactive:
             raise AgboxError(
@@ -32,9 +39,6 @@ def enable(config: cfg.Config, mode: str | None, interactive: bool) -> int:
                 f"`--{cfg.SSH_GATEWAY}`"
             )
         mode = _ask_mode()
-    agent = sandbox.agent_for(config, None)
-    for each in _agents(config):
-        sshconnect.check_agent(each)
     if mode == cfg.SSH_GATEWAY:
         if agent.credential is None:
             raise AgboxError(
@@ -44,8 +48,9 @@ def enable(config: cfg.Config, mode: str | None, interactive: bool) -> int:
         sshlibs.ensure(interactive)
     before = config.ssh
     key_before = _public_key()
-    name = sshhost.enable(config, mode)
-    print(f"agbox: SSH apps reach this folder as `{name}` ({mode})")
+    name = sshhost.enable(config, mode, asked)
+    how = f" ({mode})" if asked else ""
+    print(f"agbox: SSH apps reach this folder as `{name}`{how}")
     if not shutil.which("docker"):
         print(
             "agbox: warning: docker is not on PATH; install it, then run "
@@ -59,15 +64,21 @@ def enable(config: cfg.Config, mode: str | None, interactive: bool) -> int:
         # It runs with the other mode's settings, or the old key.
         for each in _agents(config):
             _stop_app_sandbox(dataclasses.replace(config, ssh=mode), each)
-    print(
-        "agbox: Claude desktop app: Code > environment > SSH; host "
-        f"{name}, folder {config.root}; the app's SSH setting must be OpenSSH"
-    )
+    if sshconnect.app_sends_login(agent):
+        print(
+            "agbox: Claude desktop app: Code > environment > SSH; host "
+            f"{name}, folder {config.root}; the app's SSH setting must be OpenSSH"
+        )
+    else:
+        print(
+            f"agbox: {agent.title} desktop app: Settings > Connections; host "
+            f"{name}, folder {config.root}"
+        )
     print(
         "agbox: the first connection builds the image and starts the sandbox; "
         "`agbox stop` stops it"
     )
-    if mode == cfg.SSH_APP_LOGIN:
+    if mode == cfg.SSH_APP_LOGIN and sshconnect.app_sends_login(agent):
         print(
             "agbox: note: the app's Claude login is readable inside this sandbox "
             f"(`agbox enable ssh --{cfg.SSH_GATEWAY}` keeps it out)"

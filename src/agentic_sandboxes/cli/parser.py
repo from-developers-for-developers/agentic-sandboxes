@@ -28,7 +28,7 @@ agbox git                    look through the agent's branches and commits; chec
 agbox push                   your commits, sandbox.copy and .agbox/shared into the
                              sandbox's clone
 agbox token [set|setup|clear] [AGENT]  the agent's token, kept on this machine
-agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
+agbox enable ssh [--app-login|--gateway]  let SSH apps (desktop apps) use it
 agbox disable ssh            stop that
 agbox stop                   stop the sandbox SSH apps use here
 agbox auth [set|clear NAME]  the credentials of auth: in your settings
@@ -162,7 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         (
             "enable",
-            "let apps that work over SSH (the Claude desktop app) use this "
+            "let apps that work over SSH (Claude's and Codex's desktop apps) use this "
             "folder's sandbox, as host agbox-<folder>",
         ),
         ("disable", "no longer let SSH apps use this folder's sandbox"),

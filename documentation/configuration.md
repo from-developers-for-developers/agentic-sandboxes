@@ -547,7 +547,8 @@ through the proxy unopened.
 sandbox is off (agbox is the sandbox), and its telemetry, update check, apps
 and plugins too. Its background server doesn't start by itself either: it runs
 from a copy of Codex in `~/.codex`, which an upgrade of the image's Codex
-leaves at the old version. `codex agents` still starts it, from that copy;
+leaves at the old version. `codex agents` still starts it, from that copy
+(its desktop app starts the image's own, see [ssh-apps.md](ssh-apps.md#codexs-app));
 agbox turns the copy's own updates off, in `requirements.toml` beside that
 file. `agent.env` reaches the commands Codex runs
 (`shell_environment_policy.set`) and the MCP servers `agent.mcp` starts, not

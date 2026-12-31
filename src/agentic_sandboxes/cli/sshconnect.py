@@ -19,6 +19,10 @@ of a start again (approved settings, build files; a change refuses until
 `agbox approve`), and refuses with `agbox stop` once the
 settings it started from or its image are no longer current. Nothing is
 built during that check.
+
+A login agbox renews on this machine (Codex's ChatGPT login) has no session's
+agbox to renew it here: each connection hands the sandbox the current one, and
+keeps it renewed until the connection ends.
 """
 
 from __future__ import annotations
@@ -40,8 +44,10 @@ import agentic_sandboxes
 from .. import (
     approval,
     buildguard,
+    chatgptlogin,
     docker,
     generate,
+    loginkeeper,
     projects,
     sshhost,
     sshlibs,
@@ -68,11 +74,22 @@ def container_name(config: cfg.Config, agent: Agent) -> str:
     return f"{generate.project_name(config)}-ssh-{agent.name}"
 
 
-def check_agent(agent: Agent) -> None:
-    """Refuse an agent SSH apps can't use: the gateway has no placeholder to
-    put in place of the login an app sends for it."""
-    if agent.credential is not None and agent.credential.opened:
-        raise AgboxError(f"SSH apps can't use {agent.title}'s sandbox yet")
+def app_sends_login(agent: Agent) -> bool:
+    """Whether the agent's app sends its own login to the sandbox, so that how
+    is yours to choose. Codex's uses the login it finds there, agbox's
+    stand-in; an agent whose app isn't known is taken to send one."""
+    return agent.credential is None or not agent.credential.opened
+
+
+def _check_chosen(name: str, root: Path, agent: Agent) -> None:
+    """Refuse an agent whose app sends its login when `agbox enable ssh` chose
+    the mode without asking, for agents whose apps don't."""
+    asked = cfg.ssh_hosts().get(name, {}).get("asked", True)
+    if not asked and app_sends_login(agent):
+        raise AgboxError(
+            f"{name}: this folder starts {agent.title} now, whose app sends its "
+            f"own login: run `agbox enable ssh` in {root} again to choose how"
+        )
 
 
 def command(name: str) -> int:
@@ -90,32 +107,83 @@ def command(name: str) -> int:
         if config.ssh != mode:
             raise AgboxError(f"{name}: run `agbox enable ssh` in {root} again")
         agent = sandbox.agent_for(config, None)
-        check_agent(agent)  # it may have changed since `agbox enable ssh`
+        # It may have changed since `agbox enable ssh`.
+        _check_chosen(name, root, agent)
         if mode == cfg.SSH_GATEWAY:
             sshlibs.load()
         with _start_not_cut_short(), _output_kept(config):
             container = ensure_running(config, agent)
+            keeper = _login_kept(agent, container)
     if mode == cfg.SSH_GATEWAY:
         from .. import sshgateway  # needs the libraries agbox fetched
 
-        return sshgateway.serve(config, agent, container)
-    os.execvp(
+        with _until_the_end(keeper):
+            return sshgateway.serve(config, agent, container)
+    sshd = [
         "docker",
-        [
-            "docker",
-            "exec",
-            "-i",
-            "-u",
-            "agent",
-            container,
-            SSHD,
-            "-i",
-            "-e",  # its messages to the app, not to a syslog there is none of
-            "-f",
-            f"{generate.SSH_DIR}/sshd_config",
-        ],
-    )
-    return 1  # not reached
+        "exec",
+        "-i",
+        "-u",
+        "agent",
+        container,
+        SSHD,
+        "-i",
+        "-e",  # its messages to the app, not to a syslog there is none of
+        "-f",
+        f"{generate.SSH_DIR}/sshd_config",
+    ]
+    if keeper is None:
+        os.execvp("docker", sshd)
+        return 1  # not reached
+    with _until_the_end(keeper):
+        return _wait_for(sshd)
+
+
+def _login_kept(agent: Agent, container: str) -> loginkeeper.Keeper | None:
+    """Give the running sandbox the agent's login as it is now, renewed first
+    if it must be, and what renews it from here on; None for a token that
+    doesn't end."""
+    if sandbox.renewed_login(agent) is None:
+        return None
+    login = chatgptlogin.current(agent.name)
+    if not docker.give_login(container, chatgptlogin.parse(login).for_proxy()):
+        raise AgboxError(
+            f"the sandbox did not take {agent.title}'s login; run `agbox stop`, "
+            "then connect again"
+        )
+    keeper = loginkeeper.Keeper(agent.name, login, lambda: [container])
+    keeper.start()
+    return keeper
+
+
+@contextlib.contextmanager
+def _until_the_end(keeper: loginkeeper.Keeper | None) -> Iterator[None]:
+    """Renew the login while the connection lasts. ssh hangs up as it ends: a
+    renewal under way is still stored, since a refresh token is good once."""
+    try:
+        yield
+    finally:
+        if keeper is not None:
+            for number in (signal.SIGHUP, signal.SIGTERM):
+                signal.signal(number, signal.SIG_IGN)
+            keeper.stop()
+
+
+def _wait_for(command: list[str]) -> int:
+    """Run the connection's program on agbox's own stdin and stdout, and stop
+    it when ssh hangs up."""
+
+    def ending(number: int, frame: object) -> None:
+        raise SystemExit(128 + number)
+
+    for number in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(number, ending)
+    process = subprocess.Popen(command)
+    try:
+        return process.wait()
+    finally:
+        if process.poll() is None:
+            process.terminate()
 
 
 @contextlib.contextmanager
