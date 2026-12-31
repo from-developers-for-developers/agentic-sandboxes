@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import yaml
 
 from .. import (
+    agentsetup,
     approval,
     auth,
     credentials,
@@ -32,6 +33,11 @@ from .sandbox import known_agent
 
 if TYPE_CHECKING:
     from .. import tui, wizard
+
+
+# What init returns, not an exit code, when you left the settings to the agent:
+# it starts next, to propose them.
+AGENT_NEXT = -1
 
 
 def init(start: Path, name: str | None = None, interactive: bool = False) -> int:
@@ -234,6 +240,7 @@ def _init_interactive(
         )
         return 0
     _write_generated(root, approve)
+    agentsetup.end(cfg.load(root))  # an earlier choice, if any
     _offer_tokens(ui, answers)
     shared, local = cfg.settings_names(root)
     names = {cfg.CONFIG_NAME: shared, cfg.OVERRIDE_NAME: local}
@@ -243,6 +250,11 @@ def _init_interactive(
         + (" and .gitignore" if answers.gitignore else "")
     )
     ui.write()
+    if answers.by_agent:
+        agentsetup.begin(cfg.load(root))
+        ui.write("   Starting the agent to set it up; the first start builds the image")
+        ui.write("   (a minute or two). If it doesn't start, `agbox` goes on with it.")
+        return AGENT_NEXT
     ui.write(
         f"   Start it with {ui.accent('agbox')}; the first start builds the image (a "
         "minute or two)."
@@ -417,13 +429,15 @@ ITEMS_SHOWN = 15
 
 
 def _from_1password(
-    ui: tui.Terminal, remotes: list[gitrepos.Remote]
+    ui: tui.Terminal,
+    remotes: list[gitrepos.Remote],
+    how_to_get: str = gitrepos.HOW_TO_GET,
 ) -> dict[str, str] | None:
     """The `auth` entry of a token in 1Password: a field picked there, or an
     item made for it now; None: the token is kept on this machine."""
     shown = ", ".join(dict.fromkeys(r.shown for r in remotes))
     ui.write(f"   Where is the token for {shown}?")
-    ui.write(f"   ({gitrepos.HOW_TO_GET})")
+    ui.write(f"   ({how_to_get})")
     while True:
         where = ui.select(
             [
@@ -462,6 +476,22 @@ def _from_1password(
         if entry is not None:
             ui.done(f"the token is read from {entry['token']} at each start")
             return entry
+
+
+def place_token(
+    ui: tui.Terminal, where: str, host: str, how_to_get: str
+) -> dict[str, str] | None:
+    """The `auth` entry of a token the agent's setup needs, in 1Password when
+    you use it here and choose so; None: kept on this machine."""
+    try:
+        if not onepassword.available():
+            return None
+    except AgboxError as error:
+        ui.note(f"⚠ {approval.shown(str(error))}")
+    remote = gitrepos.Remote(where, where, gitrepos.parse(f"https://{where}"))
+    if remote.repo is None:  # a host alone
+        remote = gitrepos.Remote(host, host, None)
+    return _from_1password(ui, [remote], how_to_get)
 
 
 def _typed_reference(ui: tui.Terminal) -> str | None:

@@ -70,7 +70,16 @@ changelog and in [limitations.md](limitations.md):
   state the agent writes, its proposal, decides nothing: agbox reads it
   without following links, refuses all but `sandbox.install`, `sandbox.setup`,
   `sandbox.image`, `sandbox.services` and domains, and applies it only after
-  the user agreed on the host. The one request the agent can make of the
+  the user agreed on the host. In one run alone, the setup the user left to the
+  agent in `agbox init` (noted in agbox's state, and over once they answered or
+  it ended without a proposal), it may also add hidden patterns, stand-ins for
+  hidden files (a file git holds on the host that is not hidden), files to copy
+  that are not hidden, variables, MCP servers, and which of the folder's remotes
+  and which hosts need a token: never a token, an `auth` name (agbox names each
+  after its host), `host_values`, `host_ports`, `mounts`, open outbound or less
+  hidden. That run starts with no token but the agent's, no MCP server
+  (the project's own `.mcp.json` neither), no `host_values`, `host_ports` or
+  mount, and strict outbound, after the user was told what the agent reads. The one request the agent can make of the
   agbox waiting for its session is `agbox-fetch`'s, through a socket of that
   session's own: a fetch as `agbox pull` makes it, with no arguments, and
   rate-limited. The agent's login is kept on the host only (no setting
@@ -107,7 +116,8 @@ changelog and in [limitations.md](limitations.md):
   A token goes only to the remotes `git.access` names, by name (no
   every-remote, pattern or URL key is accepted), and every remote that gets
   a token is pinned with its URL at approval: a new or changed one asks first, also at the
-  first start; `agbox init` never pins, and approves only the exact
+  first start; a proposal's remotes are pinned as shown, once agreed to;
+  `agbox init` never pins, and approves only the exact
   text it wrote, and only while the file still holds it: agbox.yaml, and
   agbox.local.yaml only when what it kept there (MCP servers, variables,
   memory, mounts) was approved as it was, and never one it migrated from

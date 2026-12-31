@@ -132,7 +132,7 @@ def test_agboxs_skills_are_mounted_read_only_and_copied_for_the_agent(
 
 def test_the_skills_that_propose_say_where_and_how(root: Path) -> None:
     target = f"{proposal.MOUNT_TARGET}/{proposal.FILE_NAME}"
-    for name in ("agbox-self-analysis", "agbox-setup"):
+    for name in ("agbox-self-analysis", "agbox-setup", "agbox-project-setup"):
         text = generate.SKILLS[name]
         assert "@" + "PROPOSAL" not in text
         assert target in text and "why:" in text and "/exit" in text

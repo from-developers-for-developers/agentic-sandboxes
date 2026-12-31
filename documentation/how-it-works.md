@@ -62,7 +62,8 @@ what happens at a start, and where state is kept.
 - **One folder to propose in**: `/run/agbox/proposal`, the only
   folder of agbox's state the agent can write, where it writes what it proposes for its
   sandbox (see below), and agbox's skills: agbox-self-analysis, started by
-  agbox, and `/agbox-setup` and `/agbox-security-check` (which checks from
+  agbox, agbox-project-setup, which agbox starts when you leave the setup to
+  the agent, and `/agbox-setup` and `/agbox-security-check` (which checks from
   the inside that the sandbox holds and lists the secrets left readable),
   which only you start.
 - **Bounded**: at most 4096 processes and three quarters of Docker's memory
@@ -94,7 +95,10 @@ session ends, on your machine, without following links and up to 64 KiB.
 Anything but additions to `sandbox.install`, `sandbox.setup` and
 `sandbox.services`, a
 `sandbox.image` (by name, or a Dockerfile in the folder) and domains, each
-with its reason, is refused whole. agbox shows the rest and asks; only on a
+with its reason, is refused whole. The one run that sets the sandbox up, when
+you left that to the agent in `agbox init`, may hold more (see
+[configuration.md](configuration.md#letting-the-agent-set-it-up)); a note in
+agbox's state, out of the sandbox's reach, says it is that run. agbox shows the rest and asks; only on a
 yes does it edit `agbox.yaml` (checking that the result means the old
 settings plus the proposal, nothing else) and allow the domains. The edited
 file is approved when the one it changed was; otherwise the next start shows

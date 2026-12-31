@@ -117,6 +117,6 @@ def _line(text: str, limit: int = 4 * SHOWN) -> str:
     return line if len(line) <= limit else line[: limit - 1] + "…"
 
 
-def prompt(why: str) -> str:
+def prompt(why: str, skill: str = SKILL) -> str:
     """The agent's first message: the skill, with why it runs."""
-    return f"/{SKILL} {why}"
+    return f"/{skill} {why}"

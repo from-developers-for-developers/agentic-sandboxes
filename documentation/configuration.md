@@ -86,6 +86,54 @@ depends on the folder:
 Your global settings (`agbox init --global`) serve only a folder that is the
 top of a repository with a commit.
 
+### Letting the agent set it up
+
+"Let the agent set it up", in the same menu, asks no more about settings.
+agbox takes what it proposed as safe defaults: strict internet, every
+secret-looking file git holds hidden, no token for any git remote. It then
+says what the agent will be able to read, and asks:
+
+- every file git holds here, on every branch and tag, with its history, and
+  your uncommitted changes to those files; what it reads goes to the agent's
+  API;
+- not the files git ignores or doesn't know;
+- the files that look like secrets, which are empty (but not in git's history).
+
+On a yes the agent starts. The agent's own token stays on your machine; it
+has no git token, no tool's token and no MCP server (nor the project's own
+`.mcp.json`). It explores the project,
+tries the build and the tests, asks you in the chat what it can't work out,
+and writes one proposal. When you type `/exit`, agbox shows it, as
+[below](#the-agent-checks-its-own-sandbox), with what lets something in or out
+listed apart. In this run it may hold, besides the usual:
+
+| Proposal key | Setting | Limits |
+| --- | --- | --- |
+| `hidden` | `security.hidden` | Only more patterns. |
+| `replace` | `security.replace` | For a hidden file; the stand-in is a file git holds here that is not hidden. |
+| `copy` | `sandbox.copy` | Never what is hidden, nor in a git directory. |
+| `env` | `agent.env` | The names `agent.env` takes. |
+| `mcp` | `agent.mcp` | A server that needs a token says so, and names none. |
+| `git_tokens` | `git.access` | A remote this folder has. |
+| `api_tokens` | `security.api_tokens` | A host, and what of it to allow. |
+
+On a yes agbox asks you for each token (kept on this machine, or in 1Password
+where you use it), names it after the host it goes to, and writes the
+settings: the team's to `agbox.yaml`, yours alone (tokens, what the agent
+marked as yours) to `agbox.local.yaml`. Give no token for one, and that entry
+is left out. The hosts tokens and MCP servers need are allowed with them.
+The sandbox is rebuilt and the agent goes on with the conversation to check
+it, now with those tokens and servers; it can propose again, up to three
+rounds. A proposal agbox won't take goes back to the agent with the reason.
+Never proposed: `host_values`, `host_ports`, `mounts`, open internet, or
+hiding less.
+
+After that run, applied or not, a proposal holds only the usual keys again.
+If the agent never started (Docker was off, say), the next `agbox` goes on
+with the setup. It is no choice while `agbox.local.yaml` gives MCP servers,
+tokens or mounts (nor does the setup run once the settings give any of those,
+`host_values`, `host_ports` or open internet), nor for global settings.
+
 ### Changing the settings later
 
 Run `agbox init` again where there are settings. It asks whether to change
@@ -740,7 +788,8 @@ proposal holds only additions to `sandbox.install`, `sandbox.setup` and
 new `sandbox.image` (an image by name, or a Dockerfile in the folder), and
 domains:
 anything else (`host_values`, `security`, `auth`, `git`, `agbox.local.yaml`)
-is refused whole, and what is already there is left out. A proposal left
+is refused whole (but for [the setup you leave to the
+agent](#letting-the-agent-set-it-up)), and what is already there is left out. A proposal left
 when there was no terminal is asked about at the next start; on a yes, that
 start goes on with the last conversation too. When you start the agent with
 arguments of your own, agbox applies the proposal but doesn't start the

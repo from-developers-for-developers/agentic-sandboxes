@@ -62,12 +62,17 @@ def main(argv: list[str] | None = None) -> int:
             interactive = not args.yes and terminal
             if args.global_:
                 return initialization.init_global(args.agent, interactive)
-            return initialization.init(start, args.agent, interactive)
+            code = initialization.init(start, args.agent, interactive)
+            if code != initialization.AGENT_NEXT:
+                return code
+            args.command = "agent"  # the choice to let it set the folder up
         if args.command == "agent" and terminal and not cfg.has_settings(start):
             # A first start: set the folder up, then go on.
             print(f"agbox: no {cfg.CONFIG_NAME} here yet; let's set one up")
             code = initialization.init(start, args.agent, interactive=True)
-            if code or not cfg.has_settings(start):
+            if code != initialization.AGENT_NEXT and (
+                code or not cfg.has_settings(start)
+            ):
                 return code
         if args.command == "remove-project":  # works where loading fails
             return projects_cli.remove(

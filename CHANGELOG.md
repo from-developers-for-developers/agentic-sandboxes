@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-31
+
+- Added: `agbox init` can leave the setup to the agent: it explores the project with safe defaults and no tokens but its own, then proposes the whole configuration, which you review, giving any token, in your terminal. `4b6c81b`
+
 ## 2026-12-30
 
 - Added: `security.api_tokens` lets `gh`, `curl` and other tools call the hosts you list with a token of `auth` they never hold: the proxy opens those HTTPS requests and adds it. Needs `outbound: strict`. Every image is rebuilt once. `a206453`

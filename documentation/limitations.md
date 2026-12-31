@@ -65,6 +65,16 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   agreeing, as you would a command you were about to run. A Dockerfile
   outside the folder can't be proposed; one in the folder is shown and
   asked about again before it is built.
+- **Leaving the setup to the agent trusts your reading of its proposal
+  more.** In that run (see
+  [configuration.md](configuration.md#letting-the-agent-set-it-up)) it may
+  propose MCP servers, files to copy in and where tokens go. An MCP server it
+  names runs in the sandbox or gets what the agent sends it; a token you give
+  can be used for all it allows at its host. A file for `sandbox.copy` is one
+  the agent has not seen, whose name it knows from the project: agbox can't
+  tell whether it holds a secret. The agent reads the project before you
+  chose anything but the defaults: a secret in a file not named like one, or
+  in git's history, is read.
 - **`sandbox.setup` is no protection.** Its commands run with the agent's
   rights, on files the agent can change, dependencies' install scripts
   included, and the record of when they last ran is in the clone: the agent

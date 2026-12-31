@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from . import detect, gitrepos, hidden, rules, workspace
+from . import approval, detect, gitrepos, hidden, rules, workspace
 from .agents import AGENTS
 from .config import (
     CONFIG_NAME,
@@ -39,8 +39,10 @@ from .docker import DEFAULT_IMAGE, Check
 PICK_SERVICES, NO_SERVICES = range(2)
 # How many found files a hidden-file choice names.
 FOUND_SHOWN = 3
+# How many secret-looking files are listed before the agent sets up.
+EMPTIED_SHOWN = 12
 # The first screen's choices.
-USE_THESE, GO_THROUGH, CANCEL = range(3)
+USE_THESE, BY_AGENT, GO_THROUGH, CANCEL = range(4)
 
 
 class UI(Protocol):
@@ -135,6 +137,11 @@ class Answers:
     # global settings, or a folder that keeps them in agbox.yaml, say False.
     # local_mcp goes to agbox.local.yaml either way.
     local: bool = True
+    # The rest is left to the agent (agentsetup.py): these are the safe
+    # defaults it starts with.
+    by_agent: bool = False
+    # The secret-looking files git holds that `hidden` makes empty.
+    emptied: list[str] = field(default_factory=list)
 
     @property
     def has_own(self) -> bool:
@@ -298,14 +305,21 @@ def run(
         _answer(steps, _Proposals(), context), kept_local, kept_mcp, kept_auth
     )
     ui.box("proposed from what is here", answers.summary(has_git))
-    choice = ui.select(
-        [
-            "Use these  recommended",
-            "Go through each setting",
-            "Cancel  write nothing",
-        ],
-        USE_THESE,
-    )
+    options = {
+        USE_THESE: "Use these  recommended",
+        BY_AGENT: "Let the agent set it up  it reads the project, asks you, "
+        "proposes the rest",
+        GO_THROUGH: "Go through each setting",
+        CANCEL: "Cancel  write nothing",
+    }
+    if global_:
+        del options[BY_AGENT]  # no project to look at
+    while True:
+        choice = list(options)[ui.select(list(options.values()), USE_THESE)]
+        if choice != BY_AGENT:
+            break
+        if _left_to_agent(ui, answers):
+            return answers
     if choice == CANCEL:
         return None
     if choice == USE_THESE:
@@ -317,6 +331,54 @@ def run(
     if not ui.confirm("Write agbox.yaml with these settings?", True):
         return None
     return answers
+
+
+def _left_to_agent(ui: UI, answers: Answers) -> bool:
+    """Say what the agent will read before it starts, and ask; on a yes,
+    `answers` are the safe defaults its setup session runs with."""
+    given = [name for name in ("mounts", "api_tokens") if answers.local_kept.get(name)]
+    if answers.local_mcp or given:
+        ui.note(
+            f"{OVERRIDE_NAME} already gives the agent MCP servers, tokens or "
+            "folders of this machine; it sets up only a sandbox without them. "
+            "Take them out of it first, or choose another way."
+        )
+        return False
+    agent = AGENTS[answers.agents[0]]
+    host = agent.credential.api_host if agent.credential else "its provider"
+    ui.write()
+    ui.write(f"   {ui.bold(f'Before {agent.title} starts, what it can read:')}")
+    ui.write(
+        "   - every file git holds here, on every branch and tag, with its whole\n"
+        "     history, and your uncommitted changes to those files. What it reads\n"
+        f"     goes to {host}.\n"
+        "   - not the files git ignores or doesn't know: they stay on this machine."
+    )
+    if answers.emptied:
+        shown = answers.emptied[:EMPTIED_SHOWN]
+        more = len(answers.emptied) - len(shown)
+        ui.write("   These look like secrets, and are hidden (empty files):")
+        for path in shown:
+            ui.write(f"     {approval.shown(path)}")
+        if more:
+            ui.write(f"     and {more} more")
+        ui.write(
+            "   Only the files are: git's history of them can still be read (git\n"
+            "   show). A secret committed here is best replaced."
+        )
+    else:
+        ui.write("   No file git holds here looks like a secret.")
+    ui.write(
+        "   It gets no git token, no MCP server and only the listed domains. It then\n"
+        "   proposes the settings, tokens it needs among them; you see them here and\n"
+        "   decide, and give any token here, never in the chat."
+    )
+    if not ui.confirm(f"Let {agent.title} read this and set the sandbox up?", False):
+        return False
+    answers.by_agent = True
+    answers.outbound = "strict"
+    answers.git = []
+    return True
 
 
 def _kept(
@@ -859,6 +921,9 @@ def _hidden(
         if not candidates:
             answers.hidden = list(standing)
             return
+    answers.emptied = sorted(
+        {path for s in candidates if s.pattern in hidden for path in s.found}
+    )
     others = [p for p in now.hidden if p not in hidden] if now is not None else []
     others = [p for p in others if all(p != c.pattern for c in candidates)]
     extra = ui.text(
