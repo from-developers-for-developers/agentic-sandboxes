@@ -110,12 +110,21 @@ CODEX = Agent(
         # No telemetry or other non-essential traffic.
         "analytics": {"enabled": False},
         "feedback": {"enabled": False},
-        # The ChatGPT account's connected apps and plugins: the proxy doesn't
-        # give them the login.
-        "features": {"apps": False, "plugins": False},
+        "features": {
+            # The ChatGPT account's connected apps and plugins: the proxy
+            # doesn't give them the login.
+            "apps": False,
+            "plugins": False,
+            # The background server runs from a copy of Codex in ~/.codex, which
+            # the home volume keeps when the image gets a newer one.
+            "daemon_auto_start": False,
+        },
     },
     managed_mcp="/etc/codex/requirements.toml",
     mcp_file=_mcp_allowed,
+    # Nor does that copy update itself, should a server be started by hand.
+    # Codex ignores this one in managed_config.toml.
+    managed_mcp_defaults={"features": {"daemon_updates": False}},
     mcp_settings=_mcp_settings,
     mcp_types=("http",),
     skills_dir=".codex/skills",

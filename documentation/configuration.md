@@ -545,7 +545,11 @@ through the proxy unopened.
 `agent.settings.codex` holds the keys of Codex's `config.toml`, written to
 `/etc/codex/managed_config.toml`. agbox sets there that Codex's own command
 sandbox is off (agbox is the sandbox), and its telemetry, update check, apps
-and plugins too. `agent.env` reaches the commands Codex runs
+and plugins too. Its background server doesn't start by itself either: it runs
+from a copy of Codex in `~/.codex`, which an upgrade of the image's Codex
+leaves at the old version. `codex agents` still starts it, from that copy;
+agbox turns the copy's own updates off, in `requirements.toml` beside that
+file. `agent.env` reaches the commands Codex runs
 (`shell_environment_policy.set`) and the MCP servers `agent.mcp` starts, not
 Codex itself.
 

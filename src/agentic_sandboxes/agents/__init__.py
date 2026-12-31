@@ -143,6 +143,9 @@ class Agent:
     # the entries. None: agent.mcp can't name this agent.
     managed_mcp: str | None = None
     mcp_file: Callable[[McpServers], dict[str, Any]] = _mcp_json
+    # What else agbox puts in managed_mcp, whether agent.mcp names the agent or
+    # not. Empty: the file is there only with agent.mcp.
+    managed_mcp_defaults: dict[str, Any] = field(default_factory=dict)
     # The servers as keys of its managed settings, for an agent that reads them
     # there: from the entries, agent.env, and the names of the sandbox's
     # variables a started server needs. None: managed_mcp holds them.

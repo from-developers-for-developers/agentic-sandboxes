@@ -149,7 +149,7 @@ def test_codex_can_set_it_up_too(root: Path) -> None:
     # None of the project's own servers in that run (.codex/config.toml).
     found = generate.managed_files(agentsetup.bare(config, CODEX), CODEX)
     assert found is not None
-    assert found[2]["requirements.toml"] == '"mcp_servers" = {}\n'
+    assert '"mcp_servers" = {}\n' in found[2]["requirements.toml"]
 
 
 def test_what_was_proposed_before_the_choice_is_dropped(left: cfg.Config) -> None:

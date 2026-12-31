@@ -627,7 +627,8 @@ def managed_files(
 ) -> tuple[Path, str, dict[str, str]] | None:
     """(folder on the host, folder in the sandbox, file name -> text) of what
     the agent reads as an administrator's: its managed settings, and its
-    managed MCP servers when agent.mcp names it. None: nothing to write. The
+    managed MCP servers when agent.mcp names it (with agbox's defaults for that
+    file, which are there without it too). None: nothing to write. The
     folder is mounted read-only, so a change applies at the next start
     without a rebuild and the agent can read the files but never change
     them. `kind`: the stored token's (agent_settings)."""
@@ -636,13 +637,18 @@ def managed_files(
     settings = agent_settings(config, agent, kind)
     documents: dict[str, dict] = {}
     entries = config.mcp_servers(agent.name)
+    if agent.managed_mcp and agent.managed_mcp_defaults:
+        documents[agent.managed_mcp] = agent.managed_mcp_defaults
     if agent.managed_mcp and entries is not None:
         logged = mcplog.servers(config, agent.name)
         servers = {
             name: mcp_proxied(entry, name if name in logged else None)
             for name, entry in entries.items()
         }
-        documents[agent.managed_mcp] = agent.mcp_file(servers)
+        documents[agent.managed_mcp] = {
+            **agent.managed_mcp_defaults,
+            **agent.mcp_file(servers),
+        }
         if agent.mcp_settings:
             passed = tuple(dict.fromkeys([*MCP_VARIABLES, *config.tool_environment]))
             # In place of any that agent.settings lists: these are the only ones.
