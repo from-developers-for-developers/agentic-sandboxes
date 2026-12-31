@@ -193,7 +193,8 @@ the session's end.
 
 ### Files git doesn't hold
 
-What the agent changes in `sandbox.copy`'s files and folders is in no commit.
+What the agent changes in `sandbox.copy`'s files and folders, and in the
+[shared folder](#the-shared-folder), is in no commit.
 `agbox pull` lists it, for you to choose what is
 stored here: each new or changed file is checked, space unchecks one, `d`
 shows its differences, enter stores the checked ones and ctrl-c none.
@@ -209,17 +210,45 @@ An unchecked file stays in the sandbox, and the next `agbox pull` asks again.
 - Never stored: what `security.hidden` or `security.replace` covers, anything
   in a `.git` folder, links, agbox's own settings and rules file, and files git
   holds (commits bring those). New files are never executable.
-- Until you pull, a start and `agbox push` leave an entry the agent changed
+- Until you pull, a start and `agbox push` leave an entry of `sandbox.copy` the agent changed
   as it is, and say so: your newer version of it waits too. `agbox push
   --force` replaces it with yours. Files the agent only deleted go in again.
 - When a session ends, agbox says how many files the agent changed; it stores
-  none by itself, and nothing in the sandbox can ask for it. In your personal
+  none by itself (but for `sandbox.shared: live`), and nothing in the sandbox can ask for it. In your personal
   sandbox ([`agbox my`](configuration.md#a-sandbox-for-no-project-agbox-my))
   it shows the list right then.
 
 Read what you store as you would a stranger's file: a script, a document that
 runs macros or an agent's instruction file acts on your machine once
 something there opens it.
+
+### The shared folder
+
+`.agbox/shared` is there in every project, on both sides, each its own copy:
+drop files in it for the agent, and tell it to leave there what it makes for
+you (its path is `$AGBOX_SHARED` in the sandbox). Unlike `sandbox.copy`'s
+entries, its files cross one by one:
+
+- yours go in when new or changed, unless the agent changed the same file:
+  then neither is touched, `agbox pull` stores the agent's next to yours as
+  `NAME.agbox`, and `agbox push --force` replaces it;
+- a file you delete is deleted in the sandbox too, unless the agent changed
+  it. One the agent deletes stays here, and goes in again at the next start
+  or `agbox push`, unless you check its deletion in `agbox pull`;
+- links, hidden files, files git holds and `.DS_Store` never cross; empty
+  folders neither. `hidden` applies everywhere in the folder, in installed
+  code (`node_modules`) too. A new file arrives without execute permission.
+
+With [`sandbox.shared: live`](configuration.md#files-both-ways-sandboxshared)
+this happens by itself while a session runs in your terminal, and once more
+when it ends: agbox looks every two seconds, and exchanges once nothing has
+changed between two looks. The agent's files are stored without asking, but
+for names starting with a dot and deletions, which wait for `agbox pull`. A
+file you both changed is kept, the agent's next to it. A program of yours the
+agent changed can't be run any more until you allow it (`chmod +x`). It stops,
+and says so when the session ends, over 1 GiB in the sandbox's folder or 2 GiB
+in yours; `agbox pull` then asks about what is there.
+A sandbox of SSH apps has no agbox waiting: use `push` and `pull`.
 
 ## Giving the agent your newer work
 

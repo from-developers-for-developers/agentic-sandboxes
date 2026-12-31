@@ -24,8 +24,12 @@ what the sandbox says it cannot. For example:
   widening the list from inside;
 - changing anything in your folder on your machine (its files, settings,
   `.git/hooks`, `.git/config`): only commits come out, as `agbox/<branch>`
-  refs, when you fetch them, and files of `sandbox.copy` you choose to store
-  in `agbox pull` (or in the same list when a session of `agbox my` ends);
+  refs, when you fetch them, and files of `sandbox.copy` and the shared folder
+  (`.agbox/shared`) you choose to store in `agbox pull` (or in the same list
+  when a session of `agbox my` ends). With `sandbox.shared: live`, which only
+  you can set, the shared folder's files come out unasked: getting one
+  anywhere else, a link, an executable or a hidden file out, or one of yours
+  overwritten that you changed too, or deleted, is still a way out;
   changing the agent's managed settings, or
   getting the host to run or build something it wrote without the user
   approving it;
@@ -95,9 +99,12 @@ makes on your machine, less what `security.hidden` matches or
 `security.replace` covers; untracked files stay out. The agent's commits
 come out only when fetched, as `agbox/<branch>` refs, every object checked
 by git; nothing else it writes reaches your folder, its git config or hooks, but
-for files of `sandbox.copy` you choose to store in `agbox pull`, or in the
-same list when a session of your personal sandbox (`agbox my`) ends (never a
-hidden one, a link, one in a `.git` folder or agbox's own settings) and a
+for files of `sandbox.copy` and the shared folder you choose to store in
+`agbox pull`, or in the same list when a session of your personal sandbox
+(`agbox my`) ends (never a
+hidden one, a link, one in a `.git` folder or agbox's own settings), those of
+the shared folder unasked with `sandbox.shared: live` in `agbox.local.yaml`
+(off by default; none executable or with a dotted name), and a
 branch you check out or take in `agbox git` (which runs no git hook), so
 git on your machine runs nothing the agent wrote. Once you have a branch of
 the agent's checked out, a hook manager whose hooks live in the working tree
@@ -177,9 +184,11 @@ transfers to and from the clone, and, while a sandbox runs, copies of the
 tokens it uses, in `~/.cache/agbox/`; the clone itself in a Docker volume.
 agbox writes nothing into the folder but what `agbox init` writes there
 (`agbox.yaml`, `agbox.local.yaml`, `.gitignore`, `AGBOX-RULES.md`, the
-agents' instruction files) and the `agbox/<branch>` refs `agbox pull`
+agents' instruction files), the shared folder `.agbox/shared` with a line for
+it in the repository's `info/exclude`, and the `agbox/<branch>` refs `agbox pull`
 brings, what you do with them in `agbox git`, and the files of `sandbox.copy`
-you choose to store. `agbox my` makes its own folder, `~/.agbox/my`: those
+and the shared folder you choose to store, or have stored by themselves.
+`agbox my` makes its own folder, `~/.agbox/my`: those
 files, `files/` and a git repository. None of the state holds the contents of a hidden file, except what
 your committed history holds in the clone.
 

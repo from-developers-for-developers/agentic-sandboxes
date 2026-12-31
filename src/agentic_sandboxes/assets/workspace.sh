@@ -10,7 +10,9 @@
 #                uncommitted work in, copy sandbox.copy
 #   sync-git     take your commits in, leaving the agent's checkout alone
 #   sync-files   copy sandbox.copy again
-#   export-files the files of sandbox.copy as they are in the clone
+#   export-files the files of sandbox.copy and the shared folder, as they are
+#                in the clone
+#   merge-files  your files of the shared folder, one by one (shared.py)
 #   export       bundle the agent's branches for `agbox pull`
 #
 # Started as root only to hand a new volume to the agent's user; everything
@@ -367,6 +369,64 @@ copy_in() {
   report "copied $(wc -l <"$in/copy-list" | tr -d ' ') sandbox.copy entr(ies) in"
 }
 
+# The folder you exchange files with the agent in (in/shared): there from the
+# start, and left out by git. Never made through a link of the agent's.
+make_shared() {
+  [ -s "$in/shared" ] || return 0
+  shared=$(cat "$in/shared")
+  no_link "$shared/x" || return 0
+  mkdir -p "./$shared" 2>/dev/null || return 0
+  if [ -L .git ] || [ -L .git/info ] || [ -L .git/info/exclude ]; then
+    return 0
+  fi
+  grep -qxF -- "/$shared/" .git/info/exclude 2>/dev/null && return 0
+  mkdir -p .git/info
+  printf '\n/%s/\n' "$shared" >>.git/info/exclude
+}
+
+# Whether no folder on the way to $1 is a link.
+no_link() {
+  _step=$(dirname "$1")
+  while [ "$_step" != . ] && [ "$_step" != / ]; do
+    [ ! -L "./$_step" ] || return 1
+    _step=$(dirname "$_step")
+  done
+}
+
+sha() { { sha256sum <"$1" 2>/dev/null || shasum -a 256 <"$1"; } | cut -c1-64; }
+
+# Whether the clone's file $2 still is what agbox saw: hash $1, or - for none.
+still() {
+  no_link "$2" || return 1
+  if [ "$1" = - ]; then
+    [ ! -e "./$2" ] && [ ! -L "./$2" ]
+  else
+    [ -f "./$2" ] && [ ! -L "./$2" ] && [ "$(sha "./$2")" = "$1" ]
+  fi
+}
+
+# Each file whole or not at all, and none the agent changed since agbox
+# looked; those done go to out/merged.
+merge_files() {
+  while IFS= read -r line; do
+    path=${line#* }
+    still "${line%% *}" "$path" || continue
+    parent=$(dirname "./$path")
+    mkdir -p "$parent" 2>/dev/null || continue
+    new=$(mktemp "$parent/.agbox-XXXXXX") || continue
+    if cp -p "$in/copy/$path" "$new" && mv -f "$new" "./$path"; then
+      printf '%s\n' "$path" >>"$out/merged"
+    else
+      rm -f "$new"
+    fi
+  done <"$in/merge"
+  while IFS= read -r line; do
+    path=${line#* }
+    still "${line%% *}" "$path" || continue
+    rm -f "./$path" && printf '%s\n' "$path" >>"$out/merged"
+  done <"$in/remove"
+}
+
 # As one archive, which agbox reads and never extracts.
 export_files() {
   [ -s "$in/copy-list" ] || return 0
@@ -378,8 +438,15 @@ export_files() {
     fi
   done <"$in/copy-list"
   [ $# -gt 0 ] || return 0
+  # Cut one byte over the limit, which agbox then refuses: a sparse file takes
+  # no room in the clone, and all of its size in the archive.
+  limit=$(cat "$in/limit")
   # 1: a file changed while it was read (the agent may be at work).
-  tar -cf "$out/copy.tar" "$@" || [ $? = 1 ]
+  { tar -cf - "$@" || [ $? = 1 ] || : >"$out/failed"; } |
+    head -c $((limit + 1)) >"$out/copy.tar"
+  if [ "$(wc -c <"$out/copy.tar")" -le "$limit" ] && [ -e "$out/failed" ]; then
+    exit 1
+  fi
 }
 
 export_out() {
@@ -425,16 +492,19 @@ case "$action" in
     take_in start
     bring_yours_in
     copy_in
+    make_shared
     remember_ours
     ;;
   sync-git)
     take_in sync
+    make_shared
     if [ -s "$in/uncommitted.patch" ]; then
       report "your uncommitted changes come in at the sandbox's next start, not during a session"
     fi
     ;;
   sync-files) copy_in ;;
   export-files) export_files ;;
+  merge-files) merge_files ;;
   export) export_out ;;
   *) echo "workspace.sh: unknown action: $action" >&2; exit 2 ;;
 esac

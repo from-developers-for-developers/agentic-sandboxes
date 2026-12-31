@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import tarfile
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -711,6 +712,36 @@ def run_helper(args: list[str], quiet: bool = False) -> tuple[int, str]:
     except subprocess.TimeoutExpired:
         return 124, f"the helper took over {QUIET_HELPER_TIMEOUT}s"
     return result.returncode, (result.stdout + result.stderr).strip()
+
+
+# A checksum of the names, sizes and times of what is in some folders.
+_LOOK = 'for d; do find "$d" -exec stat -c "%n %s %y %z" {} +; done 2>/dev/null | cksum'
+_LOOK_BYTES = 200  # more than cksum ever says
+
+
+def look_in(container: str, folders: list[str]) -> str | None:
+    """What these folders look like in a running container, to compare with
+    another answer and nothing else (the agent could make it anything); None
+    when it can't be asked. No more is read of it than an answer takes."""
+    args = ["docker", "exec", "-u", "agent", container, "sh", "-c", _LOOK, "sh"]
+    progress.command([*args, *folders])
+    with subprocess.Popen(
+        [*args, *folders],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as asked:
+        late = threading.Timer(30, asked.kill)
+        late.start()
+        try:
+            assert asked.stdout is not None
+            found = asked.stdout.read(_LOOK_BYTES + 1)
+            if len(found) > _LOOK_BYTES:
+                asked.kill()
+            code = asked.wait()
+        finally:
+            late.cancel()
+    return found.decode("utf-8", "replace") if code == 0 else None
 
 
 def volume_exists(name: str) -> bool:

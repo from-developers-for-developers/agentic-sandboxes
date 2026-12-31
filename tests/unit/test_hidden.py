@@ -44,6 +44,16 @@ def test_a_list_of_files_matches_as_the_folder_holding_them_does() -> None:
     )
 
 
+def test_the_shared_folder_is_searched_but_never_hidden_whole(tmp_path: Path) -> None:
+    paths = [".agbox/shared/.env", ".agbox/shared/a"]
+    for rel in paths:
+        touch(tmp_path, rel)
+    patterns = [".env", ".*/"]
+    assert hidden.match(paths, patterns) == ([".agbox/shared/.env"], [])
+    files, dirs = hidden.resolve(tmp_path, patterns)
+    assert (relative(tmp_path, files), dirs) == ([".agbox/shared/.env"], [])
+
+
 def test_a_list_hides_every_spelling() -> None:
     """The clone's disk tells `.ENV` from `.env`: both are hidden."""
     assert hidden.match([".ENV", "Secrets/k", ".env"], [".env", "secrets/"]) == (

@@ -430,7 +430,7 @@ def test_pull_stores_the_checked_files(
     assert (there / "b.md").exists()
     capsys.readouterr()
     pull(config)
-    assert "the agent changed nothing" in capsys.readouterr().err
+    assert "nothing new from the agent" in capsys.readouterr().err
 
 
 def test_an_unchecked_file_stays_the_agent_s(

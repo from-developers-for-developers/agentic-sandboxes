@@ -30,6 +30,7 @@ from agentic_sandboxes import (
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import AGENTS
 from agentic_sandboxes.cli import workspace as workspace_cli
+from agentic_sandboxes.errors import AgboxError
 from agentic_sandboxes.rules import RULES_NAME
 from tests.docker.conftest import docker as run_docker
 from tests.helpers import edit_config, project, touch
@@ -293,6 +294,68 @@ def test_your_uncommitted_work_in_the_helper_container(
     in_clone(
         'test "$(cat README.md)" = "changed again" && grep -q agent notes/todo.txt'
     )
+
+
+def test_the_shared_folder_crosses_live_through_the_helper_container(
+    tmp_path: Path, image: str, helper_image: None, cleanup: list[list[str]]
+) -> None:
+    root = project(tmp_path, "shop")
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "settings")
+    (root / cfg.OVERRIDE_NAME).write_text("sandbox:\n  shared: live\n")
+    config = cfg.load(root)
+    volume = workspace.volume_name(config)
+    here = root / cfg.SHARED
+    touch(root, f"{cfg.SHARED}/mine.txt", "mine\n")
+    touch(root, f"{cfg.SHARED}/.env", "PASSWORD=shop\n")
+    workspace_cli.fill(config, CLAUDE)
+
+    # A session's container, with an agent's user as the sandbox has.
+    container = run_docker(
+        "run",
+        "--detach",
+        "--init",
+        "--network",
+        "none",
+        "--mount",
+        f"type=volume,source={volume},target={root}",
+        "-w",
+        str(here),
+        "--entrypoint",
+        "sh",
+        image,
+        "-c",
+        f"useradd -o -u {os.getuid()} agent && sleep 600",
+    ).strip()
+    cleanup.append(["rm", "-f", container])
+    cleanup.append(["volume", "rm", "-f", volume])
+
+    def agent(script: str) -> None:
+        run_docker("exec", "--user", USER, container, "sh", "-ec", script)
+
+    agent('test "$(cat mine.txt)" = mine && test ! -e .env')
+    before = docker.look_in(container, [str(here)])
+    assert before is not None and before == docker.look_in(container, [str(here)])
+    agent(
+        "echo made >made.sh && chmod +x made.sh && ln -s /etc/passwd link "
+        "&& echo x >.dotted && mkdir .git && echo x >.git/config "
+        "&& echo home >pyvenv.cfg"
+    )
+    assert docker.look_in(container, [str(here)]) != before
+    for _ in range(2):
+        workspace_cli.exchange_for_session(config, CLAUDE)
+    assert sorted(p.name for p in here.iterdir()) == [
+        ".env",
+        "made.sh",
+        "mine.txt",
+        "pyvenv.cfg",
+    ]
+    assert not (here / "made.sh").stat().st_mode & 0o111
+    agent("test ! -e .env && truncate -s 2G sparse")
+    with pytest.raises(AgboxError, match="too much to cross by itself"):
+        workspace_cli.exchange_for_session(config, CLAUDE)
+    assert not (here / "sparse").exists()
 
 
 RELAY = """

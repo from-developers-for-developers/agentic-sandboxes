@@ -19,6 +19,7 @@ from tests.helpers import ScriptedUI, project
 from tests.integration.test_projects_flow import Volumes
 
 LISTED, OPEN = range(2)
+ASK, LIVE = range(2)
 
 
 @pytest.fixture(autouse=True)
@@ -55,13 +56,13 @@ def started() -> Iterator[mock.MagicMock]:
 def test_the_first_time_makes_it_and_starts_the_agent(
     started: mock.MagicMock, answer: int, outbound: str
 ) -> None:
-    assert my(answers=(answer,)) == 0
+    assert my(answers=(answer, ASK)) == 0
     root = Path.home() / ".agbox" / "my"
     assert personal.folder() == root.resolve()
     config = started.call_args.args[0]
     assert config.root == root.resolve()
     assert config.outbound == outbound
-    assert config.copy == ["files"]
+    assert config.exchanged == ["files"] and not config.live
     assert approval.is_approved(config)
     assert (root / "files").is_dir()
     # A repository with a commit, which never holds the files exchanged.
@@ -78,8 +79,17 @@ def test_the_first_time_makes_it_and_starts_the_agent(
     assert "@AGBOX-RULES.md" in (root / "CLAUDE.md").read_text()
 
 
+def test_files_may_cross_by_themselves(started: mock.MagicMock) -> None:
+    assert my(answers=(LISTED, LIVE)) == 0
+    config = started.call_args.args[0]
+    assert config.live
+    assert approval.is_approved(config)
+    tracked = workspace.git(config.root, "ls-files") or ""
+    assert cfg.OVERRIDE_NAME not in tracked.split()
+
+
 def test_later_it_asks_nothing_and_takes_any_command(started: mock.MagicMock) -> None:
-    my(answers=(LISTED,))
+    my(answers=(LISTED, ASK))
     assert my("resume") == 0
     assert started.call_args.args[2] == CLAUDE.command + CLAUDE.resume
     assert my("--", "--model", "opus") == 0
@@ -93,7 +103,7 @@ def test_a_project_s_settings_play_no_part(
     started: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(project(tmp_path))
-    my(answers=(LISTED,))
+    my(answers=(LISTED, ASK))
     assert started.call_args.args[0].root == personal.folder()
 
 
@@ -125,7 +135,7 @@ def test_git_without_a_name_still_commits(
     started: mock.MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    assert my(answers=(LISTED,)) == 0
+    assert my(answers=(LISTED, ASK)) == 0
     workspace.check_repositories(started.call_args.args[0])
 
 
@@ -144,7 +154,7 @@ def exchange(
     started: mock.MagicMock, tmp_path: Path
 ) -> Iterator[tuple[cfg.Config, Path, Path]]:
     """The sandbox once started: (settings, files here, files there)."""
-    my(answers=(LISTED,))
+    my(answers=(LISTED, ASK))
     config = started.call_args.args[0]
     volumes = Volumes(tmp_path / "volumes")
     with (
@@ -201,7 +211,7 @@ def test_without_a_terminal_nothing_is_stored(
     (there / "new.txt").write_text("n\n")
     end_session(config, terminal=False)
     assert list(here.iterdir()) == []
-    assert "changed 1 file(s) of sandbox.copy" in capsys.readouterr().err
+    assert "changed 1 file(s) of files" in capsys.readouterr().err
 
 
 def test_a_link_the_agent_left_is_never_stored(

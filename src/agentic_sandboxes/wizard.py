@@ -128,8 +128,8 @@ class Answers:
     # sandbox.setup, sandbox.host_values, sandbox.copy, security.host_ports,
     # security.api_tokens, security.mcp_log, security.mcp_log_mask,
     # security.replace), and agbox.local.yaml's agent.mcp and (as
-    # config.local_kept reads them) agent.env, sandbox.memory, sandbox.mounts
-    # and security.api_tokens as written.
+    # config.local_kept reads them) agent.env, sandbox.memory, sandbox.mounts,
+    # sandbox.shared and security.api_tokens as written.
     kept: dict[str, Any] = field(default_factory=dict)
     local_kept: dict[str, Any] = field(default_factory=dict)
     local_mcp: dict[str, Any] = field(default_factory=dict)
@@ -230,7 +230,7 @@ def run(
     checks: whether Docker is ready, shown first. current: the settings there
     are (see `current`): each kept unless the user picks it to change.
     kept_local, kept_mcp, kept_auth: agbox.local.yaml's agent.env,
-    sandbox.memory, sandbox.mounts and security.api_tokens
+    sandbox.memory, sandbox.mounts, sandbox.shared and security.api_tokens
     (config.local_kept), agent.mcp and the `auth` entries those use, kept when
     starting over."""
     has_git = shutil.which("git") is not None
@@ -1075,7 +1075,8 @@ def current(config: Config) -> Answers:
 def texts(answers: Answers, global_: bool = False) -> dict[str, str | None]:
     """The files the answers make, by name: agbox.yaml, and agbox.local.yaml
     (None: not written) with your own settings and the kept agent.mcp,
-    agent.env, sandbox.memory, sandbox.mounts and security.api_tokens."""
+    agent.env, sandbox.memory, sandbox.mounts, sandbox.shared and
+    security.api_tokens."""
     from . import config
 
     local = answers.local and not global_

@@ -68,6 +68,7 @@ SYNC_GIT = "sync-git"
 SYNC_FILES = "sync-files"
 EXPORT = "export"
 EXPORT_FILES = "export-files"
+MERGE_FILES = "merge-files"
 
 INBOUND_BUNDLE = "host.bundle"
 # Every branch and tag of yours, "<object> <ref>" a line: the bundle holds
@@ -83,6 +84,13 @@ BRANCH_FILE = "branch"
 HEAD_FILE = "head"
 COPY_DIR = "copy"
 COPY_LIST = "copy-list"
+LIMIT_FILE = "limit"  # the most export-files may archive, in bytes
+SHARED_FILE = "shared"  # the shared folder's path (Config.shared)
+# What merge-files does, "<hash the clone's has, or -> <path>" a line, and
+# (in out/) the paths it did.
+MERGE_FILE = "merge"
+REMOVE_FILE = "remove"
+MERGED_FILE = "merged"
 MOUNTPOINTS_FILE = "mountpoints"
 REPORT_FILE = "report"
 # Your uncommitted work, as a patch git applies in the clone (uncommitted()).
@@ -470,6 +478,7 @@ def prepare_inbound(
         _write(inbound / REMOTES_FILE, "".join(f"{n} {u}\n" for n, u in remotes))
         _write(inbound / BRANCH_FILE, f"{branch}\n" if branch else "")
         _write(inbound / HEAD_FILE, f"{head}\n")
+        _write(inbound / SHARED_FILE, f"{config.shared}\n")
         points = mountpoints(config, covered(clone, start))
         _write(inbound / MOUNTPOINTS_FILE, "".join(f"{p}\n" for p in points))
         left_out = uncommitted(clone, start, inbound / UNCOMMITTED_PATCH)
@@ -749,9 +758,11 @@ def hidden_in(
     """hidden.match() of a clone's paths (relative to its folder) by its own
     `hidden`, and, for a project inside a folder of repositories, by that
     folder's `hidden` too, matched from there: `api/config/key.json` there
-    covers `config/key.json` in the clone of `api`."""
+    covers `config/key.json` in the clone of `api`. The shared folder is
+    searched everywhere."""
     files, folders = list(files), list(folders)
-    found_files, found_dirs = hidden.match(files, clone.folder.hidden, folders)
+    shared = clone.folder.shared
+    found_files, found_dirs = hidden.match(files, clone.folder.hidden, folders, shared)
     outer = _outer(clone)
     if outer is None:
         return found_files, found_dirs
@@ -759,6 +770,7 @@ def hidden_in(
         [f"{outer}/{f}" for f in files],
         clone.sandbox.hidden,
         [outer, *(f"{outer}/{d}" for d in folders)],
+        f"{outer}/{shared}",
     )
     for found in outer_dirs:
         if not found.startswith(f"{outer}/"):
@@ -792,7 +804,9 @@ def _copy_in(clone: Clone, target: Path, leave: set[str]) -> list[str]:
     stand-in for. Only the entries are searched, never the whole folder.
     Returns the entries found."""
     config = clone.folder
-    if not config.copy:
+    # The shared folder's files go in one by one (shared.py).
+    entries = [entry for entry in config.copy if entry != config.shared]
+    if not entries:
         return []
     replaced = {
         path.relative_to(config.root).as_posix()
@@ -800,12 +814,12 @@ def _copy_in(clone: Clone, target: Path, leave: set[str]) -> list[str]:
         if config.root in path.parents
     }
     found = []
-    for entry in config.copy:
+    for entry in entries:
         source = config.root / entry
         if entry in leave or not os.path.lexists(source):
             continue
-        _no_link_on_the_way(config.root, source, entry)
-        files, folders = _listing(config.root, source)
+        no_link_on_the_way(config.root, source, entry)
+        files, folders = listing(config.root, source)
         hidden_files, hidden_dirs = hidden_in(clone, files, folders)
         hiding = (set(hidden_files) | replaced, hidden_dirs)
         if is_covered(Path(entry).as_posix(), *hiding):
@@ -819,7 +833,7 @@ def _copy_in(clone: Clone, target: Path, leave: set[str]) -> list[str]:
             (target / entry).mkdir(parents=True, exist_ok=True)
         for rel in files:
             if not is_covered(rel, *hiding):
-                _copy_file(config.root / rel, target / rel)
+                copy_file(config.root / rel, target / rel)
         found.append(entry)
     return found
 
@@ -835,7 +849,7 @@ def is_covered(rel: str, files: set[str], dirs: list[str]) -> bool:
     return rel in files or any(rel == d or rel.startswith(f"{d}/") for d in dirs)
 
 
-def _listing(root: Path, source: Path) -> tuple[list[str], list[str]]:
+def listing(root: Path, source: Path) -> tuple[list[str], list[str]]:
     """(files, folders) of one sandbox.copy entry, relative to the folder:
     regular files only, no links, nothing reached through one."""
     rel = source.relative_to(root).as_posix()
@@ -858,7 +872,7 @@ def _listing(root: Path, source: Path) -> tuple[list[str], list[str]]:
     return files, folders
 
 
-def _no_link_on_the_way(root: Path, path: Path, entry: str) -> None:
+def no_link_on_the_way(root: Path, path: Path, entry: str) -> None:
     for step in (path, *path.parents):
         if step == root:
             return
@@ -869,7 +883,7 @@ def _no_link_on_the_way(root: Path, path: Path, entry: str) -> None:
             )
 
 
-def _copy_file(source: Path, target: Path) -> None:
+def copy_file(source: Path, target: Path) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(source, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
     with os.fdopen(descriptor, "rb") as reading, target.open("xb") as writing:
@@ -894,6 +908,14 @@ def report(clone: Clone) -> list[str]:
         data = reading.read(MAX_REPORT_BYTES + 1)
     lines = data[:MAX_REPORT_BYTES].decode("utf-8", "replace").splitlines()
     return [line for line in lines if line.strip()]
+
+
+def merged(clone: Clone) -> list[str]:
+    """The paths merge-files did, as it listed them."""
+    path = clone.transfer / "out" / MERGED_FILE
+    if path.is_symlink() or not path.is_file():
+        return []
+    return path.read_text(encoding="utf-8", errors="replace").split("\n")
 
 
 def outbound_bundle(clone: Clone) -> Path | None:
@@ -975,6 +997,11 @@ def _fresh(path: Path) -> Path:
 def _write(path: Path, text: str) -> None:
     with path.open("x", encoding="utf-8") as handle:
         handle.write(text)
+
+
+def git(where: Path, *args: str) -> str | None:
+    """git's answer there; None when it fails."""
+    return _git(where, *args)
 
 
 def _git(where: Path, *args: str) -> str | None:

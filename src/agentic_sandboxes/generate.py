@@ -787,6 +787,9 @@ def compose_yaml(
         "AGBOX_HOST_PORTS": " ".join(map(str, config.host_ports)),
         # Always isolated: only commits reach the host (documentation/AGBOX.md).
         "AGBOX_WORKSPACE": "isolated",
+        # The folder to exchange files with the user in (documentation/AGBOX.md);
+        # a folder of repositories has one in each project.
+        **({"AGBOX_SHARED": str(config.root / config.shared)} if config.cloned else {}),
         # sandbox.projects: NAME=PATH per added project, one a line.
         **({"AGBOX_PROJECTS": projects.environment(config)} if config.projects else {}),
         **(

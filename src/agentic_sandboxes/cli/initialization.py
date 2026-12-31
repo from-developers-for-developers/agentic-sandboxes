@@ -23,6 +23,7 @@ from .. import (
     gitrepos,
     outbound,
     providers,
+    shared,
     workspace,
 )
 from .. import config as cfg
@@ -77,6 +78,7 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
                 f"{', '.join(found)} are its projects, each cloned at its own path; "
                 "the folder itself is not cloned"
             )
+    _ignore_shared(root)
     # Only what init wrote whole is approved: a kept file (the agent may have
     # changed it) is asked about at the next start, as any change is.
     state = write_generated(root, written)
@@ -87,6 +89,23 @@ def init(start: Path, name: str | None = None, interactive: bool = False) -> int
         f"  agbox agent"
     )
     return 0
+
+
+def _ignore_shared(root: Path) -> None:
+    """The folder files are exchanged in, in .gitignore: of this project, or
+    of each one a folder of repositories holds."""
+    config = cfg.load(root)
+    folders = [config] if config.cloned else config.folders[1:]
+    for folder in folders:
+        if not cfg.is_repository(folder.root):
+            continue
+        try:
+            added = shared.add_to_gitignore(folder.root, folder.shared)
+        except (AgboxError, OSError) as error:
+            print(f"agbox: warning: {approval.shown(str(error))}")
+            continue
+        if added:
+            print(f"agbox: added {folder.shared} to {folder.root / '.gitignore'}")
 
 
 def proposed_settings(agent: Agent) -> dict[str, dict[str, str]]:
@@ -135,6 +154,8 @@ def _init_interactive(
         if exists:
             how, loaded = _existing(ui, root, global_, local_text)
             if how == KEEP:
+                if not global_ and loaded is not None:
+                    _ignore_shared(root)
                 print(
                     f"agbox: kept {cfg.settings_names(root)[0]}; `agbox init "
                     f"{name or 'AGENT'} --yes` adds an agent to it"
@@ -143,9 +164,9 @@ def _init_interactive(
             if how == CHANGE and loaded is not None:
                 current = wizard.current(loaded)
         # Starting over: agbox.local.yaml's agent.env, sandbox.memory,
-        # sandbox.mounts, security.api_tokens, agent.mcp and the auth entries
-        # those use stay; read first, so a file they can't be kept from fails
-        # before any question.
+        # sandbox.mounts, sandbox.shared, security.api_tokens, agent.mcp and
+        # the auth entries those use stay; read first, so a file they can't
+        # be kept from fails before any question.
         kept_local, kept_mcp, kept_auth = None, None, None
         if current is None:
             local_path = root / cfg.settings_names(root)[1]
@@ -186,6 +207,7 @@ def _init_interactive(
             _offer_git_init(ui, root, answers)
         except (tui.AbortedError, KeyboardInterrupt):
             ui.write()
+        _ignore_shared(root)
     # Approved: what init wrote from what you chose or had approved; a kept
     # part nobody approved (the agent may have written it) is asked about at
     # the next start, as any change is.
@@ -243,8 +265,8 @@ def _init_interactive(
     write_generated(root, approve)
     agentsetup.end(cfg.load(root))  # an earlier choice, if any
     offer_tokens(ui, answers)
-    shared, local = cfg.settings_names(root)
-    names = {cfg.CONFIG_NAME: shared, cfg.OVERRIDE_NAME: local}
+    main, local = cfg.settings_names(root)
+    names = {cfg.CONFIG_NAME: main, cfg.OVERRIDE_NAME: local}
     ui.done(
         "wrote "
         + " and ".join(names[file] for file in written)
@@ -298,6 +320,7 @@ def _offer_git_init(ui: tui.Terminal, root: Path, answers: wizard.Answers) -> No
         )
         return
     try:
+        shared.add_to_gitignore(root, cfg.SHARED)
         ignored = workspace.first_commit(
             root, answers.hidden, [cfg.settings_names(root)[1]]
         )

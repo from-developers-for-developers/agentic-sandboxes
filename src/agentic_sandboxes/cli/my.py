@@ -4,8 +4,8 @@
   agbox my              start the agent there; the first time, set it up
   agbox my COMMAND …    any other command there: resume, pull, push, bash, …
 
-The first time asks two things: how much of the internet the agent reaches,
-and for its token, if none is stored.
+The first time asks how much of the internet the agent reaches, when files
+cross, and for the agent's token, if none is stored.
 """
 
 from __future__ import annotations
@@ -52,6 +52,18 @@ def _set_up() -> int:
             ],
             0,
         )
+        ui.write()
+        ui.write(
+            f"   When do files in {personal.FILES}/ cross between you and the agent?"
+        )
+        live = ui.select(
+            [
+                "When you agree  at the end of a session, or `agbox my pull` and "
+                "`push`",
+                "By themselves  within seconds, both ways; the agent's arrive unasked",
+            ],
+            0,
+        )
     except (tui.AbortedError, KeyboardInterrupt):
         print("\nagbox: stopped; nothing was written")
         return 130
@@ -59,6 +71,7 @@ def _set_up() -> int:
         agent.name,
         "open" if choice == 1 else "strict",
         initialization.proposed_settings(agent),
+        live=live == 1,
     )
     personal.complete()
     initialization.write_generated(root, written)
@@ -66,7 +79,10 @@ def _set_up() -> int:
     ui.done(f"made {root}")
     ui.write()
     ui.write(f"   Files for the agent go in {root / personal.FILES}; what it leaves")
-    ui.write("   there is shown to you when a session ends, to keep or not.")
+    if live == 1:
+        ui.write("   there arrives by itself: open it as you would a download.")
+    else:
+        ui.write("   there is shown to you when a session ends, to keep or not.")
     ui.write(f"   Later: {ui.accent('agbox my')}, {ui.accent('agbox my resume')}.")
     ui.write()
     return 0

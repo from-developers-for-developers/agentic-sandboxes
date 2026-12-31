@@ -21,10 +21,12 @@ agbox egress-log             where strict sandboxes' connections went, and bytes
 agbox mcp-log                the agent's calls to remote MCP servers (security.mcp_log)
 agbox reset [--all] [--yes]  stop this folder's sandboxes, remove its image and files
 agbox pull                   the agent's commits, as agbox/<branch> here, and its files
-                             of sandbox.copy (asks before storing them)
+                             of sandbox.copy and .agbox/shared (asks before
+                             storing them)
 agbox git                    look through the agent's branches and commits; check one
                              out, or take it as your own branch
-agbox push                   your commits and sandbox.copy into the sandbox's clone
+agbox push                   your commits, sandbox.copy and .agbox/shared into the
+                             sandbox's clone
 agbox token [set|setup|clear] [AGENT]  the agent's token, kept on this machine
 agbox enable ssh [--app-login|--gateway]  let SSH apps (Claude's app) use it
 agbox disable ssh            stop that
@@ -111,14 +113,16 @@ def build_parser() -> argparse.ArgumentParser:
         ("domains", "the outbound list in effect for this folder"),
         (
             "pull",
-            "from the sandbox: what the agent changed in sandbox.copy (shown, and "
-            "stored here once you agree), and its branches as agbox/<branch> "
+            "from the sandbox: what the agent changed in sandbox.copy and "
+            ".agbox/shared (shown, and stored here once you agree), and its "
+            "branches as agbox/<branch> "
             "(an added project's under agbox-<this folder>-<hash>/), never your "
             "branches or tags",
         ),
         (
             "push",
-            "into the sandbox: your commits (as host/<branch>) and sandbox.copy, "
+            "into the sandbox: your commits (as host/<branch>), sandbox.copy and "
+            ".agbox/shared, "
             "but for what the agent changed there since",
         ),
         (
@@ -256,7 +260,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub.add_argument(
                 "--force",
                 action="store_true",
-                help="replace what the agent changed in sandbox.copy too",
+                help="replace what the agent changed in sandbox.copy and "
+                ".agbox/shared too",
             )
         if name in ("allow", "deny"):
             sub.add_argument("domains", nargs="+", metavar="DOMAIN")
