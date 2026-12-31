@@ -178,12 +178,18 @@ otherwise):
 `agbox my` starts the agent in a sandbox of your own that belongs to no
 project, from whichever folder you are in. The first time, it makes
 `~/.agbox/my` (a git repository, with an `agbox.yaml`) and asks
-whether the agent reaches only the listed domains or the whole internet, when
-files cross, and for its token, if none is stored. It has its own history, and sees nothing of
-your projects or home folder.
+which agent runs there (Claude Code or Codex), whether it reaches only the
+listed domains or the whole internet, when files cross, and for its token, if
+none is stored. It has its own history, and sees nothing of your projects or
+home folder.
 
 Any other command works there too, after `my`: `agbox my resume`, `agbox my
 pull`, `agbox my allow DOMAIN`, `agbox my init` to change its settings.
+
+To use both agents there, check the other in `agbox my init`: `agbox my`
+starts the first one listed, `agbox my agent codex` (or `claude`) the one you
+name. They share the folder and `files/`, each with its own conversations. To
+switch, leave only the other checked.
 
 Files go through `~/.agbox/my/files`, its [shared
 folder](isolated-workspace.md#the-shared-folder). The agent can read all of
@@ -199,8 +205,10 @@ it: no secrets. The first `agbox my` asks when they cross:
 To let the agent read more of this machine, name the folders in
 `~/.agbox/my/agbox.local.yaml` ([`sandbox.mounts`](#folders-of-this-machine-sandboxmounts)).
 
-Its `CLAUDE.md` tells the agent about that folder; change it as you like, and
-commit it.
+Its `CLAUDE.md` (for Codex, `AGENTS.md`) tells the agent about that folder;
+change it as you like, and commit it. For an agent you add later, agbox writes
+the missing one at the next start and stages it, so that it reaches the
+sandbox.
 
 ## agbox.yaml
 

@@ -4,13 +4,14 @@
   agbox my              start the agent there; the first time, set it up
   agbox my COMMAND …    any other command there: resume, pull, push, bash, …
 
-The first time asks how much of the internet the agent reaches, when files
-cross, and for the agent's token, if none is stored.
+The first time asks which agent runs there, how much of the internet it
+reaches, when files cross, and for the agent's token, if none is stored.
 """
 
 from __future__ import annotations
 
 from .. import docker, personal
+from ..agents import AGENTS
 from ..errors import AgboxError
 from . import initialization
 
@@ -37,14 +38,17 @@ def _set_up() -> int:
 
     ui = tui.Terminal()
     root = personal.folder()
-    agent = initialization.known_agent("claude")
     ui.banner()
     ui.write()
     ui.write(f"   Your personal sandbox, for no project in particular: {root}")
     ui.write("   The agent sees that folder's copy and nothing else of this machine.")
     ui.write()
-    ui.write("   What may it reach on the internet?")
+    agents = list(AGENTS.values())
     try:
+        ui.write("   Which agent runs there? `agbox my init` adds the other later.")
+        agent = agents[ui.select([each.title for each in agents], 0)]
+        ui.write()
+        ui.write("   What may it reach on the internet?")
         choice = ui.select(
             [
                 "Listed domains only  recommended; more with `agbox my allow DOMAIN`",

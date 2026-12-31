@@ -18,6 +18,7 @@ from agentic_sandboxes.cli import workspace as workspace_cli
 from tests.helpers import ScriptedUI, project
 from tests.integration.test_projects_flow import Volumes
 
+CLAUDE_CODE, CODEX_CLI = range(2)
 LISTED, OPEN = range(2)
 ASK, LIVE = range(2)
 
@@ -56,7 +57,7 @@ def started() -> Iterator[mock.MagicMock]:
 def test_the_first_time_makes_it_and_starts_the_agent(
     started: mock.MagicMock, answer: int, outbound: str
 ) -> None:
-    assert my(answers=(answer, ASK)) == 0
+    assert my(answers=(CLAUDE_CODE, answer, ASK)) == 0
     root = Path.home() / ".agbox" / "my"
     assert personal.folder() == root.resolve()
     config = started.call_args.args[0]
@@ -79,8 +80,45 @@ def test_the_first_time_makes_it_and_starts_the_agent(
     assert "@AGBOX-RULES.md" in (root / "CLAUDE.md").read_text()
 
 
+def test_it_can_run_codex(started: mock.MagicMock) -> None:
+    credentials.store("codex", "sk-test-made-up")
+    assert my(answers=(CODEX_CLI, LISTED, ASK)) == 0
+    config = started.call_args.args[0]
+    assert config.agents == ["codex"]
+    told = (config.root / "AGENTS.md").read_text()
+    assert "files/" in told and "AGBOX-RULES.md" in told
+    assert not (config.root / "CLAUDE.md").exists()
+
+
+def test_an_agent_added_later_is_told_about_the_folder_too(
+    started: mock.MagicMock, tmp_path: Path
+) -> None:
+    my(answers=(CLAUDE_CODE, LISTED, ASK))
+    root = personal.folder()
+    (root / "CLAUDE.md").write_text("mine\n")
+    assert cfg.add_agent(root, "codex")
+    my("agent", "codex")
+    told = (root / "AGENTS.md").read_text()
+    assert "files/" in told and "AGBOX-RULES.md" in told
+    assert "files/" not in (root / "CLAUDE.md").read_text()  # yours to edit
+    patch = tmp_path / "patch"  # what the start brings into the clone
+    workspace.uncommitted(workspace.Clone.of(cfg.load(root)), root, patch)
+    assert "+++ b/AGENTS.md" in patch.read_text()
+
+
+def test_an_instruction_file_is_never_written_through_a_link(
+    started: mock.MagicMock, tmp_path: Path
+) -> None:
+    my(answers=(CLAUDE_CODE, LISTED, ASK))
+    root = personal.folder()
+    (root / "AGENTS.md").symlink_to(tmp_path / "outside")
+    assert cfg.add_agent(root, "codex")
+    my("agent", "codex")
+    assert not (tmp_path / "outside").exists()
+
+
 def test_files_may_cross_by_themselves(started: mock.MagicMock) -> None:
-    assert my(answers=(LISTED, LIVE)) == 0
+    assert my(answers=(CLAUDE_CODE, LISTED, LIVE)) == 0
     config = started.call_args.args[0]
     assert config.live
     assert approval.is_approved(config)
@@ -89,7 +127,7 @@ def test_files_may_cross_by_themselves(started: mock.MagicMock) -> None:
 
 
 def test_later_it_asks_nothing_and_takes_any_command(started: mock.MagicMock) -> None:
-    my(answers=(LISTED, ASK))
+    my(answers=(CLAUDE_CODE, LISTED, ASK))
     assert my("resume") == 0
     assert started.call_args.args[2] == CLAUDE.command + CLAUDE.resume
     assert my("--", "--model", "opus") == 0
@@ -103,7 +141,7 @@ def test_a_project_s_settings_play_no_part(
     started: mock.MagicMock, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(project(tmp_path))
-    my(answers=(LISTED, ASK))
+    my(answers=(CLAUDE_CODE, LISTED, ASK))
     assert started.call_args.args[0].root == personal.folder()
 
 
@@ -135,7 +173,7 @@ def test_git_without_a_name_still_commits(
     started: mock.MagicMock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "/dev/null")
-    assert my(answers=(LISTED, ASK)) == 0
+    assert my(answers=(CLAUDE_CODE, LISTED, ASK)) == 0
     workspace.check_repositories(started.call_args.args[0])
 
 
@@ -154,7 +192,7 @@ def exchange(
     started: mock.MagicMock, tmp_path: Path
 ) -> Iterator[tuple[cfg.Config, Path, Path]]:
     """The sandbox once started: (settings, files here, files there)."""
-    my(answers=(LISTED, ASK))
+    my(answers=(CLAUDE_CODE, LISTED, ASK))
     config = started.call_args.args[0]
     volumes = Volumes(tmp_path / "volumes")
     with (

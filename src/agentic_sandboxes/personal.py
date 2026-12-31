@@ -10,6 +10,7 @@ by itself when you chose so (`sandbox.shared: live`).
 
 from __future__ import annotations
 
+import contextlib
 import getpass
 import shutil
 import subprocess
@@ -56,9 +57,7 @@ def create(
     themselves."""
     root = folder()
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    instructions = root / rules.AGENT_FILES.get(agent, "AGENTS.md")
-    if not instructions.exists():
-        cfg.write_in_folder(instructions, INSTRUCTIONS)
+    _instruct(root, [agent])
     rules.add(root, [agent])
     written = {}
     if live:  # first: without agbox.yaml it is all asked again
@@ -82,9 +81,19 @@ def complete() -> None:
     have been stopped half way."""
     root = folder()
     (root / FILES).mkdir(exist_ok=True)
+    # An agent added since; settings that don't load are for the start to
+    # report, or for `agbox my init` to replace.
+    made: list[str] = []
+    with contextlib.suppress(AgboxError):
+        agents = cfg.load(root).agents
+        made = _instruct(root, agents)
+        if made:
+            rules.add(root, agents)
     if _git(root, "rev-parse", "-q", "--verify", "HEAD^{commit}") is not None and (
         cfg.is_repository(root)
     ):
+        if made:  # untracked files never enter the clone (workspace.uncommitted)
+            _git(root, "add", "--", *made)
         return
     if shutil.which("git") is None:
         raise AgboxError("git is needed: install it, then try again")
@@ -94,6 +103,19 @@ def complete() -> None:
     _name_the_author(root)
     config = cfg.load(root)
     workspace.first_commit(root, config.hidden, [cfg.settings_names(root)[1]])
+
+
+def _instruct(root: Path, agents: list[str]) -> list[str]:
+    """Write the instruction file of each agent that has none here; the
+    names of those written."""
+    missing = [
+        name
+        for name in (rules.AGENT_FILES.get(a, "AGENTS.md") for a in agents)
+        if not (root / name).exists() and not (root / name).is_symlink()
+    ]
+    for name in missing:
+        cfg.write_in_folder(root / name, INSTRUCTIONS)
+    return missing
 
 
 def _ignore_files(root: Path) -> None:
