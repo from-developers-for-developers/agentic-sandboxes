@@ -27,10 +27,10 @@ import yaml
 
 from . import (
     access,
-    credentials,
     egress,
     mcplog,
     outbound,
+    private,
     projects,
     projectsetup,
     proposal,
@@ -292,31 +292,25 @@ def write_all(
         # as a whole needn't be).
         _write(ssh_authorized_file(config), ssh_client_key)
     if token is not None:
-        credentials.write_private(credential_file(config, agent), token + "\n")
+        private.write(credential_file(config, agent), token + "\n")
     if git is not None and git.tokens:
         shutil.rmtree(git_token_folder(config), ignore_errors=True)
         for number, route in enumerate(git.tokens, 1):
-            credentials.write_private(
-                git_token_folder(config) / str(number), route.secret + "\n"
-            )
+            private.write(git_token_folder(config) / str(number), route.secret + "\n")
     if api_tokens is not None:
         assert len(api_tokens) == len(config.api(agent.name))
         shutil.rmtree(api_token_folder(config), ignore_errors=True)
         for number, secret in enumerate(api_tokens, 1):
-            credentials.write_private(
-                api_token_folder(config) / str(number), secret + "\n"
-            )
+            private.write(api_token_folder(config) / str(number), secret + "\n")
     if tool_tokens is not None and config.tools:
-        credentials.write_private(tools_file(config), tools_setup(config, tool_tokens))
+        private.write(tools_file(config), tools_setup(config, tool_tokens))
     if config.setup:
         _write(projectsetup.file(config), projectsetup.text(config, setup_image, busy))
     if config.outbound == "strict":
         egress.prepare(config)
     if mcplog.servers(config, agent.name):
         mcplog.prepare(config)
-        credentials.write_private(
-            mcp_log_setup_file(config), mcplog.setup(config, agent.name)
-        )
+        private.write(mcp_log_setup_file(config), mcplog.setup(config, agent.name))
     if dockerfile_text is not None:
         _write(state / f"{agent.name}.Dockerfile", dockerfile_text)
     if git_identity is None:

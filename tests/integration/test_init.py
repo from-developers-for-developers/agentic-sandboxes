@@ -16,14 +16,21 @@ from agentic_sandboxes import (
     credentials,
     generate,
     gitrepos,
-    onepassword,
+    providers,
     wizard,
 )
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
 from agentic_sandboxes.cli import initialization
 from agentic_sandboxes.errors import AgboxError
+from agentic_sandboxes.providers import Field, Item
+from agentic_sandboxes.providers.keychain import Keychain
+from agentic_sandboxes.providers.onepassword import OnePassword
 from tests.helpers import ScriptedUI, commit, edit_config, touch
+
+(onepassword,) = (m for m in providers.MANAGERS if isinstance(m, OnePassword))
+# In the menu of where a token is: after 1Password's two ways.
+THIS_MACHINE = 2
 
 
 @pytest.fixture
@@ -180,7 +187,7 @@ def test_the_token_is_offered_once_and_stored(home: Path) -> None:
     with (
         mock.patch("shutil.which", return_value=None),
         mock.patch("getpass.getpass", return_value="sk-ant-oat01-x\n"),
-        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch.object(Keychain, "available", return_value=False),
     ):
         # No sign-in in a container: pasted.
         initialization._offer_token(ScriptedUI(False), "claude")  # type: ignore[arg-type]
@@ -197,7 +204,7 @@ def test_a_pasted_secret_of_no_known_kind_is_not_stored(home: Path) -> None:
     with (
         mock.patch("shutil.which", return_value=None),
         mock.patch("getpass.getpass", return_value="not-a-claude-token"),
-        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch.object(Keychain, "available", return_value=False),
     ):
         initialization._offer_token(ui, "claude")  # type: ignore[arg-type]
         assert credentials.load("claude") is None
@@ -230,7 +237,7 @@ def test_the_git_token_is_offered_with_what_to_make(home: Path, tmp_path: Path) 
     ui.write = written.append  # type: ignore[method-assign]
     entry = cfg.Auth("bb", "f", tmp_path)
     with (
-        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch.object(Keychain, "available", return_value=False),
         mock.patch("builtins.input", return_value=""),  # the default user
         mock.patch("getpass.getpass", return_value="test-token"),
     ):
@@ -251,7 +258,7 @@ def test_a_refusing_keychain_is_noted_and_no_token_asked_for(
     ui = ScriptedUI()
     ui.note = notes.append  # type: ignore[method-assign]
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch.object(Keychain, "available", return_value=True),
         mock.patch("subprocess.run", side_effect=refusing_keychain),
         mock.patch("getpass.getpass") as asked,
     ):
@@ -263,13 +270,13 @@ def test_a_refusing_keychain_is_noted_and_no_token_asked_for(
 
 def test_a_refused_service_account_leaves_init_its_answers(home: Path) -> None:
     notes: list[str] = []
-    ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", initialization.ON_THIS_MACHINE)
+    ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", THIS_MACHINE)
     ui.note = notes.append  # type: ignore[method-assign]
     answers = wizard.Answers(
         agents=["claude"], git=[wizard.GitChoice(ORIGIN, token=True)]
     )
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch.object(Keychain, "available", return_value=True),
         mock.patch.object(onepassword, "_app", return_value=False),
         mock.patch("shutil.which", return_value="/bin/op"),
         mock.patch("subprocess.run", side_effect=refusing_keychain),
@@ -299,7 +306,7 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
         mock.patch.object(tui, "Terminal", return_value=ui),
         mock.patch.object(docker, "checks", return_value=[]),
         mock.patch.object(initialization, "_offer_tokens"),
-        mock.patch.object(credentials, "_keychain", return_value=False),
+        mock.patch.object(Keychain, "available", return_value=False),
         mock.patch("builtins.input", return_value="me"),
         mock.patch("getpass.getpass", return_value="test-token"),
     ):
@@ -307,7 +314,7 @@ def test_init_with_an_https_remote_writes_its_token_entry_and_asks_for_it(
     assert "git        origin → token (auth `example`)" in (ui.summary)
     config = cfg.load(root)
     assert config.git_access == {"origin": "example"}
-    with mock.patch.object(credentials, "_keychain", return_value=False):
+    with mock.patch.object(Keychain, "available", return_value=False):
         # Where init stored it, not this machine's Keychain.
         assert credentials.load(config.auth["example"].token_name) == "me:test-token"
     # The settings init wrote are approved; the remote that gets a credential
@@ -675,10 +682,10 @@ def test_init_again_keeps_the_credentials_mcp_servers_use(configured: Path) -> N
 # ---- a git token in 1Password
 
 GITHUB = gitrepos.remote("origin", "https://github.com/me/app.git")
-TOKEN_ITEM = onepassword.Item("id2", "GitHub token")
+TOKEN_ITEM = Item("id2", "GitHub token")
 FIELDS = [
-    onepassword.Field("username", "op://Dev/GitHub token/username", False),
-    onepassword.Field("credential", "op://Dev/GitHub token/credential", True),
+    Field("username", "op://Dev/GitHub token/username", False),
+    Field("credential", "op://Dev/GitHub token/credential", True),
 ]
 
 
@@ -701,7 +708,7 @@ def in_1password(
 
 def test_a_token_is_picked_by_vault_item_and_field(tmp_path: Path) -> None:
     ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", 1, None)  # the hidden field
-    items = [onepassword.Item("id1", "Bank"), TOKEN_ITEM]
+    items = [Item("id1", "Bank"), TOKEN_ITEM]
     with (
         mock.patch.object(onepassword, "items", return_value=items) as listed,
         mock.patch.object(onepassword, "fields", return_value=FIELDS),
@@ -709,14 +716,14 @@ def test_a_token_is_picked_by_vault_item_and_field(tmp_path: Path) -> None:
         entry = in_1password(ui)
     listed.assert_called_once_with("Dev")
     assert entry == {"token": "op://Dev/GitHub token/credential"}
-    assert onepassword.last_vault() == "Dev"
+    assert onepassword.last_place() == "Dev"
     answers = wizard.Answers(agents=["claude"], auth={"github": entry})
     wizard.write(tmp_path, answers)
-    assert cfg.load(tmp_path).auth["github"].op == entry["token"]
+    assert cfg.load(tmp_path).auth["github"].reference == entry["token"]
 
 
 def test_many_items_are_searched_by_name() -> None:
-    items = [onepassword.Item(str(i), f"Item {i}") for i in range(40)] + [TOKEN_ITEM]
+    items = [Item(str(i), f"Item {i}") for i in range(40)] + [TOKEN_ITEM]
     ui = ScriptedUI(initialization.CHOOSE_ITEM, "Dev", "nothing", "github", 0, 1)
     with (
         mock.patch.object(onepassword, "items", return_value=items),
@@ -727,7 +734,7 @@ def test_many_items_are_searched_by_name() -> None:
 
 
 def test_a_new_item_keeps_the_token_when_the_vault_is_mistyped() -> None:
-    onepassword.remember_vault("Dev")
+    onepassword.remember_place("Dev")
     # New item; its name as proposed; a wrong vault, then the last one used.
     ui = ScriptedUI(initialization.NEW_ITEM, None, "Dve", None)
     made = [AgboxError("no such vault"), "op://Dev/new/credential"]
@@ -762,16 +769,14 @@ def test_a_new_item_from_the_list_keeps_a_host_s_user_name() -> None:
 def test_without_the_1password_cli_it_says_what_to_install() -> None:
     ui = ScriptedUI(
         initialization.CHOOSE_ITEM,
-        initialization.OP_REFERENCE,
+        initialization.TYPE_REFERENCE,
         "not one",
         '"op://Dev/GitHub token/credential"',  # as 1Password copies it
     )
     entry = in_1password(ui, op=None)
     assert entry == {"token": "op://Dev/GitHub token/credential"}
     assert any("brew install 1password-cli" in line for line in ui.lines)
-    ui = ScriptedUI(
-        initialization.NEW_ITEM, initialization.OP_NOT, initialization.ON_THIS_MACHINE
-    )
+    ui = ScriptedUI(initialization.NEW_ITEM, initialization.NOT_READY, THIS_MACHINE)
     assert in_1password(ui, op=None) == {"token": "stored"}
 
 

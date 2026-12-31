@@ -63,13 +63,15 @@ All under `src/agentic_sandboxes/`:
 | `mcplog.py` | That log on the host: which servers it covers, and why not the others; what the proxy is given for it; where it is kept, and for how long; reading it (`agbox mcp-log`, `cli/mcplog.py`). |
 | `egress.py` | The egress log on the host: where it is kept, and each connection's totals from its lines (`agbox egress-log`, `cli/egresslog.py`). `sandbox_proxy.py`'s `Egress` writes it, on every port, with `outbound: strict`. |
 | `sessionlogs.py` | How the proxy's logs are kept on the host, a file per start: making the folder, removing old ones, reading and clearing. |
-| `auth.py` | `auth:` entries on the host: a `token:` entry's stored token, or the one read from 1Password (`onepassword.py`). |
+| `auth.py` | `auth:` entries on the host: a `token:` entry's stored token, or the one its password manager gives (`providers/`). |
 | `access.py` | `git.access`: which token each remote gets (by its name alone), and the sandbox's git setup from it: the proxy's token routes and git's `insteadOf` rewrites, every remote over HTTPS. |
 | `gitrepos.py` | The folder's remotes as git reads them, each named by its repository over HTTPS (an SSH host resolved as your ssh does, `ssh -G`; an SSH URL with a port of its own has none, `Remote.https_unknown`), and the user name a token goes with. |
 | `detect.py` | What `agbox init` proposes: agents, the compose stack, secret-looking files. |
 | `wizard.py` | The questions `agbox init` asks, against a `UI` protocol; it changes nothing itself. Run again where there are settings, it starts from them (`current`) and asks only about what you pick; `texts` splits the answers into `agbox.yaml` and `agbox.local.yaml`. |
 | `tui.py` | The terminal widgets the wizard uses. |
-| `credentials.py` | The agent's token (and the other tokens agbox stores): kept in the macOS Keychain or a private file, never in the folder. Which kind it is (subscription token, API key) is the agent's `Credential` (`agents/`), told by how it starts. |
+| `providers/` | What keeps your tokens on this machine, behind one contract (`base.py`): a `Store` keeps agbox's own by name (`keychain.py`, `privatefile.py`; the first available is used), a `PasswordManager` is yours, read by reference at each start (`onepassword.py`). `__init__.py` lists them and picks; see [Adding a token provider](#adding-a-token-provider). |
+| `private.py` | Writing a file only you can read. |
+| `credentials.py` | The agent's token (and the other tokens agbox stores), checked and kept in this machine's store (`providers.store`), never in the folder. Which kind it is (subscription token, API key) is the agent's `Credential` (`agents/`), told by how it starts. |
 | `agents/` | One module per agent (`claude.py`): how to install it, its command, its home folder and managed settings and MCP paths. |
 | `assets/` | The shell scripts the image runs: `setup.sh` (build time), `entrypoint.sh` (every start) and `certificate.sh`, which makes the certificate for `security.api_tokens`' hosts. |
 | `cli/` | The command line: `parser`, `main` (dispatch and error reporting), `initialization`, `sandbox` (build, start, shell; goes on with the agent's last conversation after an applied proposal), `proposals` (asks you about the agent's proposal), `domains`, `token` (the agent's token: stored after its kind is checked, or got from `claude setup-token` in a throwaway container of agbox's own sign-in image: the default base and the agent's CLI, `generate.setup_dockerfile`). |
@@ -169,6 +171,33 @@ on every start:
 | Docker volume `agbox-<folder>-<hash>_workspace` (an added project's: `…_workspace-<its folder>-<hash>`) | The agent's clone | The agent; your commits come in through the helper |
 
 `XDG_CONFIG_HOME` and `XDG_CACHE_HOME` move these, as usual.
+
+## Adding a token provider
+
+A password manager (LastPass, Bitwarden…) or another place for agbox's own
+tokens is one module in `providers/` and one line:
+
+1. Write a class that fulfils `PasswordManager` or `Store` (`base.py`; what
+   each method promises is said there). Give a password manager a reference
+   form of its own (1Password's is `op://vault/item/field`): it is how agbox
+   tells whose a `token:` is.
+2. Add it to `MANAGERS` or `STORES` in `providers/__init__.py`. The first
+   available store is this machine's, so one goes before `PrivateFile`,
+   which always is.
+
+The settings (`token:`, `user:`), each start, `agbox init`'s menus, and
+`agbox auth` with the manager's own account, if it has one (`Account`), take
+it from there. `tests/unit/test_providers.py` holds every provider listed to
+the contract; its own commands and errors get tests beside it, as
+`test_onepassword.py`. Then name it in the texts, which are written by hand:
+`git-and-credentials.md`, `configuration.md`, the comments of the
+`agbox.yaml` template (`config.py`) and, when it has an account, `agbox auth`'s
+help (`cli/parser.py`).
+
+A token must never be in an error or in a command's arguments, and a
+provider that can't say whether it has one raises an `AgboxError`, never
+answers "none": callers would fall back to something wider. (The Keychain's
+`security` takes a new token as an argument only, for the moment it runs.)
 
 ## Design decisions
 

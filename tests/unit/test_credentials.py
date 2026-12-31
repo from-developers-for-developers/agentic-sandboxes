@@ -11,11 +11,12 @@ import pytest
 from agentic_sandboxes import credentials
 from agentic_sandboxes.config import config_home
 from agentic_sandboxes.errors import AgboxError
+from agentic_sandboxes.providers.keychain import Keychain
 
 
 @pytest.fixture
 def no_keychain() -> object:
-    with mock.patch.object(credentials, "_keychain", return_value=False):
+    with mock.patch.object(Keychain, "available", return_value=False):
         yield
 
 
@@ -47,8 +48,8 @@ def test_on_macos_the_keychain_keeps_it() -> None:
         return subprocess.CompletedProcess(args, 0, out, "")
 
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
-        mock.patch.object(credentials.subprocess, "run", side_effect=run),
+        mock.patch.object(Keychain, "available", return_value=True),
+        mock.patch("subprocess.run", side_effect=run),
     ):
         credentials.store("claude", "sk-ant-oat01-abc")
         assert credentials.load("claude") == "sk-ant-oat01-abc"
@@ -65,8 +66,8 @@ def test_on_macos_the_keychain_keeps_it() -> None:
 def test_a_keychain_refusal_is_reported() -> None:
     failed = subprocess.CompletedProcess([], 45, "", "User canceled")
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
-        mock.patch.object(credentials.subprocess, "run", return_value=failed),
+        mock.patch.object(Keychain, "available", return_value=True),
+        mock.patch("subprocess.run", return_value=failed),
         pytest.raises(AgboxError, match="User canceled"),
     ):
         credentials.store("claude", "sk-ant-oat01-abc")
@@ -89,7 +90,7 @@ def _security(code: int, stderr: str) -> mock.MagicMock:
 
 def test_an_entry_the_keychain_has_not_is_none() -> None:
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch.object(Keychain, "available", return_value=True),
         mock.patch("subprocess.run", _security(NOT_FOUND, "could not be found")),
     ):
         assert credentials.load("claude") is None
@@ -102,7 +103,7 @@ def test_a_refused_entry_is_not_a_missing_one(
     action: Callable[[str], object], code: int, reason: str
 ) -> None:
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch.object(Keychain, "available", return_value=True),
         mock.patch("subprocess.run", _security(code, reason)),
         pytest.raises(AgboxError, match="Keychain") as stopped,
     ):
@@ -115,7 +116,7 @@ def test_a_refused_entry_is_not_a_missing_one(
 def test_an_empty_answer_of_the_keychain_is_not_a_missing_entry() -> None:
     answer = subprocess.CompletedProcess([], 0, "\n", "")
     with (
-        mock.patch.object(credentials, "_keychain", return_value=True),
+        mock.patch.object(Keychain, "available", return_value=True),
         mock.patch("subprocess.run", return_value=answer),
         pytest.raises(AgboxError, match="Keychain"),
     ):

@@ -13,7 +13,6 @@ import pytest
 
 from agentic_sandboxes import (
     approval,
-    credentials,
     generate,
     proposal,
     sshhost,
@@ -22,6 +21,7 @@ from agentic_sandboxes import (
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import AGENTS
 from agentic_sandboxes.cli import sshconnect
+from agentic_sandboxes.providers import keychain
 from tests.helpers import project
 
 cli_main = importlib.import_module("agentic_sandboxes.cli.main")
@@ -36,7 +36,7 @@ def names(root: Path) -> dict[str, object]:
         "cache": cfg.cache_dir(),
         "state": config.state_dir,
         "libs": sshlibs.folder(),
-        "keychain": credentials.keychain_service(),
+        "keychain": keychain.service(),
         "project": generate.project_name(config),
         "image": generate.image_name(config, CLAUDE),
         "volumes": tuple(generate.home_volume_names(config, CLAUDE)),

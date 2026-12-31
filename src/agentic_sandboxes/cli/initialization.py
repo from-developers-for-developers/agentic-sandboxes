@@ -21,8 +21,8 @@ from .. import (
     docker,
     generate,
     gitrepos,
-    onepassword,
     outbound,
+    providers,
     workspace,
 )
 from .. import config as cfg
@@ -33,6 +33,7 @@ from .sandbox import known_agent
 
 if TYPE_CHECKING:
     from .. import tui, wizard
+    from ..providers import PasswordManager
 
 
 # What init returns, not an exit code, when you left the settings to the agent:
@@ -398,8 +399,8 @@ def _confirm_changes(
 
 def _set_up_git(ui: tui.Terminal, answers: wizard.Answers) -> None:
     """`auth` and `git.access` from the git step's choices: a token per
-    remote that gets one, stored on this machine, or in 1Password when you
-    use it here and choose so."""
+    remote that gets one, stored on this machine, or in a password manager
+    when you use one here and choose so."""
     from .. import wizard
 
     remotes: dict[str, list[gitrepos.Remote]] = {}
@@ -408,70 +409,85 @@ def _set_up_git(ui: tui.Terminal, answers: wizard.Answers) -> None:
             name = wizard.token_name(choice.remote)
             remotes.setdefault(name, []).append(choice.remote)
             answers.access[choice.remote.name] = name
-    use_1password = False
-    if remotes:
-        try:
-            use_1password = onepassword.available()
-        except AgboxError as error:
-            # Nothing is written yet: your answers are not lost for it. 1Password
-            # is still offered; using it needs the entry, and says so again.
-            ui.note(f"⚠ {approval.shown(str(error))}")
-            use_1password = True
+    managers = _managers(ui) if remotes else []
     for name, given in remotes.items():
-        entry = _from_1password(ui, given) if use_1password else None
+        entry = _from_manager(ui, managers, given) if managers else None
         answers.auth[name] = entry or {"token": cfg.TOKEN_STORED}
 
 
-# Where a git token is.
-CHOOSE_ITEM, NEW_ITEM, ON_THIS_MACHINE = range(3)
-# With the 1Password app alone: what to do without its CLI.
-OP_READY, OP_REFERENCE, OP_NOT = range(3)
+def _managers(ui: tui.Terminal) -> list[PasswordManager]:
+    """The password managers you use here."""
+    found = []
+    for manager in providers.MANAGERS:
+        try:
+            if manager.available():
+                found.append(manager)
+        except AgboxError as error:
+            # Nothing is written yet: your answers are not lost for it. It is
+            # still offered; using it says so again.
+            ui.note(f"⚠ {approval.shown(str(error))}")
+            found.append(manager)
+    return found
+
+
+# Where a git token is: for each password manager these two, then this machine.
+CHOOSE_ITEM, NEW_ITEM = WAYS = range(2)
+# With a password manager's app alone: what to do without its command.
+NOW_READY, TYPE_REFERENCE, NOT_READY = range(3)
 # As many items as a terminal shows at once; more are searched by name.
 ITEMS_SHOWN = 15
 
 
-def _from_1password(
+def _from_manager(
     ui: tui.Terminal,
+    managers: list[PasswordManager],
     remotes: list[gitrepos.Remote],
     how_to_get: str = gitrepos.HOW_TO_GET,
 ) -> dict[str, str] | None:
-    """The `auth` entry of a token in 1Password: a field picked there, or an
-    item made for it now; None: the token is kept on this machine."""
+    """The `auth` entry of a token in a password manager: a field picked there,
+    or an item made for it now; None: the token is kept on this machine."""
     shown = ", ".join(dict.fromkeys(r.shown for r in remotes))
     ui.write(f"   Where is the token for {shown}?")
     ui.write(f"   ({how_to_get})")
     while True:
         where = ui.select(
             [
-                "1Password  choose an item you have",
-                "1Password  a new item: paste the token, agbox saves it there",
+                *(
+                    f"{manager.title}  {way}"
+                    for manager in managers
+                    for way in (
+                        "choose an item you have",
+                        "a new item: paste the token, agbox saves it there",
+                    )
+                ),
                 "This machine  paste the token next",
             ],
             CHOOSE_ITEM,
         )
-        if where == ON_THIS_MACHINE:
+        if where == len(managers) * len(WAYS):
             return None
-        if shutil.which("op") is None:
-            ui.note(f"To use 1Password, {onepassword.SETUP}.")
+        manager, way = managers[where // len(WAYS)], where % len(WAYS)
+        if not manager.ready():
+            ui.note(f"To use {manager.title}, {manager.setup}.")
             ready = ui.select(
                 [
                     "Done, go on",
-                    "Type a secret reference instead  op://vault/item/field",
+                    f"Type a secret reference instead  {manager.reference_form}",
                     "Back",
                 ],
-                OP_READY,
+                NOW_READY,
             )
-            if ready == OP_REFERENCE:
-                reference = _typed_reference(ui)
+            if ready == TYPE_REFERENCE:
+                reference = _typed_reference(ui, manager)
                 if reference is not None:
                     return {"token": reference}
-            if ready != OP_READY or shutil.which("op") is None:
+            if ready != NOW_READY or not manager.ready():
                 continue
         try:
-            if where == CHOOSE_ITEM:
-                entry = _chosen_item(ui, remotes)
+            if way == CHOOSE_ITEM:
+                entry = _chosen_item(ui, manager, remotes)
             else:
-                entry = _new_item(ui, remotes)
+                entry = _new_item(ui, manager, remotes)
         except AgboxError as error:
             ui.note(f"⚠ {approval.shown(str(error))}")
             continue
@@ -483,47 +499,47 @@ def _from_1password(
 def place_token(
     ui: tui.Terminal, where: str, host: str, how_to_get: str
 ) -> dict[str, str] | None:
-    """The `auth` entry of a token the agent's setup needs, in 1Password when
-    you use it here and choose so; None: kept on this machine."""
-    try:
-        if not onepassword.available():
-            return None
-    except AgboxError as error:
-        ui.note(f"⚠ {approval.shown(str(error))}")
+    """The `auth` entry of a token the agent's setup needs, in a password
+    manager when you use one here and choose so; None: kept on this machine."""
+    managers = _managers(ui)
+    if not managers:
+        return None
     remote = gitrepos.Remote(where, where, gitrepos.parse(f"https://{where}"))
     if remote.repo is None:  # a host alone
         remote = gitrepos.Remote(host, host, None)
-    return _from_1password(ui, [remote], how_to_get)
+    return _from_manager(ui, managers, [remote], how_to_get)
 
 
-def _typed_reference(ui: tui.Terminal) -> str | None:
+def _typed_reference(ui: tui.Terminal, manager: PasswordManager) -> str | None:
     while True:
         text = ui.text("Secret reference (empty: back)").strip().strip("\"'")
-        if not text or onepassword.is_reference(text):
+        if not text or manager.is_reference(text):
             return text or None
-        ui.note("Not a secret reference: op://vault/item/field, by names or IDs.")
+        ui.note(f"Not a secret reference: {manager.reference_form}, by names or IDs.")
 
 
-def _vault(ui: tui.Terminal, prompt: str) -> str:
-    """The vault to use, the last one proposed; "": back."""
-    vault = ui.text(prompt, onepassword.last_vault()).strip()
-    if vault:
-        ui.write("   Asking 1Password; approve it there if it asks…")
-    return vault
+def _place(ui: tui.Terminal, manager: PasswordManager, to: str) -> str:
+    """The vault (or what it calls one) to use, the last one proposed; "":
+    back."""
+    prompt = f"{manager.place} to {to} (its name; empty: back)"
+    place = ui.text(prompt, manager.last_place()).strip()
+    if place:
+        ui.write(f"   Asking {manager.title}; approve it there if it asks…")
+    return place
 
 
 def _chosen_item(
-    ui: tui.Terminal, remotes: list[gitrepos.Remote]
+    ui: tui.Terminal, manager: PasswordManager, remotes: list[gitrepos.Remote]
 ) -> dict[str, str] | None:
     """The field picked in a vault; None: back."""
-    vault = _vault(ui, "Vault to look in (its name; empty: back)")
-    if not vault:
+    place = _place(ui, manager, "look in")
+    if not place:
         return None
-    items = onepassword.items(vault)
-    onepassword.remember_vault(vault)
+    items = manager.items(place)
+    manager.remember_place(place)
     if not items:
-        ui.note(f"{approval.shown(vault)} holds no items yet: a new one, then.")
-        return _new_item(ui, remotes)
+        ui.note(f"{approval.shown(place)} holds no items yet: a new one, then.")
+        return _new_item(ui, manager, remotes)
     shown = items
     while len(shown) > ITEMS_SHOWN:
         part = ui.text(f"{len(shown)} items; part of the name").strip().casefold()
@@ -534,10 +550,10 @@ def _chosen_item(
     new = "None of these  make a new item: paste the token"
     picked = ui.select([*(approval.shown(i.title) for i in shown), new, "Back"], 0)
     if picked == len(shown):
-        return _new_item(ui, remotes)
+        return _new_item(ui, manager, remotes)
     if picked > len(shown):
         return None
-    fields = onepassword.fields(vault, shown[picked])
+    fields = manager.fields(place, shown[picked])
     if not fields:
         ui.note(f"{approval.shown(shown[picked].title)} has no field with a value.")
         return None
@@ -552,7 +568,7 @@ def _chosen_item(
 
 
 def _new_item(
-    ui: tui.Terminal, remotes: list[gitrepos.Remote]
+    ui: tui.Terminal, manager: PasswordManager, remotes: list[gitrepos.Remote]
 ) -> dict[str, str] | None:
     """An API Credential item made in a vault, for a token pasted now; None:
     back. Made at once: it stays if init is stopped after."""
@@ -571,16 +587,16 @@ def _new_item(
     if user == gitrepos.DEFAULT_USER:
         user = ""  # what a token alone goes with anyway
     while True:
-        vault = _vault(ui, "Vault to save it in (its name; empty: back)")
-        if not vault:
+        place = _place(ui, manager, "save it in")
+        if not place:
             return None
         try:
-            reference = onepassword.create(vault, title, token, user)
+            reference = manager.create(place, title, token, user)
             break
         except AgboxError as error:  # a name mistyped: the token isn't lost
             ui.note(f"⚠ {approval.shown(str(error))}")
-    onepassword.remember_vault(vault)
-    ui.done(f"saved the token in 1Password, as {approval.shown(title)}")
+    manager.remember_place(place)
+    ui.done(f"saved the token in {manager.title}, as {approval.shown(title)}")
     return {"token": reference, **({"user": user} if user else {})}
 
 
@@ -656,12 +672,13 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
 
 def _offer_git_token(ui: tui.Terminal, entry: cfg.Auth, alone: bool = False) -> None:
     """Store a token entry's token now, if none is stored yet; one in
-    1Password stays there. alone: no user name is asked for."""
+    a password manager stays there. alone: no user name is asked for."""
     from .auth import ask_secret
 
-    if entry.op is not None:
-        if shutil.which("op") is None:
-            ui.note(f"Before the first start: {onepassword.SETUP}.")
+    if entry.reference is not None:
+        manager = providers.manager_of(entry.reference)
+        if manager is not None and not manager.ready():
+            ui.note(f"Before the first start: {manager.setup}.")
         return
     stored = _is_stored(ui, entry.token_name)
     if stored is None:

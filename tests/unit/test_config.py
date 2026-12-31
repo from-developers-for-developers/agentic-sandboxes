@@ -346,7 +346,8 @@ def test_your_own_settings_in_agbox_local_yaml_win_one_by_one(root: Path) -> Non
         "sandbox:\n  memory: 8g\n"
     )
     config = cfg.load(root)
-    assert config.auth["deploy"].op == "op://Me/Deploy/credential"  # yours, by name
+    # Yours, by name.
+    assert config.auth["deploy"].reference == "op://Me/Deploy/credential"
     assert config.git_access == {"origin": "deploy", "upstream": "deploy"}
     assert config.git_identity == {"email": "me@example.com"}
     assert config.memory == "8g"

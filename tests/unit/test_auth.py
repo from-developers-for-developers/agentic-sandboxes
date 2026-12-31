@@ -30,8 +30,8 @@ def test_auth_and_access_are_read(tmp_path: Path) -> None:
         "  deploy:\n    token: 'op://V/Deploy/credential'\n  bb:\n    token: stored\n",
         "    origin: deploy\n    upstream: bb\n",
     )
-    assert config.auth["deploy"].op == "op://V/Deploy/credential"
-    assert config.auth["bb"].op is None
+    assert config.auth["deploy"].reference == "op://V/Deploy/credential"
+    assert config.auth["bb"].reference is None
     assert config.auth["bb"].token_name == f"auth:{config.folder_id}:bb"
     assert config.git_access == {"origin": "deploy", "upstream": "bb"}
 
@@ -125,7 +125,7 @@ def test_global_auth_is_under_the_folders_own(tmp_path: Path) -> None:
     root = project(tmp_path)
     config = settings(root, "  deploy:\n    token: stored\n")
     assert config.auth["bb"].token_name == "auth:global:bb"
-    assert config.auth["deploy"].op is None  # the folder's wins
+    assert config.auth["deploy"].reference is None  # the folder's wins
     assert config.auth["deploy"].scope == config.folder_id
 
 
