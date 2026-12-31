@@ -105,7 +105,7 @@ has no git token, no tool's token and no MCP server (nor the project's own
 tries the build and the tests, asks you in the chat what it can't work out,
 and writes one proposal. When you type `/exit`, agbox shows it, as
 [below](#the-agent-checks-its-own-sandbox), with what lets something in or out
-listed apart. In this run it may hold, besides the usual:
+last. In this run it may hold, besides the usual:
 
 | Proposal key | Setting | Limits |
 | --- | --- | --- |
@@ -349,7 +349,9 @@ agbox egress-log                 # where its connections went, and how much was 
 Changes apply at once in running sandboxes. The list lives on your machine in
 `~/.config/agbox/`, not in the folder, so neither the agent nor a commit that
 you pull can widen it. When the agent hits a refused domain, the error tells
-it to ask you for `agbox allow …`.
+it to ask you for `agbox allow …`. In its first check it also suggests the hosts
+the project needs, for you to agree to
+([below](#the-agent-checks-its-own-sandbox)).
 
 Good to know:
 
@@ -765,19 +767,49 @@ missing. It can't change the settings itself: it writes a proposal, and
 tells you to type `/exit`. agbox then shows it on your machine and asks:
 
 ```
-agbox: the agent proposes these changes to its sandbox:
-  /path/to/project/agbox.yaml:
-    sandbox.install  + apt-get update && apt-get install -y php8.3-cli
-        why: composer.json requires PHP ^8.3; the image has no PHP
-  this folder's outbound list (applies at once, like `agbox allow`):
+agbox: the agent proposes 2 changes to its sandbox
+  One at a time; a no to any stops, and changes nothing.
+
+── 1 of 2 ─────────────────────────────────────────────────────────
+
+  Run a command as root while the image is built
+  sandbox.install in /path/to/project/agbox.yaml
+
+    + apt-get update && apt-get install -y php8.3-cli
+
+  Why      composer.json requires PHP ^8.3; the image has no PHP
+
+  Agree? [y/n] y
+  ✔ agreed
+
+── 2 of 2 ─────────────────────────────────────────────────────────
+
+  Let the sandbox connect to a domain, with its subdomains
+  this folder's outbound list, on this machine; applies at once
+
     + repo.packagist.org
-        why: composer install downloads packages from there
-agbox: apply them and rebuild the sandbox? [y/N]
+
+  Why      composer install downloads packages from there
+  Careful  it can receive anything the agent can read
+
+  Agree, and apply all of them and rebuild the sandbox? [y/n]
 ```
 
-On a yes, agbox adds them to `agbox.yaml` itself (keeping your comments,
-each line with its reason as a comment), allows the domains, rebuilds the
-sandbox and starts the agent again, going on with its last conversation, to
+Each change needs its own `y`; Enter alone asks again. The first `n` stops:
+nothing is applied, and the proposal is dropped. What a change adds is green,
+what it replaces red (no colour with `NO_COLOR` set). `↪` marks a line that
+was too long for the terminal. Settings and build files that changed since you
+approved them are gone through the same way, each changed place by itself.
+
+With strict outbound, the agent also looks for the hosts the work will need
+before one is refused: package registries, the project's home page, the
+documentation and API references it points to, the APIs its code calls. Those
+you agree to go on this folder's [outbound list](#the-outbound-list), on your
+machine, never into `agbox.yaml`: a commit could widen it there.
+
+Once you agreed to all, agbox adds the settings to `agbox.yaml` itself (keeping
+your comments, each line with its reason as a comment), allows the domains,
+rebuilds the sandbox and starts the agent again, going on with its last conversation, to
 check the result (in a new one if there is none to go on with); it can
 propose again what still fails, up to three rounds in one run.
 `agbox resume` does the same. If the sandbox won't start with the change, `agbox.yaml` goes back as it was and the agent is

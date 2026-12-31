@@ -374,6 +374,8 @@ def _confirm_changes(
 ) -> bool:
     """Show what writing `texts` changes in each file and ask; False when
     nothing changes or the user says no."""
+    from .. import tui
+
     changed = False
     for name, text in texts.items():
         if text is None:
@@ -387,7 +389,7 @@ def _confirm_changes(
         for line in difflib.unified_diff(
             before.splitlines(), text.splitlines(), f"{name} (now)", name, lineterm=""
         ):
-            ui.write(f"   {approval.shown(line)}")
+            ui.write(f"   {tui.diff_line(approval.shown(line), ui.color)}")
     if not changed:
         ui.note("Nothing changes.")
         return False

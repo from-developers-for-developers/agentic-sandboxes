@@ -16,7 +16,6 @@ approved text. Build options that hand host secrets to a build (`ssh`,
 
 from __future__ import annotations
 
-import difflib
 import json
 import sys
 from pathlib import Path
@@ -84,7 +83,8 @@ def inputs(config: Config) -> dict[str, str]:
 def check(config: Config, store: Path, interactive: bool | None = None) -> None:
     """Return when the build inputs are the approved ones; show a change and
     ask; raise when it is refused."""
-    from .approval import confirm, shown
+    from . import review
+    from .approval import confirm, confirm_each, shown
 
     current = inputs(config)
     approved = load(store)
@@ -107,19 +107,23 @@ def check(config: Config, store: Path, interactive: bool | None = None) -> None:
             "approved it:",
             file=sys.stderr,
         )
-        for name in sorted(set(current) | set(approved)):
-            if current.get(name) != approved.get(name):
-                sys.stderr.writelines(
-                    f"{shown(line)}\n"
-                    for line in difflib.unified_diff(
-                        (approved.get(name) or "").splitlines(),
-                        (current.get(name) or "").splitlines(),
-                        f"{name} (approved)",
-                        f"{name} (now)",
-                        lineterm="",
-                    )
+        confirm_each(
+            interactive,
+            [
+                change
+                for name in sorted(set(current) | set(approved))
+                if current.get(name) != approved.get(name)
+                for change in review.of_texts(
+                    "What the image is built from changed",
+                    name,
+                    approved.get(name),
+                    current.get(name),
                 )
-                sys.stderr.write("\n")
+            ],
+            "build from this",
+        )
+        save(store, current)
+        return
     confirm(interactive)
     save(store, current)
 

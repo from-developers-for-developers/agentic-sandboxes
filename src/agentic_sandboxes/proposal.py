@@ -27,7 +27,7 @@ from typing import Any
 
 import yaml
 
-from . import approval, outbound, setupproposal
+from . import approval, outbound, review, setupproposal
 from .config import (
     CONFIG_NAME,
     OVERRIDE_NAME,
@@ -76,6 +76,8 @@ LISTS = (
     "sandbox.copy",
     "security.hidden",
 )
+INSTALL_TITLE = "Run a command as root while the image is built"
+SETUP_TITLE = "Run a command in the clone before the agent starts"
 SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 
 
@@ -300,42 +302,50 @@ def _unique(entries: list[Entry], present: list[str]) -> list[Entry]:
     return found
 
 
-def describe(config: Config, proposal: Proposal) -> list[str]:
-    """The proposal as lines to show, each value with its reason."""
-    shown = approval.shown
-    lines: list[str] = []
-    changes = setupproposal.describe(proposal.more, risky=False)
-    if proposal.settings or changes:
-        where = config.settings_file
-        scope = " (your global settings: every folder that uses them)"
-        lines.append(f"{where}{scope if config.is_global else ''}:")
-        for entry in proposal.install:
-            lines.append(f"  sandbox.install  + {shown(entry.value)}")
-            lines.append(f"      why: {shown(entry.why)}")
-        for entry in proposal.setup:
-            lines.append(f"  sandbox.setup    + {shown(entry.value)}")
-            lines.append(f"      why: {shown(entry.why)}")
-        if proposal.image is not None:
-            old = config.image or "(agbox's default)"
-            lines.append(
-                f"  sandbox.image    {shown(old)} -> {shown(proposal.image.value)}"
-            )
-            lines.append(f"      why: {shown(proposal.image.why)}")
-        for entry in proposal.services:
-            lines.append(f"  sandbox.services + {shown(entry.value)}")
-            lines.append(f"      why: {shown(entry.why)}")
-    lines += changes
-    risky = setupproposal.describe(proposal.more, risky=True)
-    if risky:
-        lines += ["look at these closely, they let something in or out:", *risky]
-    if proposal.domains:
-        lines.append(
-            "this folder's outbound list (applies at once, like `agbox allow`):"
+def changes(config: Config, proposal: Proposal) -> list[review.Change]:
+    """The proposal as the changes you go through, each with its reason."""
+    shared = str(config.settings_file)
+    if config.is_global:
+        shared += " (your global settings: every folder that uses them)"
+    found = [
+        review.Change(title, f"{key} in {shared}", review.body(e.value), e.why)
+        for title, key, new in (
+            (INSTALL_TITLE, "sandbox.install", proposal.install),
+            (SETUP_TITLE, "sandbox.setup", proposal.setup),
         )
-        for entry in proposal.domains:
-            lines.append(f"  + {shown(entry.value)}")
-            lines.append(f"      why: {shown(entry.why)}")
-    return lines
+        for e in new
+    ]
+    if proposal.image is not None:
+        old = config.image or "(agbox's default)"
+        found.append(
+            review.Change(
+                "Build the sandbox from another base image",
+                f"sandbox.image in {shared}",
+                review.body(proposal.image.value, old),
+                proposal.image.why,
+            )
+        )
+    found += [
+        review.Change(
+            "Let the agent reach a service of your compose project",
+            f"sandbox.services in {shared}",
+            review.body(e.value),
+            e.why,
+        )
+        for e in proposal.services
+    ]
+    found += setupproposal.changes(proposal.more, shared)
+    found += [
+        review.Change(
+            "Let the sandbox connect to a domain, with its subdomains",
+            "this folder's outbound list, on this machine; applies at once",
+            review.body(e.value),
+            e.why,
+            ("it can receive anything the agent can read",),
+        )
+        for e in proposal.domains
+    ]
+    return found
 
 
 def summary(proposal: Proposal) -> str:

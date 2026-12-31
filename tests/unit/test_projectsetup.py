@@ -392,7 +392,9 @@ def test_the_agent_can_propose_it(root: Path) -> None:
     assert found is not None
     assert [e.value for e in found.setup] == ["npm run build"]
     assert found.settings
-    assert "  sandbox.setup    + npm run build" in proposal.describe(config, found)
+    (change,) = proposal.changes(config, found)
+    assert change.where.startswith("sandbox.setup in ")
+    assert change.body == (("+", "npm run build"),)
     applied = proposal.apply(config, found)
     assert applied.config.setup == ["npm ci", "npm run build"]
     assert "sandbox.setup + `npm run build`" in applied.summary

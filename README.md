@@ -95,8 +95,10 @@ its own settings.
 At the first start the agent checks what the project needs (tools, versions,
 services, domains) and proposes what its sandbox is missing, and the commands
 that set the project up for everyone (`sandbox.setup`). When you type
-`/exit`, agbox shows the proposal with the agent's reason for each line, and
-applies it, rebuilds and lets the agent check the result only if you agree.
+`/exit`, agbox shows each change by itself with the agent's reason, and
+applies them, rebuilds and lets the agent check the result only if you agree
+to every one. The hosts it suggests (registries, documentation, APIs) are among
+them.
 Later, `/agbox-setup` in the agent does the same for whatever is missing.
 `/agbox-security-check` has the agent check from the inside that the sandbox
 holds, and list the secrets still readable in it (by place, never value).

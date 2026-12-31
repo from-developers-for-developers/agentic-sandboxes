@@ -8,6 +8,8 @@ what agbox does not do yet, is in
 
 ## 2026-12-31
 
+- Changed: you go through what the agent proposes one change at a time, each shown by itself with its reason and what it lets in or out; a no to any stops and applies nothing. Settings and build files that changed since you approved them are asked about the same way.
+- Added: the agent looks for the hosts the project needs (registries, home page, documentation, API references, APIs) and suggests them for the folder's outbound list.
 - Added: `agbox init` can leave the setup to the agent: it explores the project with safe defaults and no tokens but its own, then proposes the whole configuration, which you review, giving any token, in your terminal. `4b6c81b`
 
 ## 2026-12-30

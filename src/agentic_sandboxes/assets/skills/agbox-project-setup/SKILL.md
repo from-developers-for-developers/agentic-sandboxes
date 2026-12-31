@@ -50,7 +50,8 @@ If `AGBOX` is not `1` in the environment, you are not in agbox: say so, stop.
    `CLAUDE.md`/`AGENTS.md`, `.mcp.json`, `git remote -v`. List the runtimes,
    package managers, tools and services the usual work uses.
 2. **Compare** with what is here: `<tool> --version`, `/etc/os-release`,
-   `uname -m`, the services by name, the domains listed.
+   `uname -m`, the services by name, the domains listed. Look for the hosts
+   the work needs (see "Hosts to suggest" below).
 3. **Try it**: install the dependencies, build, run the tests, as far as that
    goes without root. Each failure names something to propose. Output to
    `/tmp`; leave `git status` as it was.
@@ -130,4 +131,4 @@ you could not check and why, and what is left for the user. Then, when you
 wrote a proposal, the last thing in your answer, alone on its lines:
 
 > ## 👉 Type `/exit` now
-> agbox then shows your proposal and asks you; nothing changes if you say no.
+> agbox then shows each change and asks you; nothing changes if you say no to any.

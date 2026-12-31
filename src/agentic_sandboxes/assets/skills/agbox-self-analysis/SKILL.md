@@ -79,7 +79,8 @@ is proposed and applied.
    enough to confirm. With `strict`, only service names resolve
    (`getent hosts github.com` finds nothing, by design): a tool that fails
    with "could not resolve" is not using the proxy (`HTTPS_PROXY`), which is
-   what to fix, not DNS.
+   what to fix, not DNS. On a first start, look for the hosts too that the
+   work will need later (see "Hosts to suggest" below).
 5. **Services.** Databases, caches and other services the project's settings
    point to: are they reachable by name (`getent hosts <name>`, then the
    port)? The host is blocked but for the TCP ports `AGBOX_HOST_PORTS` lists
@@ -168,6 +169,6 @@ Brief: no prose around the table, no re-listing of what is fine.
    line each above it):
 
    > ## 👉 Type `/exit` now
-   > agbox then shows your proposal and asks you; nothing changes if you say no.
+   > agbox then shows each change and asks you; nothing changes if you say no to any.
 
 If everything is ready, say so in one line, with no table and no block.

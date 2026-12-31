@@ -25,7 +25,7 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from . import approval, gitrepos, hidden, outbound, workspace
+from . import gitrepos, hidden, outbound, review, workspace
 from .agents import AGENTS
 from .config import (
     OVERRIDE_NAME,
@@ -64,6 +64,15 @@ SETTING = {
     MCP: "agent.mcp",
     GIT_TOKENS: "git.access",
     API_TOKENS: "security.api_tokens",
+}
+TITLE = {
+    HIDDEN: "Hide files from the agent: they read as empty",
+    REPLACE: "Show the agent a stand-in for a hidden file",
+    COPY: "Copy something git ignores into the sandbox",
+    ENV: "Set a variable for the agent",
+    MCP: "Give the agent an MCP server",
+    GIT_TOKENS: "Let the agent fetch from and push to a git remote",
+    API_TOKENS: "Let the agent's tools call an API with a token of yours",
 }
 HTTP_PORTS = {"https": 443, "http": 80}
 
@@ -238,7 +247,9 @@ def _replaced(config: Config, item: Item, patterns: list[str]) -> Item | None:
             f"the proposal shows {source} in place of {target}, but {source} is not "
             "a file git holds on this machine, or it is hidden; commit it here first"
         )
-    return replace(item, name=target, value=source, old=config.replace.get(target, ""))
+    now = config.replace.get(target)
+    old = f"{target} shows {now}" if now else ""
+    return replace(item, name=target, value=source, old=old)
 
 
 def _inside(path: str) -> str | None:
@@ -267,7 +278,7 @@ def _variable(config: Config, item: Item, patterns: list[str]) -> Item | None:
         return None
     # agbox.local.yaml's wins: one there is changed there.
     own = item.own or item.name in config.local_env
-    return replace(item, own=own, old=now or "")
+    return replace(item, own=own, old="" if now is None else f"{item.name}={now}")
 
 
 def _mcp(config: Config, item: Item, patterns: list[str]) -> Item | None:
@@ -287,7 +298,7 @@ def _mcp(config: Config, item: Item, patterns: list[str]) -> Item | None:
     if now == entry:
         return None
     own = item.own or item.name in config.local_mcp.get(agent, {})
-    old = _json(now) if now else ""
+    old = f"{item.name} {_json(now, 2)}" if now else ""
     return replace(item, value=entry, own=own, token=token, old=old, agent=agent)
 
 
@@ -375,30 +386,33 @@ def _url_host(url: str) -> str:
 # ---- showing them
 
 
-def describe(items: Iterable[Item], risky: bool) -> list[str]:
-    """The items that are `risky`, or the others, as lines to show."""
-    shown = approval.shown
-    lines: list[str] = []
-    for item in items:
-        if (item.key in RISKY) != risky:
-            continue
-        lines.append(f"  {SETTING[item.key]:<16} {shown(_text(item))}")
-        if item.old:
-            lines.append(f"      instead of: {shown(item.old)}")
+def changes(items: Iterable[Item], shared: str) -> list[review.Change]:
+    """The items as the changes you go through, what lets something in or out
+    last. shared: agbox.yaml, as shown."""
+    found = []
+    for item in sorted(items, key=lambda i: i.key in RISKY):
+        file = f"{OVERRIDE_NAME} (yours alone)" if item.own else shared
+        careful = []
         if item.token is not None:
-            lines.append(
-                f"      token: one you give goes to {shown(item.token.where)}, added "
-                "by the proxy; the agent never sees it, and can use it there"
+            careful.append(
+                f"a token you give goes to {item.token.where}, added by the proxy; "
+                "the agent never sees it, and can use it there"
             )
         if item.key == COPY:
-            lines.append(
-                "      git doesn't hold it: the agent has not seen it yet, and will "
-                "be able to read it"
+            careful.append(
+                "git doesn't hold it: the agent has not seen it yet, and will be "
+                "able to read it"
             )
-        if item.own:
-            lines.append(f"      yours alone: goes to {OVERRIDE_NAME}")
-        lines.append(f"      why: {shown(item.why)}")
-    return lines
+        found.append(
+            review.Change(
+                TITLE[item.key],
+                f"{SETTING[item.key]} in {file}",
+                review.body(_text(item), item.old),
+                item.why,
+                tuple(careful),
+            )
+        )
+    return found
 
 
 def _text(item: Item) -> str:
@@ -407,17 +421,17 @@ def _text(item: Item) -> str:
     if item.key == ENV:
         return f"{item.name}={item.value}"
     if item.key == GIT_TOKENS:
-        return f"{item.name}: fetch and push"
+        return item.name
     if item.key == MCP:
-        return f"{item.name} {_json(item.value)}"
+        return f"{item.name} {_json(item.value, 2)}"
     if item.key == API_TOKENS:
         limits = {k: v for k, v in item.value.items() if k != "auth"}
-        return f"{item.name}" + (f" {_json(limits)}" if limits else "")
-    return f"+ {item.name}"
+        return f"{item.name}" + (f" {_json(limits, 2)}" if limits else "")
+    return item.name
 
 
-def _json(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False, default=str)
+def _json(value: Any, indent: int | None = None) -> str:
+    return json.dumps(value, ensure_ascii=False, default=str, indent=indent)
 
 
 def summary(items: Iterable[Item]) -> list[str]:
