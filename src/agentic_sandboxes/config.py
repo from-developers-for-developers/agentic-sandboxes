@@ -53,6 +53,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "host_values",
         "workspace",  # gone: refused with how to move on (GONE)
         "copy",
+        "shared",
         "projects",
         "memory",
         "mounts",
@@ -82,7 +83,14 @@ GONE = (
 )
 # What agbox.local.yaml holds: your own settings, which win over
 # agbox.yaml's, and this machine's (MACHINE), which only it holds.
-MACHINE = ("sandbox.memory", "sandbox.mounts")
+MACHINE = ("sandbox.memory", "sandbox.mounts", "sandbox.shared")
+# The folder each project exchanges files with its sandbox in (Config.shared),
+# and your personal sandbox's own (personal.py).
+SHARED = ".agbox/shared"
+PERSONAL_SHARED = "files"
+# sandbox.shared: with `agbox push` and `agbox pull`, or by itself while a
+# session runs (livefiles.py).
+MANUAL, LIVE = "manual", "live"
 OWN = ("agent.mcp", "agent.env", *MACHINE, "security.api_tokens", "auth", "git")
 # agbox.local.yaml's `compose:`, gone (see migrate_local), and Docker
 # Compose's own top-level keys, which a file from before `compose:` had at
@@ -471,6 +479,12 @@ sandbox:
   #   mounts:
   #     - ~/Projects/shared-lib
   mounts:{mounts}
+
+  # When the files in .agbox/shared cross, both ways: `manual` (at a start,
+  # with `agbox push` and with `agbox pull`, which asks) or `live` (within
+  # seconds while a session runs; the agent's files arrive here without
+  # asking, so open them as you would a download).
+  shared: {shared}
 """
 
 LOCAL_SECURITY = """\
@@ -613,6 +627,7 @@ class Config:
     # sandbox.mounts (checked absolute paths, read-only at the same path).
     memory: str | None = None
     mounts: list[Path] = field(default_factory=list)
+    live: bool = False  # its sandbox.shared is LIVE
     install: list[str] = field(default_factory=list)
     setup: list[str] = field(default_factory=list)  # sandbox.setup, see projectsetup
     copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
@@ -654,6 +669,17 @@ class Config:
         projects), which holds the settings and is cloned project by project
         (see is_repository)."""
         return not self.projects or is_repository(self.root)
+
+    @property
+    def shared(self) -> str:
+        """The folder to exchange files in, relative to this one."""
+        return PERSONAL_SHARED if self.root == personal_dir() else SHARED
+
+    @property
+    def exchanged(self) -> list[str]:
+        """What crosses beside commits: sandbox.copy's entries, then the
+        shared folder."""
+        return [*(e for e in self.copy if e != self.shared), self.shared]
 
     @property
     def folders(self) -> list[Config]:
@@ -935,6 +961,12 @@ def ssh_mode(root: Path) -> str | None:
 def global_dir() -> Path:
     """Where `agbox init --global` puts your default sandbox settings."""
     return config_home()
+
+
+def personal_dir() -> Path:
+    """Your personal sandbox's folder (`agbox my`): `~/.agbox/my`; a second
+    install has its own (`~/.agbox-dev/my`)."""
+    return (Path.home() / f".{app_name()}" / "my").resolve()
 
 
 def find(start: Path) -> Config:
@@ -1327,6 +1359,7 @@ def load(
         local_env=_env(local, local_path),
         memory=_memory(local, local_path),
         mounts=_mounts(local, local_path),
+        live=_live(local, local_path),
         install=_str_list(data, "sandbox.install", path),
         setup=_str_list(data, "sandbox.setup", path),
         copy=_copy(data, path),
@@ -1348,7 +1381,23 @@ def load(
     for folder in config.folders:
         folder.beside = [other for other in mounted if other != folder.root]
     _check_mounts(config, local_path)
+    _check_shared(config, local_path)
     return config
+
+
+def _check_shared(config: Config, path: Path) -> None:
+    """A sandbox.copy entry around the shared folder is asked about, file by
+    file: its files can't cross by themselves as well."""
+    if not config.live:
+        return
+    for folder in config.folders:
+        around = [str(p) for p in PurePosixPath(folder.shared).parents]
+        for entry in folder.copy:
+            if entry in around or entry.startswith(f"{folder.shared}/"):
+                raise ConfigError(
+                    f"{path}: `sandbox.shared: {LIVE}` and `sandbox.copy`'s {entry} "
+                    f"both bring in {folder.shared} ({folder.root}): take one out"
+                )
 
 
 PROJECT_NAME = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?")
@@ -1634,6 +1683,7 @@ def render_local(
     env: dict[str, str] | None = None,
     memory: str | None = None,
     mounts: list[str] | None = None,
+    shared: str | None = None,
     api_tokens: dict[str, Any] | None = None,
     own: bool = True,
 ) -> str:
@@ -1650,6 +1700,7 @@ def render_local(
     machine = LOCAL_MACHINE.format(
         memory=f" {scalar(memory)}" if memory else "",
         mounts=_block(mounts or [], 4, "[]"),
+        shared=shared or MANUAL,
     )
     security = LOCAL_SECURITY.format(api_tokens=_block(api_tokens or {}, 4, "{}"))
     if not own:
@@ -2005,6 +2056,14 @@ def _env_agents(config: Config, path: Path) -> None:
             "variables only through an agent's managed settings, which it has "
             "none of; remove agent.env or that agent from agent.use"
         )
+
+
+def _live(data: dict[str, Any], path: Path) -> bool:
+    """sandbox.shared: whether the shared folder's files cross by themselves."""
+    value = data.get("sandbox.shared")
+    if value not in (None, MANUAL, LIVE):
+        raise ConfigError(f"{path}: `sandbox.shared` must be {MANUAL} or {LIVE}")
+    return value == LIVE
 
 
 def _memory(data: dict[str, Any], path: Path) -> str | None:
@@ -2602,15 +2661,17 @@ def local_used_auth(
 
 
 def local_kept(text: str | None, path: Path) -> dict[str, Any]:
-    """agbox.local.yaml's agent.env, sandbox.memory, sandbox.mounts and
-    security.api_tokens as written (render_local's `env`, `memory`, `mounts`,
-    `api_tokens`), for `agbox init` to keep; those it doesn't set are left
-    out."""
+    """agbox.local.yaml's agent.env, sandbox.memory, sandbox.mounts,
+    sandbox.shared and security.api_tokens as written (render_local's `env`,
+    `memory`, `mounts`, `shared`, `api_tokens`), for `agbox init` to keep;
+    those it doesn't set are left out."""
     flat = own_settings(text, path)
     kept = {
         "env": flat.get("agent.env"),
         "memory": flat.get("sandbox.memory"),
         "mounts": _str_list(flat, "sandbox.mounts", path),
+        # `manual` is what it is anyway: nothing to keep.
+        "shared": LIVE if _live(flat, path) else None,
         "api_tokens": _api_tokens(flat, path, local=True),
     }
     return {key: value for key, value in kept.items() if value}

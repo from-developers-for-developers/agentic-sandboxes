@@ -97,7 +97,7 @@ protect against, and what agbox does not do yet, so neither is a surprise.
 - **Your commits reach a running session within seconds.** On any branch, a
   secret included: once in, it is in the clone's history.
 - **What you store with `agbox pull` is the agent's work.** The new and
-  changed files of `sandbox.copy` you leave checked are written into your
+  changed files of `sandbox.copy` and `.agbox/shared` you leave checked are written into your
   folder, where no git diff shows them later. agbox leaves out hidden files,
   links, `.git` folders and its own settings, and makes none executable, but
   doesn't judge what they say: look at a script, a page or an agent's
@@ -114,13 +114,21 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   `vendor`, `.tox`, `.nox`, Python and conda environments, which are not
   searched) stays visible; a hidden folder covers files created in it later.
   Letter case is ignored: `.env` hides a committed `.ENV` too. An untracked
-  file never reaches the clone, except through `sandbox.copy` or once you
-  stage it; that and your uncommitted work leave out what `hidden`
+  file never reaches the clone, except through `sandbox.copy`, the shared
+  folder or once you stage it; those and your uncommitted work leave out what `hidden`
   matches.
 - **Git history is not hidden.** A hidden file that was ever committed can be
   read from the repository's history (`git show`, `git log -p`) inside the
   sandbox's clone, which holds your branches' whole history. Remove it from
   the history before letting the agent in.
+- **`sandbox.shared: live` stores the agent's files unasked.** Off by default.
+  Only in the shared folder, only regular files, never executable, never
+  through a link or over a file you changed, and on macOS marked as
+  downloaded; but what is in them nobody checked. A document can carry a
+  macro, a page a script, a text instructions for another agent. The size is
+  limited, the number of files is not. Programs that
+  watch folders (indexers, previews) read them as they arrive. And what you
+  put there the agent can read within seconds: no secrets.
 - **Folders you mount are yours.** `sandbox.mounts` in `agbox.local.yaml`
   is not checked against `hidden`: what it mounts, the agent reads. agbox
   refuses your home itself, the folders of keys and credentials it knows

@@ -32,10 +32,14 @@ The sandbox holds the project as a clone of the repository of its own, in a
 Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
 
 - **Only commits leave.** Nothing else written in the clone reaches the host's
-  folder by itself (the user can store changes to `sandbox.copy`'s files with
-  `agbox pull`): not files, not git config or hooks. The user fetches the sandbox's
+  folder by itself (but for the shared folder below, and changes to
+  `sandbox.copy`'s files the user stores with `agbox pull`): not files, not git config or hooks. The user fetches the sandbox's
   branches as `agbox/<branch>` (`feature/foo-123` becomes
   `agbox/feature/foo-123`) or gets them through a push.
+- **`$AGBOX_SHARED` is for files without git** (`.agbox/shared` here): what the
+  user puts there comes in, and what you leave there for them reaches them
+  within seconds or once they run `agbox pull`, as they set it up. git ignores
+  it: never commit it. A project added to the sandbox has its own.
 - **Commit on the branch you start on.** It is the one checked out where
   agbox was started (the folder's, or a worktree's). Uncommitted changes stay
   in the sandbox. The user's uncommitted work arrives in your working tree

@@ -24,6 +24,7 @@ from .. import (
     generate,
     gitrepos,
     hostwatch,
+    livefiles,
     mcplog,
     outbound,
     progress,
@@ -544,6 +545,7 @@ def run(
                 )
                 options += ["--env", f"{sandbox_project_setup.TELL}={tell}"]
             watcher = _watcher(config, agent)
+            exchanger = _exchanger(config, agent)
             began = time.monotonic()
             try:
                 code = _compose(
@@ -553,6 +555,8 @@ def run(
                 progress.note(f"the container exited (code {code})")
             finally:
                 watcher.stop()
+                if exchanger is not None:
+                    _stop_exchanging(exchanger)
                 if watcher.problem:
                     print(
                         "agbox: warning: your newer commits did not reach the "
@@ -662,6 +666,38 @@ def _watcher(config: cfg.Config, agent: Agent) -> hostwatch.Watcher:
     return watcher
 
 
+def _exchanger(config: cfg.Config, agent: Agent) -> livefiles.Exchanger | None:
+    """With `sandbox.shared: live`, exchanges the shared folder's files until
+    the session ends."""
+    if not config.live:
+        return None
+    project = generate.project_name(config)
+
+    def container() -> str | None:
+        found = docker.running_containers(project, agent.name)
+        return found[0][0] if found else None
+
+    exchanger = livefiles.Exchanger(
+        workspace.clones(config),
+        container,
+        lambda: workspace_cli.exchange_for_session(config, agent),
+    )
+    exchanger.start()
+    return exchanger
+
+
+def _stop_exchanging(exchanger: livefiles.Exchanger) -> None:
+    exchanger.stop()
+    for line in exchanger.notes:
+        print(f"agbox: {line}", file=sys.stderr)
+    if exchanger.problem:
+        print(
+            "agbox: warning: the shared folder stopped crossing by itself "
+            f"({approval.shown(exchanger.problem)})",
+            file=sys.stderr,
+        )
+
+
 def _new_container(config: cfg.Config, agent: Agent) -> Callable[[], bool]:
     """Whether a container of the agent runs that didn't before now."""
     project = generate.project_name(config)
@@ -712,6 +748,18 @@ def _ready(
 LEGACY_DIR = ".agbox"
 
 
+def _old_files(legacy: Path) -> list[Path]:
+    """What agbox generated in the folder before 2026-12-04: all of .agbox but
+    the shared folder, which holds your files."""
+    if legacy.is_symlink():
+        return [legacy]
+    if not legacy.is_dir():
+        return []
+    shared = legacy.parent / cfg.SHARED
+    found = sorted(path for path in legacy.iterdir() if path != shared)
+    return found if shared.exists() or shared.is_symlink() else [legacy]
+
+
 def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     """Stop the folder's sandboxes and remove what agbox made for it, so the
     next start builds afresh; with `everything`, the agents' homes (settings,
@@ -749,11 +797,12 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         "this folder's network and generated files "
         f"({config.state_dir}); the next start rebuilds",
     ]
-    # Where agbox kept its generated files in the folder before 2026-12-04.
-    legacy = config.root / LEGACY_DIR
-    old = not config.is_global and (legacy.is_dir() or legacy.is_symlink())
+    old = [] if config.is_global else _old_files(config.root / LEGACY_DIR)
     if old:
-        lines.append(f"{legacy}: agbox's old generated files, no longer used")
+        lines.append(
+            "agbox's old generated files, no longer used: "
+            + ", ".join(str(path) for path in old)
+        )
     if everything:
         lines += [
             f"the agents' homes, with their settings and history: {', '.join(volumes)}",
@@ -794,11 +843,11 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
         failed += docker.remove("image", images)
         failed += docker.remove("volume", volumes + clones)
         shutil.rmtree(config.state_dir, ignore_errors=True)
-    if old:
-        if legacy.is_symlink():  # never what it points to
-            legacy.unlink()
+    for path in old:
+        if path.is_symlink() or not path.is_dir():  # never what a link points to
+            path.unlink(missing_ok=True)
         else:
-            shutil.rmtree(legacy, ignore_errors=True)
+            shutil.rmtree(path, ignore_errors=True)
     if everything:
         shutil.rmtree(approval.store(config), ignore_errors=True)
         shutil.rmtree(workspace.folder(config), ignore_errors=True)

@@ -220,6 +220,23 @@ def test_reset_removes_the_old_agbox_folder_but_not_through_a_link(
     assert (outside / "keep").exists()
 
 
+def test_reset_keeps_the_files_of_the_shared_folder(root: Path) -> None:
+    from agentic_sandboxes import docker
+
+    shared = root / cfg.SHARED
+    shared.mkdir(parents=True)
+    (shared / "mine").write_text("x")
+    (root / ".agbox" / "compose.yaml").write_text("old")
+    with (
+        mock.patch.object(docker, "require_docker"),
+        mock.patch.object(docker, "running_containers", return_value=[]),
+        mock.patch.object(docker, "remove", return_value=[]),
+    ):
+        assert agbox(root, "reset", "--yes") == 0
+    assert (shared / "mine").read_text() == "x"
+    assert not (root / ".agbox" / "compose.yaml").exists()
+
+
 def _remote(root: Path, name: str, url: str) -> None:
     import subprocess
 

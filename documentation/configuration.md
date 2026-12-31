@@ -5,7 +5,7 @@ one, `agbox` uses your global settings, `~/.config/agbox/agbox.yaml`.
 `agbox init` writes either, with a comment on every setting. `agbox.yaml`
 is shared: commit it. Your own settings (your MCP servers under
 `agent.mcp`, your variables under `agent.env`, `auth`, `git`) and this
-machine's (`sandbox.memory`, `sandbox.mounts`) go in `agbox.local.yaml`,
+machine's (`sandbox.memory`, `sandbox.mounts`, `sandbox.shared`) go in `agbox.local.yaml`,
 kept out of git (see the end of this page).
 
 ## Setting a folder up
@@ -141,7 +141,8 @@ some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
 (`sandbox.install`, `setup`, `host_values`, `replace`, `api_tokens`, `mcp_log`, `agent.settings`, `agent.mcp`
-and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`). It shows
+and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`,
+`sandbox.shared`). It shows
 the changes to each file before writing them.
 When your own settings are still in `agbox.yaml`, it offers to move them to
 `agbox.local.yaml`. Starting over keeps `agbox.local.yaml`'s variables,
@@ -176,22 +177,27 @@ otherwise):
 
 `agbox my` starts the agent in a sandbox of your own that belongs to no
 project, from whichever folder you are in. The first time, it makes
-`~/.agbox/my` (a git repository, with an `agbox.yaml`) and asks two things:
-whether the agent reaches only the listed domains or the whole internet, and
-for its token, if none is stored. It has its own history, and sees nothing of
+`~/.agbox/my` (a git repository, with an `agbox.yaml`) and asks
+whether the agent reaches only the listed domains or the whole internet, when
+files cross, and for its token, if none is stored. It has its own history, and sees nothing of
 your projects or home folder.
 
 Any other command works there too, after `my`: `agbox my resume`, `agbox my
 pull`, `agbox my allow DOMAIN`, `agbox my init` to change its settings.
 
-Files go through `~/.agbox/my/files`, which is its `sandbox.copy`:
+Files go through `~/.agbox/my/files`, its [shared
+folder](isolated-workspace.md#the-shared-folder). The agent can read all of
+it: no secrets. The first `agbox my` asks when they cross:
 
-- what you put there reaches the agent at the next start, or at once with
-  `agbox my push`. The agent can read all of it: no secrets;
-- when a session ends, agbox lists the files the agent made or changed there,
-  and stores those you leave checked, as [`agbox
-  pull`](isolated-workspace.md#files-git-doesnt-hold) does. Until you store
-  or replace them, your own newer files there wait.
+- when you agree: what you put there reaches the agent at the next start, or
+  at once with `agbox my push`; when a session ends, agbox lists the files the
+  agent made or changed there, and stores those you leave checked, as [`agbox
+  pull`](isolated-workspace.md#files-git-doesnt-hold) does;
+- by themselves, both ways, within seconds ([`sandbox.shared:
+  live`](#files-both-ways-sandboxshared) in its `agbox.local.yaml`).
+
+To let the agent read more of this machine, name the folders in
+`~/.agbox/my/agbox.local.yaml` ([`sandbox.mounts`](#folders-of-this-machine-sandboxmounts)).
 
 Its `CLAUDE.md` tells the agent about that folder; change it as you like, and
 commit it.
@@ -888,8 +894,8 @@ format:
   the remote, each of `git.identity`'s fields. So a shared `agbox.yaml` can
   say `origin: deploy` in `git.access` while each of you says in
   `agbox.local.yaml` which token `deploy` is;
-- this machine's settings, which only it holds: `sandbox.memory` and
-  `sandbox.mounts`.
+- this machine's settings, which only it holds: `sandbox.memory`,
+  `sandbox.mounts` and `sandbox.shared`.
 
 Any other agbox setting is refused there: it belongs in `agbox.yaml`. With
 global settings, it is `~/.config/agbox/agbox.local.yaml`. Like
@@ -972,6 +978,29 @@ refused as `~/.ssh` and `/Users/me` are, on every disk.
 `hidden` doesn't apply in a mount: everything in it is readable by the
 agent. A change to the list, like any change to the file, is shown and
 approved before the next start.
+
+### Files both ways: sandbox.shared
+
+Every project has a folder to exchange files with the agent in without git:
+`.agbox/shared` (`files` in [`agbox my`](#a-sandbox-for-no-project-agbox-my)).
+agbox makes it at the start, on both sides; `agbox init` adds it to
+`.gitignore`, and until then git leaves it out through `.git/info/exclude`.
+When its files cross is yours to set, in `agbox.local.yaml`:
+
+```yaml
+sandbox:
+  shared: live    # manual without it
+```
+
+- `manual`: yours go in at each start and with `agbox push`; the agent's come
+  out with `agbox pull`, which lists them for you to choose.
+- `live`: while a session runs in your terminal, both sides' files cross
+  within seconds, and the agent's are stored **without asking**. Open them
+  as you would a download, never by a program that runs what it opens.
+
+[How they cross](isolated-workspace.md#the-shared-folder) and
+[what live gives up](limitations.md). To only let the agent read a folder of
+yours, `sandbox.mounts` is enough.
 
 ## Your project's scripts
 

@@ -20,6 +20,7 @@ from .. import (
     generate,
     personal,
     progress,
+    shared,
     startlock,
     tui,
     workspace,
@@ -45,8 +46,8 @@ def _tell(line: str) -> None:
 
 
 def fill(config: cfg.Config, agent: Agent) -> None:
-    """Before a start: make each clone, or bring your commits and
-    sandbox.copy in. A sandbox of the folder already running keeps its
+    """Before a start: make each clone, or bring your commits, sandbox.copy
+    and the shared folder in. A sandbox of the folder already running keeps its
     checkouts."""
     clones = workspace.clones(config)
     workspace.check_repositories(config)
@@ -55,8 +56,9 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     with startlock.workspace(config):
         busy = running(config)
         for clone in clones:
+            shared.make(clone)
             exists = docker.volume_exists(clone.volume)
-            leave = _agents_entries(clone, image) if exists else []
+            leave, there = _agents_files(clone, image, exists)
             if busy and exists:
                 inbound = _git_in(clone, image, workspace.SYNC_GIT, leave)
                 _helper(clone, image, workspace.SYNC_FILES)
@@ -65,6 +67,7 @@ def fill(config: cfg.Config, agent: Agent) -> None:
                 # now; the running session sees it at its next start.
                 inbound = _git_in(clone, image, workspace.START, leave)
             copied.remember_sent(clone, inbound.copied)
+            _send_shared(clone, image, there)
             for line in inbound.skipped:
                 print(
                     f"agbox: warning: {clone.label}remote {approval.shown(line)}",
@@ -73,32 +76,61 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     _hint_ww(config)
 
 
+def _outside_git(clone: workspace.Clone) -> str:
+    """What crosses beside commits, for a line to you."""
+    folder = clone.folder
+    copies = any(entry != folder.shared for entry in folder.copy)
+    return f"sandbox.copy or {folder.shared}" if copies else folder.shared
+
+
 def _changes(
-    clone: workspace.Clone, image: str, say: Say = _tell, quiet: bool = False
+    clone: workspace.Clone,
+    image: str,
+    say: Say = _tell,
+    quiet: bool = False,
+    only_shared: bool = False,
 ) -> copied.Changes:
-    """What the agent changed in sandbox.copy's entries. The caller holds the
-    workspace lock."""
-    copied.prepare(clone)
+    """What the agent changed in sandbox.copy's entries and the shared folder.
+    With `sandbox.shared: live`, the shared folder's files are stored here
+    and only what is left of them returned. The caller holds the workspace
+    lock."""
+    entries = [clone.folder.shared] if only_shared else None
+    limit = shared.MAX_LIVE_BYTES if only_shared else copied.MAX_ARCHIVE_BYTES
+    copied.prepare(clone, entries, limit)
     _helper(clone, image, workspace.EXPORT_FILES, say, quiet)
-    return copied.read(clone)
+    changes = copied.read(clone, entries, limit)
+    if clone.sandbox.live:
+        for line in shared.take_in(changes):
+            say(f"{clone.label}{approval.shown(line)}")
+    return changes
 
 
-def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
-    """The sandbox.copy entries to leave as they are in the clone: copying
-    them in again would lose what the agent changed there."""
-    if not clone.folder.copy:
-        return []
+def _agents_files(
+    clone: workspace.Clone, image: str, exists: bool = True, force: bool = False
+) -> tuple[list[str], copied.Changes | None]:
+    """Before yours go in: the sandbox.copy entries to leave as they are in
+    the clone (copying them in again would lose what the agent changed
+    there), and what the clone has; None when the shared folder is to be left
+    alone. exists: a new clone has nothing yet."""
+    if not exists:
+        copied.remember(clone, {clone.folder.shared: {}})
+        return [], copied.Changes(clone)
+    copies = [e for e in clone.folder.copy if e != clone.folder.shared]
+    if not copies and shared.unused(clone):
+        return [], None
     try:
         changes = _changes(clone, image)
     except (AgboxError, OSError) as error:
         _tell(
-            f"warning: {clone.label}sandbox.copy was not copied in: what the agent "
-            f"changed there can't be told ({approval.shown(str(error))}); "
-            f"`{agbox} push --force` replaces it"
+            f"warning: {clone.label}{_outside_git(clone)} was not copied in: what the "
+            f"agent changed there can't be told ({approval.shown(str(error))})"
+            + (f"; `{agbox} push --force` replaces sandbox.copy" if copies else "")
         )
-        return list(clone.folder.copy)
+        return [] if force else copies, None
     finally:
         shutil.rmtree(clone.transfer / "out", ignore_errors=True)
+    if force:
+        return [], changes
     for entry in changes.changed_entries:
         count = sum(c.kind != copied.DELETED for c in changes.by_entry[entry])
         _tell(
@@ -107,7 +139,55 @@ def _agents_entries(clone: workspace.Clone, image: str) -> list[str]:
             f"whether to store them here; `{agbox} push --force` replaces them "
             "with yours"
         )
-    return changes.changed_entries
+    return changes.changed_entries, changes
+
+
+def _send_shared(
+    clone: workspace.Clone,
+    image: str,
+    there: copied.Changes | None,
+    again: bool = True,
+    force: bool = False,
+    say: Say = _tell,
+    quiet: bool = False,
+) -> bool:
+    """Your files of the shared folder into the clone, one by one; whether
+    none was held back. `there`: what the clone has (None: leave it alone).
+    The caller holds the workspace lock."""
+    if there is None:
+        return True
+    going = shared.outgoing(there, again, force)
+    if going.send or going.remove:
+        sending = shared.prepare(clone, going)
+        _helper(clone, image, workspace.MERGE_FILES, say, quiet)
+        shared.remember(clone, going, sending)
+    else:
+        copied.remember(clone, {clone.folder.shared: going.agreed})
+    for rel in going.both:
+        say(
+            f"{clone.label}{approval.shown(rel)} was not copied in: the agent changed "
+            f"it too. `{agbox} pull` stores its version next to yours; "
+            f"`{agbox} push --force` replaces it"
+        )
+    return not going.both
+
+
+def exchange_for_session(config: cfg.Config, agent: Agent) -> list[str]:
+    """The shared folder's files, both ways, while the session runs
+    (livefiles.py): nothing on the terminal it holds; the lines are for you
+    once it is over."""
+    image = _ready(config, agent)
+    lines: list[str] = []
+    with progress.silenced(), startlock.workspace(config):
+        for clone in workspace.clones(config):
+            if not docker.volume_exists(clone.volume):
+                continue
+            try:
+                there = _changes(clone, image, lines.append, True, only_shared=True)
+            finally:
+                shutil.rmtree(clone.transfer / "out", ignore_errors=True)
+            _send_shared(clone, image, there, again=False, say=lines.append, quiet=True)
+    return lines
 
 
 def _prepare(
@@ -249,7 +329,8 @@ def after_session(config: cfg.Config) -> None:
     agbox/<branch> here (Clone.namespace in an added project's), so it is
     there once you are back at your prompt. A
     failure only warns: `agbox pull` tries again, and the commits stay in the
-    clone meanwhile. Files it changed in sandbox.copy are only counted; in
+    clone meanwhile. Files it changed outside git are only counted (with
+    `sandbox.shared: live` the shared folder's are stored first); in
     your personal sandbox they are what it is for, so you are asked at once,
     as `agbox pull` asks."""
     try:
@@ -260,17 +341,16 @@ def after_session(config: cfg.Config) -> None:
             f"({approval.shown(str(error))}); `{agbox} pull` tries again",
             file=sys.stderr,
         )
-    if any(clone.folder.copy for clone in workspace.clones(config)):
-        try:
-            if personal.is_personal(config) and _in_terminal():
-                _bring_files(config, yes=False)
-            else:
-                _note_changes(config)
-        except (AgboxError, OSError, subprocess.SubprocessError) as error:
-            _tell(
-                "warning: what the agent changed in sandbox.copy can't be told "
-                f"({approval.shown(str(error))}); `{agbox} pull` tries again"
-            )
+    try:
+        if personal.is_personal(config) and _in_terminal():
+            _bring_files(config, yes=False)
+        else:
+            _note_changes(config)
+    except (AgboxError, OSError, subprocess.SubprocessError) as error:
+        _tell(
+            "warning: what the agent changed outside git can't be told "
+            f"({approval.shown(str(error))}); `{agbox} pull` tries again"
+        )
 
 
 def _note_changes(config: cfg.Config) -> None:
@@ -278,7 +358,7 @@ def _note_changes(config: cfg.Config) -> None:
     image = _ready(config)
     with startlock.workspace(config):
         for clone in workspace.clones(config):
-            if not clone.folder.copy or not docker.volume_exists(clone.volume):
+            if not docker.volume_exists(clone.volume):
                 continue
             try:
                 count = len(_changes(clone, image).found)
@@ -286,27 +366,27 @@ def _note_changes(config: cfg.Config) -> None:
                 shutil.rmtree(clone.transfer / "out", ignore_errors=True)
             if count:
                 _tell(
-                    f"{clone.label}the agent changed {count} file(s) of sandbox.copy, "
-                    f"which no commit brings: `{agbox} pull` shows them and asks "
-                    "whether to store them here"
+                    f"{clone.label}the agent changed {count} file(s) of "
+                    f"{_outside_git(clone)}, which no commit brings: "
+                    f"`{agbox} pull` shows them and asks whether to store them here"
                 )
 
 
 def pull(config: cfg.Config, prune: bool, yes: bool) -> int:
     """`agbox pull`: the agent's branches, then what it changed in
-    sandbox.copy, for you to choose what is stored here."""
+    sandbox.copy and the shared folder, for you to choose what is stored
+    here."""
     fetch(config, prune)
-    if any(clone.folder.copy for clone in workspace.clones(config)) and (
-        not _bring_files(config, yes)
-    ):
-        _tell("the agent changed nothing in sandbox.copy")
+    if not _bring_files(config, yes):
+        names = dict.fromkeys(_outside_git(c) for c in workspace.clones(config))
+        _tell(f"nothing new from the agent in {', '.join(names)}")
     return 0
 
 
 def _bring_files(config: cfg.Config, yes: bool) -> bool:
-    """Show what the agent changed in sandbox.copy, for you to choose what is
+    """Show what the agent changed outside git, for you to choose what is
     stored here; whether it changed anything."""
-    clones = [c for c in workspace.clones(config) if c.folder.copy]
+    clones = workspace.clones(config)
     image = _ready(config)
     with tempfile.TemporaryDirectory(prefix="agbox-pull-") as folder:
         found = []
@@ -342,7 +422,7 @@ def _offer(changes: copied.Changes, yes: bool) -> None:
     asked = [c for c in changes.found if c.kind != copied.DELETED or not c.yours_too]
     options = [_option(change) for change in asked]
     checked = [change.kind != copied.DELETED for change in asked]
-    _tell(f"{clone.label}the agent changed these files of sandbox.copy:")
+    _tell(f"{clone.label}the agent changed these files of {_outside_git(clone)}:")
     if yes or not _in_terminal():
         sys.stderr.writelines(f"  {option}\n" for option in options)
         if not yes:
@@ -407,8 +487,9 @@ def _size(count: int) -> str:
 
 
 def push(config: cfg.Config, force: bool = False) -> int:
-    """`agbox push`: your commits and sandbox.copy into each clone now. An
-    entry of sandbox.copy the agent changed is left alone (force: replaced).
+    """`agbox push`: your commits, sandbox.copy and the shared folder into each
+    clone now. An entry of sandbox.copy the agent changed, and a file of the
+    shared folder you both changed, is left alone (force: replaced).
     A running sandbox keeps its checkouts: your newer commits wait at
     host/<branch> for the agent."""
     image = _ready(config)
@@ -421,13 +502,16 @@ def push(config: cfg.Config, force: bool = False) -> int:
             if clone.name is not None and not docker.volume_exists(clone.volume):
                 _tell(f"{clone.label}no clone yet: the next start makes it")
                 continue
-            leave = _agents_entries(clone, image) if not force else []
+            shared.make(clone)
+            leave, there = _agents_files(clone, image, force=force)
             refused = refused or bool(leave)
             action = workspace.SYNC_GIT if busy else workspace.START
             inbound = _git_in(clone, image, action, leave)
             if busy:
                 _helper(clone, image, workspace.SYNC_FILES)
             copied.remember_sent(clone, inbound.copied)
+            sent = _send_shared(clone, image, there, force=force)
+            refused = refused or not sent
     return 1 if refused else 0
 
 

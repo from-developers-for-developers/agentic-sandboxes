@@ -43,8 +43,10 @@ changelog and in [limitations.md](limitations.md):
   work going in: yours go in as a git bundle and a patch git makes on the
   host and `git apply` applies in the clone, the agent's come out as `agbox/<branch>` refs, every object
   checked by git; nothing the agent writes reaches the folder, its git
-  config or hooks, but for files of `sandbox.copy` you agree to store in
-  `agbox pull`, or in the same list when a session of your personal sandbox
+  config or hooks, but for files of `sandbox.copy` and the shared folder you agree to store in
+  `agbox pull`, or of the shared folder with `sandbox.shared: live` in
+  `agbox.local.yaml` (stored there unasked: regular files alone, never
+  executable, no dotted name, none replacing what you changed), or in the same list when a session of your personal sandbox
   (`agbox my`) ends (never a hidden one, one in a git directory, a link or agbox's
   own, and nothing the sandbox can ask for), and for a branch you check out or
   take with a key in `agbox git`: the commit you were shown, none of the

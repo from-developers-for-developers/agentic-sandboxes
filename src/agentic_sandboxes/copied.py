@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the agent changed in sandbox.copy's files and folders.
+"""What the agent changed in sandbox.copy's files and folders, and in the
+shared folder (shared.py).
 
 git doesn't hold those, so no commit brings the agent's work on them out.
 agbox remembers what it last copied in (a hash per file, with agbox's data on
@@ -24,7 +25,7 @@ import stat
 import tarfile
 import tempfile
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import IO
@@ -71,15 +72,19 @@ class Changes:
     by_entry: dict[str, list[Change]] = field(default_factory=dict)
     left_out: list[str] = field(default_factory=list)  # never stored, and why
     now: Base = field(default_factory=dict)  # the clone's files
+    # Paths where the clone has something agbox neither stores nor replaces.
+    present: set[str] = field(default_factory=set)
 
     @property
     def changed_entries(self) -> list[str]:
         """The entries a copy from here would lose something of. A file the
-        agent only deleted is there again after one: nothing lost."""
+        agent only deleted is there again after one: nothing lost. Never the
+        shared folder, whose files go in one by one (shared.py)."""
         return [
             entry
             for entry, changes in self.by_entry.items()
-            if any(change.kind != DELETED for change in changes)
+            if entry != self.clone.folder.shared
+            and any(change.kind != DELETED for change in changes)
         ]
 
 
@@ -99,7 +104,7 @@ def base(clone: workspace.Clone) -> Base:
     return data if isinstance(data, dict) else {}
 
 
-def _remember(clone: workspace.Clone, entries: Base) -> None:
+def remember(clone: workspace.Clone, entries: Base) -> None:
     text = json.dumps({**base(clone), **entries}, sort_keys=True)
     private.write(_base_file(clone), text)
 
@@ -112,15 +117,15 @@ def remember_sent(clone: workspace.Clone, entries: Iterable[str]) -> None:
         source = sent / entry
         files = [source] if source.is_file() else sorted(source.rglob("*"))
         found[entry] = {
-            path.relative_to(sent).as_posix(): _sha(path)
+            path.relative_to(sent).as_posix(): hash_of(path)
             for path in files
             if path.is_file()
         }
     if found:
-        _remember(clone, found)
+        remember(clone, found)
 
 
-def _sha(path: Path) -> str:
+def hash_of(path: Path) -> str:
     with path.open("rb") as reading:
         return _hash(reading)
 
@@ -135,18 +140,34 @@ def _hash(reading: IO[bytes]) -> str:
 # ---- what the clone has
 
 
-def prepare(clone: workspace.Clone) -> None:
-    """Ask the helper (EXPORT_FILES) for the entries."""
+def prepare(
+    clone: workspace.Clone,
+    entries: list[str] | None = None,
+    limit: int = MAX_ARCHIVE_BYTES,
+) -> None:
+    """Ask the helper (EXPORT_FILES) for the entries (None: every one), in an
+    archive of `limit` bytes at most, or one more where they don't fit."""
     workspace.prepare_inbound(clone, clone.root, git=False, files=False)
     path = clone.transfer / "in" / workspace.COPY_LIST
-    path.write_text("".join(f"{entry}\n" for entry in clone.folder.copy))
+    path.write_text("".join(f"{entry}\n" for entry in _entries(clone, entries)))
+    (clone.transfer / "in" / workspace.LIMIT_FILE).write_text(f"{limit}\n")
 
 
-def read(clone: workspace.Clone) -> Changes:
-    """What the agent changed, from the archive the helper left."""
+def _entries(clone: workspace.Clone, entries: list[str] | None) -> list[str]:
+    return clone.folder.exchanged if entries is None else entries
+
+
+def read(
+    clone: workspace.Clone,
+    entries: list[str] | None = None,
+    limit: int = MAX_ARCHIVE_BYTES,
+) -> Changes:
+    """What the agent changed in the entries (named, with the limit, as for
+    `prepare`), from the archive the helper left."""
+    entries = _entries(clone, entries)
     changes = Changes(clone)
     path = clone.transfer / "out" / ARCHIVE_FILE
-    present: set[str] = set()  # there, but nothing agbox stores
+    present = changes.present
     sizes: dict[str, int] = {}
     hashes: dict[str, str] = {}
     try:
@@ -156,16 +177,21 @@ def read(clone: workspace.Clone) -> Changes:
     if found is not None:
         if not stat.S_ISREG(found.st_mode):
             raise AgboxError(f"{path} is not a file; agbox reads only a file there")
-        if found.st_size > MAX_ARCHIVE_BYTES:
+        if found.st_size > limit:
             raise AgboxError(
-                f"sandbox.copy's files came to {found.st_size // 2**20} MiB in the "
-                f"sandbox, more than the {MAX_ARCHIVE_BYTES // 2**30} GiB agbox reads"
+                f"the files outside git come to over {limit // 2**20} MiB in the "
+                "sandbox, "
+                + (
+                    "too much to cross by itself: `agbox pull` asks about them"
+                    if limit < MAX_ARCHIVE_BYTES
+                    else "more than agbox reads"
+                )
             )
         changes.archive = path
-        _read_archive(clone, path, hashes, sizes, present)
+        _read_archive(entries, path, hashes, sizes, present)
     _leave_out(clone, hashes, present, changes.left_out)
     before = base(clone)
-    for entry in clone.folder.copy:
+    for entry in entries:
         now = {rel: sha for rel, sha in hashes.items() if _in(rel, entry)}
         changes.now[entry] = now
         changes.by_entry[entry] = _compare(
@@ -180,7 +206,7 @@ def read(clone: workspace.Clone) -> Changes:
 
 
 def _read_archive(
-    clone: workspace.Clone,
+    entries: list[str],
     path: Path,
     hashes: dict[str, str],
     sizes: dict[str, int],
@@ -191,20 +217,20 @@ def _read_archive(
             for count, member in enumerate(archive):
                 if count > MAX_FILES:
                     raise AgboxError(
-                        f"sandbox.copy holds over {MAX_FILES} files in the sandbox"
+                        f"over {MAX_FILES} files outside git in the sandbox"
                     )
                 rel = _name(member)
-                if member.isdir() or not any(_in(rel, e) for e in clone.folder.copy):
+                if member.isdir() or not any(_in(rel, e) for e in entries):
                     continue
                 content = archive.extractfile(member) if member.isreg() else None
-                if content is None or not _plain(rel):
+                if content is None or not plain(rel):
                     present.add(rel)
                     continue
                 hashes[rel] = _hash(content)
                 sizes[rel] = member.size
     except (tarfile.TarError, OSError, EOFError, ValueError) as error:
         raise AgboxError(
-            f"could not read sandbox.copy's files from the sandbox ({error})"
+            f"could not read the files outside git from the sandbox ({error})"
         ) from None
 
 
@@ -216,7 +242,7 @@ def _in(rel: str, entry: str) -> bool:
     return rel == entry or rel.startswith(f"{entry}/")
 
 
-def _plain(rel: str) -> bool:
+def plain(rel: str) -> bool:
     """A relative path that stays inside, with nothing in it a terminal or a
     file system could read as something else."""
     parts = rel.split("/")
@@ -244,7 +270,7 @@ def _leave_out(
         if config.root in path.parents
     }
     hiding = (set(covered[0]) | replaced, covered[1])
-    tracked = workspace.held(config.root, config.copy)
+    tracked = workspace.held(config.root, config.exchanged)
     settings = {
         name.casefold()
         for name in (
@@ -296,7 +322,7 @@ def _compare(
         was, is_ = before.get(rel), now.get(rel)
         if was == is_ or rel in present:
             continue
-        here = _here(root, rel)
+        here = hash_here(root, rel)
         if is_ is None:
             if here is not None:  # else gone on both sides
                 too = here != was
@@ -308,7 +334,7 @@ def _compare(
     return found
 
 
-def _here(root: Path, rel: str) -> str | None:
+def hash_here(root: Path, rel: str) -> str | None:
     """The hash of this machine's file; None: none. Something else there (a
     folder, a link, a path through one) has none a file's could match."""
     path = root / rel
@@ -321,7 +347,7 @@ def _here(root: Path, rel: str) -> str | None:
         found = path.lstat()
     except (FileNotFoundError, NotADirectoryError):
         return None
-    return _sha(path) if stat.S_ISREG(found.st_mode) else "not a file"
+    return hash_of(path) if stat.S_ISREG(found.st_mode) else "not a file"
 
 
 # ---- storing them
@@ -339,7 +365,7 @@ def difference(changes: Changes, change: Change) -> list[str]:
     """What the agent changed in a file, as a unified diff's lines."""
     old = b""
     path = changes.clone.root / change.path
-    if change.kind != NEW and _here(changes.clone.root, change.path):
+    if change.kind != NEW and hash_here(changes.clone.root, change.path):
         if path.is_symlink() or not path.is_file():
             return ["(not a file here)"]
         old = path.read_bytes()
@@ -370,12 +396,18 @@ def _content(changes: Changes, rel: str) -> bytes:
     raise AgboxError(f"{rel} is not in what the sandbox sent")
 
 
-def store(changes: Changes, chosen: Iterable[Change]) -> list[str]:
+def store(
+    changes: Changes,
+    chosen: Iterable[Change],
+    mark: Callable[[Path], None] | None = None,
+    runnable: bool = True,
+) -> list[str]:
     """Write the changes `chosen` here, deletions among them. A file you
     changed as well, now or since you were asked, is kept and the agent's
     saved next to it. What isn't chosen stays the agent's change, asked about
-    again; a file it deleted and you keep goes in again. Returns lines for
-    you."""
+    again; a file it deleted and you keep goes in again. mark: done to each file
+    before it is in place. runnable: a file here that can be run still can
+    with the agent's content. Returns lines for you."""
     picked = {change.path for change in chosen}
     root = changes.clone.root
     told = []
@@ -388,24 +420,24 @@ def store(changes: Changes, chosen: Iterable[Change]) -> list[str]:
             continue
         try:
             if change.kind == DELETED:
-                if _here(root, change.path) == change.expected:
+                if hash_here(root, change.path) == change.expected:
                     (root / change.path).unlink()
                 else:
                     told.append(f"{change.path}: you changed it; kept")
                 continue
             content = _content(changes, change.path)
-            if change.yours_too or _here(root, change.path) != change.expected:
+            if change.yours_too or hash_here(root, change.path) != change.expected:
                 name = _beside(root, change.path)
-                _put(root, name, content)
+                _put(root, name, content, mark, runnable)
                 told.append(f"{change.path}: yours is kept; the agent's is {name}")
             else:
-                _put(root, change.path, content)
+                _put(root, change.path, content, mark, runnable)
         except (OSError, AgboxError) as error:
             failed.add(change.path)
             told.append(f"{change.path}: not stored ({error})")
     # The clone's files are known here now, but for those left out.
     before = base(changes.clone)
-    _remember(
+    remember(
         changes.clone,
         {
             entry: {
@@ -425,9 +457,15 @@ def _beside(root: Path, rel: str) -> str:
     return name
 
 
-def _put(root: Path, rel: str, content: bytes) -> None:
+def _put(
+    root: Path,
+    rel: str,
+    content: bytes,
+    mark: Callable[[Path], None] | None = None,
+    runnable: bool = True,
+) -> None:
     """Write a file of the folder whole or not at all, through no link, and
-    never one that can be run unless it already could."""
+    never one that can be run unless it already could (and `runnable`)."""
     target = root / rel
     step = root
     for part in PurePosixPath(rel).parts[:-1]:
@@ -441,11 +479,15 @@ def _put(root: Path, rel: str, content: bytes) -> None:
         if not stat.S_ISREG(found.st_mode):
             raise AgboxError("not a file here")
         mode = stat.S_IMODE(found.st_mode)
+    if not runnable:
+        mode &= 0o666
     descriptor, temporary = tempfile.mkstemp(dir=target.parent, prefix=".agbox-")
     try:
         with os.fdopen(descriptor, "wb") as writing:
             writing.write(content)
         Path(temporary).chmod(mode)
+        if mark is not None:
+            mark(Path(temporary))
         Path(temporary).replace(target)
     except BaseException:
         Path(temporary).unlink(missing_ok=True)

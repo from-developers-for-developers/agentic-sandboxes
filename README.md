@@ -11,7 +11,9 @@ What it protects:
 - **Your machine**: the agent works in a clone of the folder's repository,
   not the folder itself, and sees nothing else: not your home folder, your
   SSH keys or your other projects. Nothing it writes reaches your folder
-  but the commits you fetch and the copied files you choose to store, and it can't become root.
+  but the commits you fetch and the files you choose to store (or, if you turn
+  on `sandbox.shared: live`, those it leaves in `.agbox/shared`), and it can't
+  become root.
 - **The secrets in the folder**: `.env`, keys and other files you hide look
   empty inside; the agent's login (a Claude token or API key) stays on your
   machine, and so do your tokens for git and tools like `gh`: used for the
@@ -103,6 +105,13 @@ Later, `/agbox-setup` in the agent does the same for whatever is missing.
 `/agbox-security-check` has the agent check from the inside that the sandbox
 holds, and list the secrets still readable in it (by place, never value).
 
+To exchange files without git, put them in `.agbox/shared`, which is there on
+both sides and git ignores: `agbox push` and each start send yours in, `agbox
+pull` shows the agent's and asks what to store. With `sandbox.shared: live` in
+`agbox.local.yaml` they cross by themselves within seconds, the agent's
+unreviewed (see
+[isolated-workspace.md](documentation/isolated-workspace.md#the-shared-folder)).
+
 ## Everyday commands
 
 | Command | What it does |
@@ -121,8 +130,8 @@ holds, and list the secrets still readable in it (by place, never value).
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
 | `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history), approvals and logs. |
 | `agbox git` | Look through the agent's branches and new commits with the arrow keys; check a branch out, or take it as your own. |
-| `agbox pull` | From the sandbox: its branches, as `agbox/<branch>` here, and what the agent changed in `sandbox.copy`, stored once you agree. |
-| `agbox push` | Into the sandbox: your commits, your uncommitted work and `sandbox.copy`, now. What the agent changed in `sandbox.copy` is not replaced without `--force`. |
+| `agbox pull` | From the sandbox: its branches, as `agbox/<branch>` here, and what the agent changed in `.agbox/shared` and `sandbox.copy`, stored once you agree. |
+| `agbox push` | Into the sandbox: your commits, your uncommitted work, `.agbox/shared` and `sandbox.copy`, now. What the agent changed there is not replaced without `--force`. |
 | `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
 | `agbox -v` | Say what a slow start is doing: each step with its time, and the docker commands (also `AGBOX_VERBOSE=1`). |
 

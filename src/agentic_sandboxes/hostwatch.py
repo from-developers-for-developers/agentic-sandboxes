@@ -3,7 +3,7 @@
 
 The agbox that waits for the session looks every few seconds whether a branch
 or tag of your repositories moved, and then sends them in as `agbox push` does,
-without sandbox.copy: they are at host/<branch> in the clone, and what the
+without other files: they are at host/<branch> in the clone, and what the
 agent has checked out stays as it is. It looks at your repositories alone, so
 nothing in the sandbox can ask for it. Nothing is shown in your terminal,
 which the agent's session holds.
@@ -24,23 +24,17 @@ MAX_WAIT = 300.0  # the longest wait after sends that failed
 Refs = list[tuple[str, str]]
 
 
-class Watcher:
-    """Calls `send` with the clones whose repository has something new."""
+class Looper:
+    """Calls `look` every few seconds, in a thread of its own."""
 
-    def __init__(
-        self,
-        clones: Sequence[Clone],
-        send: Callable[[list[Clone]], None],
-        poll: float = POLL,
-    ) -> None:
-        self._clones = clones
-        self._send = send
+    def __init__(self, poll: float) -> None:
         self._poll = poll
         self._stopping = threading.Event()
         self._thread = threading.Thread(target=self._watch, daemon=True)
-        # Each clone's branches and tags as last sent, by its volume.
-        self._seen: dict[str, Refs] = {}
-        self.problem = ""  # why the last send failed; "" once one worked
+        self.problem = ""  # why the last look failed; "" once one worked
+
+    def look(self) -> None:
+        raise NotImplementedError
 
     def start(self) -> None:
         self._thread.start()
@@ -63,6 +57,22 @@ class Watcher:
             except Exception as error:  # noqa: BLE001 - tried again, told later
                 self.problem = type(error).__name__
                 wait = min(wait * 2, MAX_WAIT)
+
+
+class Watcher(Looper):
+    """Calls `send` with the clones whose repository has something new."""
+
+    def __init__(
+        self,
+        clones: Sequence[Clone],
+        send: Callable[[list[Clone]], None],
+        poll: float = POLL,
+    ) -> None:
+        super().__init__(poll)
+        self._clones = clones
+        self._send = send
+        # Each clone's branches and tags as last sent, by its volume.
+        self._seen: dict[str, Refs] = {}
 
     def look(self) -> None:
         """Send what is new since the last look, if anything is."""

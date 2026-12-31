@@ -11,7 +11,8 @@ what happens at a start, and where state is kept.
 - **A clone of the folder's repository**, its own, in a Docker volume at
   the folder's path, so absolute paths into it work the same inside. Your
   folder itself is not mounted: your commits go in at each start, and only
-  the agent's commits come out, when you fetch them (see
+  the agent's commits come out, when you fetch them, beside files of the
+  shared folder and `sandbox.copy` (see
   [isolated-workspace.md](isolated-workspace.md)). The folder must be the
   top of a git repository with a commit. A sibling (`../other-project`) is
   not there unless you add it (`sandbox.projects`, a clone of its own).
@@ -24,8 +25,8 @@ what happens at a start, and where state is kept.
   and Python or conda environments (a folder with `pyvenv.cfg` or
   `conda-meta`); list one in `security.hidden` (`.venv/`) to hide it whole.
   Files git doesn't hold never reach the clone, except `sandbox.copy`
-  entries and new files you staged (your uncommitted work), both leaving
-  out what `hidden` matches.
+  entries, the shared folder's (`.agbox/shared`) and new files you staged
+  (your uncommitted work), all leaving out what `hidden` matches.
 - **A placeholder for its login**, which its proxy swaps for the token or
   API key stored on your machine (`agbox token set`); its settings and
   history are kept in a Docker volume. Nothing from your own agent setup

@@ -27,10 +27,9 @@ from . import progress
 from .errors import ConfigError
 
 # Third-party code and git data: not where your secrets live, and slow to search.
-# (.agbox: where agbox kept generated files in the folder before 2026-12-04.)
-SKIP_DIRS = {".git", "node_modules", "vendor", ".agbox", ".tox", ".nox"}
-# Never hidden, never searched: git's data, and agbox's old folder.
-_NEVER = (".git", ".agbox")
+SKIP_DIRS = {".git", "node_modules", "vendor", ".tox", ".nox"}
+# Never hidden whole, but searched: it holds the shared folder (config.SHARED).
+_AGBOX = ".agbox"
 # A Python virtual environment or a conda environment, whatever its name:
 # installed packages, such as pip's own bundle of public certificates.
 ENVIRONMENT_FILE = "pyvenv.cfg"
@@ -78,18 +77,25 @@ def _rules(patterns: Iterable[str], fold: bool = False) -> list[_Rule]:
 
 
 def _decide(
-    rules: list[_Rule], prefix: str, dirnames: Iterable[str], filenames: Iterable[str]
+    rules: list[_Rule],
+    prefix: str,
+    dirnames: Iterable[str],
+    filenames: Iterable[str],
+    whole: bool = False,
 ) -> tuple[list[str], list[str], list[str]]:
     """One folder's entries (`prefix`: its path from the root, "" or ending
-    in "/"): (folders hidden, folders to search, files hidden), sorted."""
+    in "/"): (folders hidden, folders to search, files hidden), sorted.
+    whole: third-party code is searched too."""
     hidden_dirs, kept = [], []
     for name in sorted(dirnames):
-        if name in _NEVER:
+        if name == ".git":
             continue
         # Installed code can be hidden whole (`.venv/`), never searched inside.
-        if any(rule.matches(prefix + name, name, True) for rule in rules):
+        if name != _AGBOX and any(
+            rule.matches(prefix + name, name, True) for rule in rules
+        ):
             hidden_dirs.append(name)
-        elif name not in SKIP_DIRS:
+        elif whole or name not in SKIP_DIRS:
             kept.append(name)
     hidden_files = sorted(
         n for n in filenames if any(r.matches(prefix + n, n, False) for r in rules)
@@ -98,14 +104,19 @@ def _decide(
 
 
 def match(
-    files: Iterable[str], patterns: Iterable[str], folders: Iterable[str] = ()
+    files: Iterable[str],
+    patterns: Iterable[str],
+    folders: Iterable[str] = (),
+    whole: str | None = None,
 ) -> tuple[list[str], list[str]]:
     """(files, folders) that `patterns` hide in a tree that holds `files`
     (relative paths, "/" between parts; as `git ls-tree` lists them) and
     `folders` besides those on their way (empty ones): what `resolve` finds
     in a folder holding just those. Letter case never counts (`.env` hides
     `.ENV` too): the clone's disk tells them apart, and hiding both spellings
-    is the side to err on. Relative paths, sorted."""
+    is the side to err on. whole: a folder searched everywhere, third-party
+    code or not, since the agent can write there: a `pyvenv.cfg` of its own
+    must not keep your hidden files from being found. Relative paths, sorted."""
     rules = _rules(patterns, fold=True)
     if not rules:
         return [], []
@@ -135,10 +146,17 @@ def match(
     while pending:
         here = pending.pop()
         dirnames, filenames = subdirs.get(here, set()), names.get(here, set())
-        if here and (ENVIRONMENT_FILE in filenames or ENVIRONMENT_DIR in dirnames):
+        inside = whole is not None and f"{here}/".startswith(f"{whole}/")
+        if (
+            not inside
+            and here
+            and (ENVIRONMENT_FILE in filenames or ENVIRONMENT_DIR in dirnames)
+        ):
             continue  # an environment, recognised from its own listing
         prefix = f"{here}/" if here else ""
-        hidden_dirs, kept, hidden_files = _decide(rules, prefix, dirnames, filenames)
+        hidden_dirs, kept, hidden_files = _decide(
+            rules, prefix, dirnames, filenames, inside
+        )
         found_dirs += [prefix + name for name in hidden_dirs]
         found_files += [prefix + name for name in hidden_files]
         pending += [prefix + name for name in kept]
