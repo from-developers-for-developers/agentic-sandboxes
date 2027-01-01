@@ -6,7 +6,8 @@ Keychain (elsewhere ~/.config/agbox) and set with `agbox auth set NAME`, or
 `token: "op://vault/item/field"`, read from a password manager (1Password;
 see `providers/`) at each start. agbox's proxy adds it to git requests
 (`git.access`), to remote MCP servers' calls (`agent.mcp`'s `auth:`) and to
-command-line tools' (`security.api_tokens`).
+command-line tools' (`security.api_tokens`), and puts it where
+`security.inject` says.
 """
 
 from __future__ import annotations
@@ -31,6 +32,15 @@ def token(entry: Auth) -> str | None:
     if providers.manager_of(user) is not None:
         user = _read(user)
     return f"{user}:{secret}"
+
+
+def injected(config: Config, entry: Auth) -> str | None:
+    """A secret of security.inject by itself, whatever signs it holds: one
+    used elsewhere too is "user:token" there, and its token here."""
+    if entry.reference is not None and config.only_injected(entry.name):
+        return _read(entry.reference)
+    secret = token(entry)
+    return None if secret is None else secret.partition(":")[2]
 
 
 def _read(reference: str) -> str:
@@ -77,6 +87,12 @@ TOOL_HOW_TO_GET = (
 )
 
 
+INJECT_HOW_TO_GET = (
+    "the secret alone, as security.inject's requests need it (a password, a key, "
+    "or a 2FA secret: its otpauth:// link), best of an account made for tests"
+)
+
+
 def how_to_get(config: Config, name: str) -> str:
     """What kind of token to give `auth: NAME`, by what uses it."""
     if name in config.git_access.values():
@@ -86,4 +102,6 @@ def how_to_get(config: Config, name: str) -> str:
         return MCP_HOW_TO_GET
     if tools:
         return TOOL_HOW_TO_GET
+    if config.only_injected(name):
+        return INJECT_HOW_TO_GET
     return "best one allowed only what it is used for"

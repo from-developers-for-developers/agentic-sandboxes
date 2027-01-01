@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from dataclasses import asdict
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -37,6 +38,7 @@ from . import (
     projectsetup,
     proposal,
     sandbox_fetch,
+    sandbox_inject,
     sandbox_project_setup,
     sessionrequests,
     tomltext,
@@ -47,12 +49,15 @@ from .config import (
     CA_BUNDLE,
     CONFIG_NAME,
     GITHUB_API,
+    KIND_TOTP,
     SSH_APP_LOGIN,
     TOOL_CA_FILE,
     Config,
     ConfigError,
     app_name,
     cache_dir,
+    inject_placeholder,
+    inject_variable,
     mcp_proxied,
 )
 from .docker import DEFAULT_IMAGE
@@ -64,6 +69,7 @@ IMAGE_FORMAT = "16"
 # The image's label with the version of the agent in it.
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
+INJECT_PY = (Path(__file__).with_name("sandbox_inject.py")).read_text(encoding="utf-8")
 MCPLOG_PY = (Path(__file__).with_name("sandbox_mcplog.py")).read_text(encoding="utf-8")
 FETCH_PY = (Path(__file__).with_name("sandbox_fetch.py")).read_text(encoding="utf-8")
 PROJECT_SETUP_PY = (
@@ -124,6 +130,8 @@ API_TOKENS_TARGET = "/run/agbox-credential/api"
 # security.api_tokens: what the proxy adds, to which hosts' requests
 # (tools_setup).
 TOOLS_TARGET = "/run/agbox-credential/tools.json"
+# security.inject: its rules and secrets (inject_setup).
+INJECT_TARGET = "/run/agbox-credential/inject.json"
 # security.mcp_log: what the proxy needs for it (mcplog.setup), and the folder
 # the entrypoint makes the session's log in. In that folder too: the agent has
 # your user's ids, so only the closed folder keeps the log from it.
@@ -176,6 +184,7 @@ def _asset(name: str) -> str:
         .replace("@GIT_TOKENS_TARGET@", GIT_TOKENS_TARGET)
         .replace("@API_TOKENS_TARGET@", API_TOKENS_TARGET)
         .replace("@TOOLS_TARGET@", TOOLS_TARGET)
+        .replace("@INJECT_TARGET@", INJECT_TARGET)
         .replace("@TOOL_CA_FILE@", TOOL_CA_FILE)
         .replace("@CA_BUNDLE@", CA_BUNDLE)
         .replace("@MCP_LOG_SETUP_TARGET@", MCP_LOG_SETUP_TARGET)
@@ -243,6 +252,7 @@ def write_all(
     ssh_client_key: str | None = None,
     api_tokens: list[str] | None = None,
     tool_tokens: list[str] | None = None,
+    inject_secrets: dict[str, str] | None = None,
     covered: workspace.Covered | None = None,
     setup_image: str = "",
     busy: bool = False,
@@ -256,7 +266,8 @@ def write_all(
     your ssh logs in to the sandbox's sshd with;
     `api_tokens`: the "user:token" of each of config.api(agent)'s hosts, in
     its order, to mount for the proxy; `tool_tokens`: likewise of
-    config.tools' hosts; `covered`: what `hidden` and `replace`
+    config.tools' hosts; `inject_secrets`: security.inject's by `auth` name;
+    `covered`: what `hidden` and `replace`
     cover in the clones (None: worked out for the folders' checkouts);
     `setup_image`, `busy`: for sandbox.setup (projectsetup.text)."""
     kind = _kind(agent, token)
@@ -270,6 +281,7 @@ def write_all(
     _write(state / "certificate.sh", CERTIFICATE_SH)
     _write(state / "proxy.py", PROXY_PY)
     _write(state / "mcplog.py", MCPLOG_PY)
+    _write(state / "inject.py", INJECT_PY)
     _write(state / "fetch.py", FETCH_PY)
     _write(state / "project_setup.py", PROJECT_SETUP_PY)
     _write(state / "ssh_session.py", SSH_SESSION_PY)
@@ -332,6 +344,8 @@ def write_all(
             private.write(api_token_folder(config) / str(number), secret + "\n")
     if tool_tokens is not None and config.tools:
         private.write(tools_file(config), tools_setup(config, tool_tokens))
+    if inject_secrets is not None and config.injected:
+        private.write(inject_file(config), inject_setup(config, inject_secrets))
     if config.setup:
         _write(projectsetup.file(config), projectsetup.text(config, setup_image, busy))
     if config.outbound == "strict":
@@ -356,6 +370,7 @@ def write_all(
             git,
             covered,
             kind,
+            inject_environment(config, inject_secrets or {}),
         ),
     )
     return path
@@ -406,13 +421,23 @@ def dockerfile(
         "COPY certificate.sh /usr/local/bin/agbox-certificate",
         "COPY proxy.py /usr/local/bin/agbox-proxy",
         "COPY mcplog.py /usr/local/bin/agbox_mcplog.py",
+        "COPY inject.py /usr/local/bin/agbox_inject.py",
         "COPY fetch.py /usr/local/bin/agbox-fetch",
         "COPY project_setup.py /usr/local/bin/agbox-project-setup",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
         "/usr/local/bin/agbox-certificate /usr/local/bin/agbox-fetch "
         "/usr/local/bin/agbox-project-setup "
-        "&& chmod 644 /usr/local/bin/agbox_mcplog.py",
+        "&& chmod 644 /usr/local/bin/agbox_mcplog.py /usr/local/bin/agbox_inject.py",
     ]
+    if config.injected:
+        # certutil: browsers trust a certificate from a store of their own.
+        lines += [
+            "",
+            "# security.inject: for browsers to trust the proxy's certificate",
+            "RUN if command -v apt-get >/dev/null 2>&1; then apt-get update "
+            "&& apt-get install -y --no-install-recommends libnss3-tools "
+            "&& rm -rf /var/lib/apt/lists/*; else apk add --no-cache nss-tools; fi",
+        ]
     if config.ssh:
         lines += ["", "# agbox enable ssh: what SSH apps connect to", *_ssh_steps()]
     if values:
@@ -455,7 +480,7 @@ def dockerfile(
     ]
     body = "\n".join(lines) + "\n"
     recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + MCPLOG_PY + FETCH_PY
-    recipe += PROJECT_SETUP_PY + CERTIFICATE_SH
+    recipe += PROJECT_SETUP_PY + CERTIFICATE_SH + INJECT_PY
     if config.ssh:
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
@@ -585,6 +610,43 @@ def tools_setup(config: Config, secrets: list[str]) -> str:
             for tool, secret in zip(config.tools.values(), secrets, strict=True)
         }
     )
+
+
+def inject_file(config: Config) -> Path:
+    """What the proxy needs for security.inject, secrets included, copied at
+    each start like the others and removed with them."""
+    return config.state_dir / "credentials" / "inject.json"
+
+
+def _is_totp(config: Config, name: str, secret: str) -> bool:
+    return config.auth[name].kind == KIND_TOTP or sandbox_inject.is_totp(secret)
+
+
+def inject_setup(config: Config, secrets: dict[str, str]) -> str:
+    """inject_file's text (sandbox_proxy.inject_sites)."""
+    return json.dumps(
+        {
+            "secrets": {
+                name: {
+                    "placeholder": inject_placeholder(
+                        name, _is_totp(config, name, secret)
+                    ),
+                    "value": secret,
+                    "totp": _is_totp(config, name, secret),
+                }
+                for name, secret in secrets.items()
+            },
+            "rules": [asdict(rule) for rule in config.injected],
+        }
+    )
+
+
+def inject_environment(config: Config, secrets: dict[str, str]) -> dict[str, str]:
+    """The placeholders, now that the secrets say which are 2FA codes."""
+    return {
+        inject_variable(name): inject_placeholder(name, _is_totp(config, name, secret))
+        for name, secret in secrets.items()
+    }
 
 
 def mcp_log_setup_file(config: Config) -> Path:
@@ -729,10 +791,12 @@ def compose_yaml(
     git: access.Setup | None = None,
     covered: workspace.Covered | None = None,
     kind: CredentialKind | None = None,
+    placeholders: dict[str, str] | None = None,
 ) -> str:
     """The compose file. `covered`: what the clones' `hidden` and `replace`
     cover (None: worked out here, for the folder's checkout); `kind`: the
-    stored token's (None: the sandbox's proxy refuses to start)."""
+    stored token's (None: the sandbox's proxy refuses to start);
+    `placeholders`: inject_environment's, once the secrets are read."""
     root = str(config.root)
     if covered is None:
         covered = workspace.sandbox_covered(config, None)
@@ -969,6 +1033,19 @@ def compose_yaml(
                 "type": "bind",
                 "source": str(tools_file(config)),
                 "target": TOOLS_TARGET,
+                "read_only": True,
+            }
+        )
+    if config.injected:
+        # As for config.tools; the sandbox holds placeholders here too.
+        environment["AGBOX_INJECT_HOSTS"] = " ".join(config.inject_hosts)
+        environment.update(config.tool_environment)
+        environment.update(placeholders or {})
+        volumes.append(
+            {
+                "type": "bind",
+                "source": str(inject_file(config)),
+                "target": INJECT_TARGET,
                 "read_only": True,
             }
         )

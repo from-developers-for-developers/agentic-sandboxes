@@ -7,11 +7,11 @@ In a strict sandbox it is the only process that may connect to the internet
 the list mounted read-only at /run/agbox/outbound/domains. That list is
 re-read whenever it changes, so `agbox allow` on the host applies at once.
 
-HTTPS is not decrypted, but for the hosts of security.api_tokens and, for
-some agents, the agent's API (below): the
-proxy sees the domain a connection is for, not what is sent; it checks that
-the TLS handshake names that same domain, so a connection to an allowed
-server can't ask it for another site it hosts.
+HTTPS is not decrypted, but for the hosts of security.api_tokens and
+security.inject and, for some agents, the agent's API (below): the proxy sees
+the domain a connection is for, not what is sent; it checks that the TLS
+handshake names that same domain, so a connection to an allowed server can't
+ask it for another site it hosts.
 Listed domains are reachable on the usual ports (443, 80 and 22, for ssh)
 only; a line `example.com:8443` adds another port. The sandbox's own
 services are reachable on any port. Standard library only; it runs on whatever
@@ -50,7 +50,10 @@ sandbox_mcplog.py).
 The HTTPS connections to the hosts of security.api_tokens (AGBOX_TOOL_HOSTS)
 end here, with a certificate made at the start that only this sandbox trusts:
 each request goes on over HTTPS of the proxy's own with that host's token (see
-ToolHandler), so that a tool such as gh needs none.
+ToolHandler), so that a tool such as gh needs none. Those to the hosts of
+security.inject (AGBOX_INJECT_HOSTS) end here likewise: a secret goes into the
+headers, form or JSON fields and query parameters its rules name, where the
+client sent its placeholder (see InjectHandler and sandbox_inject.py).
 
 In a strict sandbox it logs every connection it makes, on all of its ports:
 where to and how many bytes each way, never what they were (see Egress).
@@ -83,8 +86,10 @@ from typing import Union
 from urllib.parse import unquote
 
 try:
+    from . import sandbox_inject as inject
     from . import sandbox_mcplog as mcplog
-except ImportError:  # in the sandbox: a script, with the module beside it
+except ImportError:  # in the sandbox: a script, with the modules beside it
+    import agbox_inject as inject  # type: ignore[import-not-found,no-redef]
     import agbox_mcplog as mcplog  # type: ignore[import-not-found,no-redef]
 
 LISTEN = ("127.0.0.1", 3128)
@@ -164,6 +169,8 @@ EGRESS_INTERVAL = 5
 TOOLS_SETUP = "/run/agbox-proxy/tools/tools.json"
 TOOLS_CERTIFICATE = "/run/agbox-proxy/tools/server.crt"
 TOOLS_KEY = "/run/agbox-proxy/tools/server.key"
+# security.inject: its rules and secrets (generate.inject_setup), likewise.
+INJECT_SETUP = "/run/agbox-proxy/tools/inject.json"
 RESOLV_CONF = "/etc/resolv.conf"
 DNS_HEADER = 12
 DNS_TIMEOUT = 5
@@ -533,6 +540,10 @@ class Handler(socketserver.BaseRequestHandler):
             if tool is not None:
                 self.with_token(name, ToolHandler, rest, tool)
                 return
+            site = InjectHandler.sites.get(name)
+            if site is not None:
+                self.with_token(name, InjectHandler, rest, site)
+                return
             if name == OpenedHandler.host:
                 self.with_token(name, OpenedHandler, rest)
                 return
@@ -602,10 +613,11 @@ class Handler(socketserver.BaseRequestHandler):
         host: str,
         handler: type[TokenHandler],
         rest: bytes,
-        tool: Tool | None = None,
+        tool: Tool | Site | None = None,
     ) -> None:
         """End the tunnel's TLS here, for its request to get the host's token
-        (`tool`: security.api_tokens' entry; None: the agent's API)."""
+        (`tool`: security.api_tokens' entry, or security.inject's rules for the
+        host; None: the agent's API)."""
         client = self.request
         with contextlib.suppress(OSError):
             client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -800,23 +812,31 @@ def relay_response(
     call: mcplog.Call | None = None,
     dropped: tuple[bytes, ...] = (),
     passed: tuple[bytes, ...] = (),
+    added: tuple[bytes, ...] = (),
+    masker: inject.Masker | None = None,
 ) -> None:
     """Pass the response on, saying the connection closes after it, then close
     both: the client cannot send a second, unchecked request. `call`: what
     logs it; `dropped`: headers not passed on (lower case, with their colon),
-    but for those starting with one of `passed`."""
+    but for those starting with one of `passed`; `added`: header lines of the
+    proxy's own; `masker`: stars out the secrets in it."""
     try:
         head = b""
-        while b"\r\n\r\n" not in head:
-            chunk = upstream.recv(65536)
-            if not chunk:
-                client.sendall(head)
-                return
-            head += chunk
-            if len(head) > HEAD_LIMIT:
-                return
-        header, rest = head.split(b"\r\n\r\n", 1)
-        lines = header.split(b"\r\n")
+        while True:
+            while b"\r\n\r\n" not in head:
+                chunk = upstream.recv(65536)
+                if not chunk:
+                    if masker is None:
+                        client.sendall(head)
+                    return
+                head += chunk
+                if len(head) > HEAD_LIMIT:
+                    return
+            header, rest = head.split(b"\r\n\r\n", 1)
+            lines = header.split(b"\r\n")
+            if masker is None or not re.match(rb"HTTP/1\.[01] 1\d\d\b", lines[0]):
+                break
+            head = rest  # an interim answer: the one to mask comes after it
         if call is not None:
             call.head(lines)
             call.response(rest)
@@ -826,7 +846,14 @@ def relay_response(
             if not line.lower().startswith((b"connection:", b"keep-alive:", *dropped))
             or line.lower().startswith(passed)
         ]
-        client.sendall(b"\r\n".join(kept) + b"\r\nConnection: close\r\n\r\n" + rest)
+        kept += [*added, b"Connection: close"]
+        start = b"\r\n".join(kept) + b"\r\n\r\n"
+        if masker is not None:
+            client.sendall(masker.feed(start) + masker.end())
+            upstream.settimeout(IDLE_LIMIT)
+            relay_masked(upstream, client, masker, rest, _is_chunked(lines))
+            return
+        client.sendall(start + rest)
         upstream.settimeout(IDLE_LIMIT)
         while True:
             chunk = upstream.recv(65536)
@@ -840,6 +867,46 @@ def relay_response(
     finally:
         client.close()
         upstream.close()
+
+
+def _is_chunked(lines: list[bytes]) -> bool:
+    return any(
+        line.lower().startswith(b"transfer-encoding:") and b"chunked" in line.lower()
+        for line in lines
+    )
+
+
+def relay_masked(
+    upstream: Upstream,
+    client: socket.socket,
+    masker: inject.Masker,
+    data: bytes,
+    chunked: bool,
+) -> None:
+    """Pass an answer's body on (`data`: its start), its secrets starred out.
+    A chunked one is taken out of its chunks for it, which could split a
+    secret, and sent in others."""
+    chunks = inject.Chunks() if chunked else None
+    while True:
+        if chunks is not None:
+            try:
+                data = chunks.feed(data)
+            except ValueError:
+                return  # cut short, as the client can tell
+        done = chunks is not None and chunks.done
+        data = masker.feed(data)
+        if done:
+            data += masker.end()
+        if chunks is not None and data:
+            data = b"%x\r\n%s\r\n" % (len(data), data)
+        client.sendall(data + (b"0\r\n\r\n" if done else b""))
+        if done:
+            return
+        data = upstream.recv(65536)
+        if not data:
+            if chunks is None:
+                client.sendall(masker.end())
+            return
 
 
 def splice(a: socket.socket, b: Upstream) -> None:
@@ -1012,6 +1079,11 @@ class TokenHandler(Handler):
     replaced = CREDENTIAL_FIELDS  # type: tuple[str, ...]
     withheld = ()  # type: tuple[bytes, ...]
     passed = ()  # type: tuple[bytes, ...]  # though `withheld` holds them
+    # Header lines the proxy adds to the answer, and what masks it.
+    added = ()  # type: tuple[bytes, ...]
+    masker = None  # type: inject.Masker | None
+    # Headers of the client's that go, credential or not.
+    removed = ()  # type: tuple[str, ...]
     # For the hosts whose connections end here; set by serve().
     certificate: ssl.SSLContext
 
@@ -1032,6 +1104,19 @@ class TokenHandler(Handler):
     def logged(self, method: str, path: str) -> mcplog.Call | None:
         """What logs this request, once routed; None: nothing does."""
         return None
+
+    def changed(
+        self,
+        method: str,
+        target: str,
+        fields: dict[str, str],
+        rest: bytes,
+        length: int | None,
+    ) -> tuple[str, bytes | None]:
+        """The request's target and body as they go on, once routed (`rest`:
+        the body's start; `length` None: it is chunked). No body: it is passed
+        on as it comes. OSError or ValueError: the body can't be read."""
+        return target, None
 
     def handle(self) -> None:
         client = self.request
@@ -1087,15 +1172,29 @@ class TokenHandler(Handler):
             self.reply(400, "bad Content-Length")
             return
         length = int(content_length)
+        try:
+            target, body = self.changed(
+                method, target, fields, rest, None if chunked else length
+            )
+        except (OSError, ValueError) as error:
+            self.reply(400, f"the request's body could not be read ({error})")
+            return
         call = self.logged(method, path)
         # Whatever credential the client sent goes: only the proxy's is sent.
-        dropped: tuple[str, ...] = HOP_HEADERS + ("host:", "expect:")
+        dropped: tuple[str, ...] = HOP_HEADERS + ("host:", "expect:") + self.removed
         if credential is not None:
             dropped += self.replaced
-        if call is not None:
+        if call is not None or self.masker is not None:
             dropped += ("accept-encoding:",)  # an answer the log can read
+        if body is not None:
+            dropped += ("content-length:", "transfer-encoding:", "trailer:")
         headers = [h for h in lines[1:] if not h.lower().startswith(dropped)]
         headers += ["Host: " + host, "Connection: close"]
+        if self.masker is not None:
+            headers.append("Accept-Encoding: identity")
+        if body is not None:
+            rest, length, chunked = body, len(body), False
+            headers.append(f"Content-Length: {length}")
         if credential is not None:
             headers += [*self.kept(fields), *credential.split("\r\n")]
         request_line = f"{method} {self.upstream_target(target)} {version}"
@@ -1135,7 +1234,15 @@ class TokenHandler(Handler):
             client.close()
             upstream.close()
             return
-        relay_response(upstream, client, call, self.withheld, self.passed)
+        relay_response(
+            upstream,
+            client,
+            call,
+            self.withheld,
+            self.passed,
+            self.added,
+            self.masker,
+        )
 
     def upstream_target(self, target: str) -> str:
         """The request target as sent on."""
@@ -1321,7 +1428,7 @@ class OpenedTls:
         sock: socket.socket,
         context: ssl.SSLContext,
         start: bytes,
-        tool: Tool | None,
+        tool: Tool | Site | None,
     ) -> None:
         self.tool = tool
         self.sock = sock
@@ -1399,15 +1506,20 @@ LINGER_LIMIT = 1024 * 1024
 # What the client may not send with a token added: a credential of its own, or
 # another method or path than the ones checked, which some servers take from
 # these.
-TOOL_REPLACED = CREDENTIAL_FIELDS + (
-    "cookie:",
-    "private-token:",
-    "job-token:",
+# Headers some servers take another address or method from.
+STEERING = (
     "x-http-method:",
     "x-http-method-override:",
     "x-method-override:",
     "x-original-url:",
     "x-rewrite-url:",
+)
+TOOL_REPLACED = (
+    *CREDENTIAL_FIELDS,
+    "cookie:",
+    "private-token:",
+    "job-token:",
+    *STEERING,
 )
 # Git's own requests over HTTP, by a path's segments: never with a tool's token,
 # git's being git.access's to give.
@@ -1460,17 +1572,117 @@ class ToolHandler(TokenHandler):
         return [re.split("[;?#]", s)[0] for s in re.split(r"[/\\]", path)]
 
     @classmethod
-    def gets_token(cls, tool: Tool, path: str) -> bool:
-        plain = unquote(path)
+    def is_git(cls, path: str) -> bool:
         parts = [part.lower() for part in cls.segments(path) if part]
-        if any(part in GIT_REQUESTS for part in parts) or any(
+        return any(part in GIT_REQUESTS for part in parts) or any(
             first == "info" and second in GIT_INFO
             for first, second in zip(parts, parts[1:])
-        ):
+        )
+
+    @classmethod
+    def gets_token(cls, tool: Tool, path: str) -> bool:
+        if cls.is_git(path):
             return False
+        plain = unquote(path)
         return not tool.paths or any(
             plain == below or plain.startswith(below + "/") for below in tool.paths
         )
+
+
+class Site:
+    """A host of security.inject: its rules, and every secret they use."""
+
+    def __init__(
+        self, host: str, rules: Iterable[inject.Rule], secrets: Iterable[inject.Secret]
+    ) -> None:
+        self.host = host
+        self.rules = tuple(rules)
+        self.secrets = tuple(secrets)
+
+
+class InjectHandler(TokenHandler):
+    """One request to a host of security.inject. Its rules' headers are set at
+    and below their addresses, as a tool's token is; its fields and query
+    parameters are swapped at exactly their address, only where the client
+    sent the placeholder. Any other request goes on as it is, its cookies
+    too (a login is a session), and every answer of the host is masked."""
+
+    port_name = "agbox's proxy with security.inject"
+    via = "inject"
+    # OPTIONS: what a browser asks before some requests; never with a header.
+    methods = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+    sites = {}  # type: dict[str, Site]
+
+    def route(self, method: str, path: str) -> tuple[str, str | None] | None:
+        site = self.request.tool
+        parts = ToolHandler.segments(path)
+        if not path.startswith("/") or {".", ".."} & set(parts):
+            self.reply(403, "no other address, dot segments or escapes of them here")
+            return None
+        self.masker = inject.Masker(site.secrets)
+        # A part of an answer could begin or end within a secret.
+        self.removed = ("range:", "if-range:")
+        lines = []
+        for rule in site.rules:
+            if method == "OPTIONS" or not rule.headers or not rule.is_over(path):
+                continue
+            if not rule.applies(method):
+                self.reply(
+                    405,
+                    "security.inject: only {} go to {}{}".format(
+                        ", ".join(rule.methods), site.host, rule.path
+                    ),
+                )
+                return None
+            if not ToolHandler.is_git(path):
+                lines += [
+                    f"{name}: {before}{secret.value()}"
+                    for name, (before, secret) in rule.headers.items()
+                ]
+        if not lines:
+            return site.host, None
+        self.replaced = TOOL_REPLACED + tuple(
+            line.partition(":")[0].lower() + ":" for line in lines
+        )
+        self.withheld = ToolHandler.withheld
+        return site.host, "\r\n".join(lines)
+
+    def changed(
+        self,
+        method: str,
+        target: str,
+        fields: dict[str, str],
+        rest: bytes,
+        length: int | None,
+    ) -> tuple[str, bytes | None]:
+        path = target.partition("?")[0]
+        query: dict[str, inject.Secret] = {}
+        wanted: dict[str, inject.Secret] = {}
+        for rule in self.request.tool.rules:
+            if rule.is_at(path) and rule.applies(method):
+                query.update(rule.query)
+                wanted.update(rule.fields)
+        if method in ("GET", "HEAD", "OPTIONS"):
+            wanted = {}
+        swapped = 0
+        if query:
+            target, swapped = inject.swap_target(target, query)
+        body = None
+        # A larger or compressed one is no login: it goes on as it comes.
+        if wanted and "content-encoding" not in fields:
+            if length is None:
+                body = read_chunked(self.request, rest, inject.BODY_LIMIT)
+            elif length <= inject.BODY_LIMIT:
+                body = _Reader(self.request, rest).exactly(length)
+        if body is not None:
+            body, found = inject.swap_body(fields.get("content-type", ""), body, wanted)
+            swapped += found
+        if query or wanted:
+            # The secret is for this address alone.
+            self.removed += STEERING
+            # For whoever sets the rule up: how many, never what.
+            self.added = (b"X-Agbox-Swapped: %d" % swapped,)
+        return target, body
 
 
 class Login:
@@ -1657,6 +1869,26 @@ def forward_chunked(
         upstream.sendall(data)
 
 
+def read_chunked(client: socket.socket, start: bytes, limit: int) -> bytes:
+    """A chunked request body, whole; ValueError past `limit`."""
+    reader, body = _Reader(client, start), b""
+    while True:
+        digits = reader.line().split(b";", 1)[0]
+        if not re.fullmatch(rb"[0-9A-Fa-f]{1,15}", digits):
+            raise ValueError("bad chunk size")
+        size = int(digits, 16)
+        if size == 0:
+            while reader.line():
+                pass  # trailers are dropped
+            return body
+        if len(body) + size > limit:
+            raise ValueError("too large")
+        data = reader.exactly(size + 2)
+        if data[-2:] != b"\r\n":
+            raise ValueError("a chunk does not end with CRLF")
+        body += data[:-2]
+
+
 class DnsUdpServer(socketserver.ThreadingUDPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -1729,7 +1961,12 @@ def serve() -> None:
         ToolHandler.tools = tools(hosts)
         ToolHandler.rules = Handler.rules
         ToolHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
-    if opened or hosts:
+    injected = os.environ.get("AGBOX_INJECT_HOSTS", "").split()
+    if injected:
+        InjectHandler.sites = inject_sites(injected)
+        InjectHandler.rules = Handler.rules
+        InjectHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
+    if opened or hosts or injected:
         TokenHandler.certificate = tools_certificate()
     for server in servers:
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -1872,6 +2109,52 @@ def tools(hosts: Iterable[str]) -> dict[str, Tool]:
         sys.exit("agbox: the tokens of security.api_tokens are missing")
     if not all(t.methods and t.header.partition(": ")[2] for t in found.values()):
         sys.exit("agbox: a token of security.api_tokens is empty")
+    return found
+
+
+def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
+    """AGBOX_INJECT_HOSTS' hosts, each with INJECT_SETUP's rules for it;
+    anything missing there stops the proxy, and with it the sandbox."""
+    try:
+        setup = json.loads(Path(INJECT_SETUP).read_text(encoding="utf-8"))
+        secrets = {
+            name: inject.Secret(given["placeholder"], given["value"], given["totp"])
+            for name, given in setup["secrets"].items()
+        }
+        found = {}
+        for host in hosts:
+            rules = [rule for rule in setup["rules"] if rule["host"] == host]
+            used = {
+                name
+                for rule in rules
+                for name in [
+                    *rule["fields"].values(),
+                    *rule["query"].values(),
+                    *(name for _, name in rule["headers"].values()),
+                ]
+            }
+            if not used or not all(secrets[name].text for name in used):
+                raise ValueError(host)
+            found[host] = Site(
+                host,
+                [
+                    inject.Rule(
+                        rule["path"],
+                        rule["methods"],
+                        {
+                            header: (before, secrets[name])
+                            for header, (before, name) in rule["headers"].items()
+                        },
+                        {f: secrets[name] for f, name in rule["fields"].items()},
+                        {q: secrets[name] for q, name in rule["query"].items()},
+                    )
+                    for rule in rules
+                ],
+                [secrets[name] for name in sorted(used)],
+            )
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        # Not the error itself: it could hold a secret.
+        sys.exit("agbox: the secrets of security.inject are missing or unreadable")
     return found
 
 

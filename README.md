@@ -181,6 +181,9 @@ sandbox:
 security:
   api_tokens:                 # tokens for tools such as gh; the proxy adds them
     api.github.com: {auth: deploy}
+  inject:                     # secrets for a test login; the script holds placeholders
+    - url: https://login.example.com/session
+      fields: {password: "{staff-password}"}
 ```
 
 Every setting is in [configuration.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/configuration.md); git

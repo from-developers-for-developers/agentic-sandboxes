@@ -62,8 +62,11 @@ def command(words: list[str], start: Path) -> int:
         print(
             f"agbox: the token of `{entry.name}`: {auth.how_to_get(config, entry.name)}"
         )
-        alone = auth.token_alone(config, entry.name, projects.remotes(config))
-        secret = ask_secret(entry.name, alone=alone)
+        whole = config.only_injected(entry.name)
+        alone = whole or auth.token_alone(config, entry.name, projects.remotes(config))
+        secret = ask_secret(entry.name, alone=alone, whole=whole)
+    elif config.only_injected(entry.name):
+        secret = whole_secret(sys.stdin.readline())
     else:  # "user:token", or a token alone
         secret = secret_line(sys.stdin.readline())
     if secret is None:
@@ -117,7 +120,7 @@ def _status(config: cfg.Config) -> int:
     if not config.auth:
         print("agbox: no credentials in auth")
         return 0
-    used = set(config.git_access.values()) | {
+    used = {*config.git_access.values(), *config.inject_names} | {
         name for name in config.auth if any(config.auth_uses(name))
     }
     code = 0
@@ -143,6 +146,13 @@ def _status(config: cfg.Config) -> int:
     return code
 
 
+def whole_secret(text: str) -> str | None:
+    """A secret of security.inject alone, as it is stored: with the default
+    user name, whatever it holds itself."""
+    text = text.strip()
+    return f"{gitrepos.DEFAULT_USER}:{text}" if text else None
+
+
 def secret_line(line: str) -> str:
     """ "user:token" from one line of input: that, or a token alone, which
     goes with the default user name."""
@@ -166,19 +176,24 @@ def ask_secret(
         f"agbox: {prompt}"
     ),
     alone: bool = False,
+    whole: bool = False,
 ) -> str | None:
     """ "user:token" for an entry, asked in the terminal; None when no token
     is given. alone: its host takes any user name (auth.token_alone), so none
-    is asked for; one given with the token (`user:token`) is kept."""
+    is asked for; one given with the token (`user:token`) is kept. whole: it
+    is no "user:token" but a secret as it is, `:` and all, so no user name is
+    asked for either."""
     default = gitrepos.DEFAULT_USER
     try:
         user = default
-        if not alone:
+        if not alone and not whole:
             user = ask(f"user name for `{name}` (empty: {default}): ").strip() or user
         token = ask_hidden("the token (not shown; empty: none): ")
     except EOFError:  # input ended: nothing given
         return None
     token = token.strip()
+    if whole:
+        return whole_secret(token)
     if alone and ":" in token:
         return secret_line(token)
     return f"{user}:{token}" if token else None

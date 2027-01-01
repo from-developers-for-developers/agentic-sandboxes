@@ -62,6 +62,8 @@ def gives(config: Config) -> list[str]:
         found.append("git tokens (git.access)")
     if config.tools:
         found.append("tools' tokens (security.api_tokens)")
+    if config.injected:
+        found.append("secrets for requests (security.inject)")
     if any(config.mcp_servers(agent) for agent in config.agents):
         found.append("MCP servers (agent.mcp)")
     if config.mounts:

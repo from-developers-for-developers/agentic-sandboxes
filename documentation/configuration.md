@@ -140,14 +140,14 @@ Run `agbox init` again where there are settings. It asks whether to change
 some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
-(`sandbox.install`, `setup`, `host_values`, `replace`, `api_tokens`, `mcp_log`, `agent.settings`, `agent.mcp`
+(`sandbox.install`, `setup`, `host_values`, `replace`, `api_tokens`, `inject`, `mcp_log`, `agent.settings`, `agent.mcp`
 and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`,
 `sandbox.shared`). It shows
 the changes to each file before writing them.
 When your own settings are still in `agbox.yaml`, it offers to move them to
 `agbox.local.yaml`. Starting over keeps `agbox.local.yaml`'s variables,
 memory, mounts, MCP servers (`agent.mcp`) and tools' tokens
-(`security.api_tokens`) too. An `agbox.local.yaml`
+(`security.api_tokens`) and secrets for requests (`security.inject`) too. An `agbox.local.yaml`
 with the old `compose:` is rewritten without it (see
 [below](#agboxlocalyaml-your-own-settings-and-this-machines)), and is not
 approved: the next start shows it and asks. What it
@@ -246,6 +246,7 @@ the top level is refused with what to write instead.
 | `outbound` | `strict` | `strict`: only the domains on your outbound list; `open`: the whole internet. |
 | `host_ports` | `[]` | TCP ports of this machine the sandbox may reach, at `host.docker.internal` (`[5432, 6379]`): those alone; the rest of this machine and the local network stay closed. See [below](#ports-of-this-machine). |
 | `api_tokens` | `{}` | Tokens for command-line tools that call an API over HTTPS (`gh`), by host: agbox's proxy adds them, the tool never holds one. See [below](#tokens-for-command-line-tools). |
+| `inject` | `[]` | Secrets the proxy puts into the requests to addresses you name: a form's fields, headers, the query. For test logins with a password and a 2FA code. See [below](#secrets-in-requests-test-logins). |
 | `mcp_log` | `off` | `short` or `full`: log the agent's calls to remote MCP servers on this machine. See [below](#a-log-of-the-calls). |
 | `mcp_log_mask` | `[]` | More parameter names whose values a `full` log masks (`[customer_id]`), besides the built-in ones. |
 | `hidden` | `.env`, keys, `secrets/` | Patterns, like `.gitignore`'s: matching files and folders look empty. |
@@ -759,6 +760,79 @@ for this repository is the real limit.
   `NODE_EXTRA_CA_CERTS`. Java, and a tool with certificates built in or pinned,
   won't work with these hosts; neither will gRPC.
 - In an added project's `agbox.yaml` it is not used: the main one's counts.
+
+### Secrets in requests: test logins
+
+`security.inject` lets a script log in to a website, or call any API, with
+secrets it never holds: it sends a placeholder, and agbox's proxy puts the
+secret in its place on the way. For a browser test that logs in with a
+password and a 2FA code:
+
+```yaml
+# agbox.local.yaml
+auth:
+  staff-password:
+    token: "op://Dev/Staff login/password"      # or stored: `agbox auth set`
+  staff-2fa:
+    token: "op://Dev/Staff login/one-time password"
+security:
+  inject:
+    - url: https://login.example.com/realms/dev/login-actions/authenticate
+      fields:
+        password: "{staff-password}"
+        otp: "{staff-2fa}"
+```
+
+In the sandbox, `AGBOX_SECRET_STAFF_PASSWORD` and `AGBOX_SECRET_STAFF_2FA`
+hold the placeholders: the script types those. A name's `-` is `_` there.
+
+| Key | What it does |
+| --- | --- |
+| `url` | Required: one `https` address on port 443, without what follows `?`. |
+| `fields` | Fields of a form or a JSON body (nested keys: `user.password`), by the `name` the page's form gives them. |
+| `query` | Parameters after `?`. Servers often log those: only for a site that takes nothing else. |
+| `headers` | Headers set on every request at or below the address (`"Bearer {key}"`), whether the script sends them or not. |
+| `methods` | Only these, of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; all by default. |
+
+`"{name}"` is an entry of `auth`, always in quotes. `fields` and `query` are
+swapped only at exactly that address, and only where the whole value is the
+placeholder. Anywhere else the placeholder stays one, so it can't be posted
+to a page the agent reads the secret back from.
+
+**2FA codes.** A secret that is an `otpauth://totp/…` link goes in as its
+current code. For a bare one (letters and digits), add `kind: totp` to its
+`auth` entry. Its placeholder is `000000`, as login pages take only digits.
+Each code works once on many sites: log in once and share the session.
+
+**Finding the address and the fields.** Log in once in your own browser with
+its developer tools open: the request in the Network tab shows both. The
+answer to a request at a rule's address has a header `X-Agbox-Swapped` with
+the number of secrets put in; `0` means a field's name or its value is not
+what the rule says.
+
+**In a browser.** Chromium takes the proxy from Playwright, not from the
+environment: `proxy: {server: process.env.HTTPS_PROXY}`. agbox adds the
+certificate the proxy shows to Chromium's own store at each start; Firefox
+keeps one per profile, which it doesn't reach.
+
+**Use an account made for tests.** The agent can't read the password, but the
+browser gets the session, and with it the agent can do all that account can,
+on a real site for real: give it few rights and a password of its own.
+
+**Good to know**:
+
+- It needs `outbound: strict` and the host on the outbound list, or the
+  sandbox doesn't start. A host is in `inject` or in `api_tokens`, not both.
+- The proxy reads every request to these hosts, and stars out a secret the
+  site sends back (`***`), as it is or as a page, a URL or JSON writes it;
+  not one changed otherwise, one of under 6 characters, nor a 2FA code.
+- `Range` headers don't pass to these hosts, nor, at a rule's address, those
+  that name another address or method (`X-HTTP-Method-Override`).
+- Cookies pass, but for requests a rule sets a header on: those go with the
+  rule's credential alone.
+- A secret is one line of letters, digits and signs, without spaces.
+- WebSockets don't work on these hosts, and a login page that encrypts the
+  password in the browser sends no placeholder to swap.
 
 ### A log of the calls
 

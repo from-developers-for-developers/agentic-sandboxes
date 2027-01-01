@@ -3,9 +3,10 @@
 everyone who works in the folder.
 
 agbox.local.yaml holds your own settings (agent.mcp, agent.env,
-security.api_tokens, auth, git), which win over agbox.yaml's, and those of
-this machine alone (sandbox.memory, sandbox.mounts). agbox writes the
-sandbox's compose file itself: no setting passes Docker Compose through.
+security.api_tokens, security.inject, auth, git), which win over agbox.yaml's
+(security.inject's rules go beside them), and those of this machine alone
+(sandbox.memory, sandbox.mounts). agbox writes the sandbox's compose file
+itself: no setting passes Docker Compose through.
 """
 
 from __future__ import annotations
@@ -63,6 +64,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "host_access",  # gone: refused with how to move on (GONE)
         "host_ports",
         "api_tokens",
+        "inject",
         "mcp_log",
         "mcp_log_mask",
         "hidden",
@@ -91,7 +93,15 @@ PERSONAL_SHARED = "files"
 # sandbox.shared: with `agbox push` and `agbox pull`, or by itself while a
 # session runs (livefiles.py).
 MANUAL, LIVE = "manual", "live"
-OWN = ("agent.mcp", "agent.env", *MACHINE, "security.api_tokens", "auth", "git")
+OWN = (
+    "agent.mcp",
+    "agent.env",
+    *MACHINE,
+    "security.api_tokens",
+    "security.inject",
+    "auth",
+    "git",
+)
 # agbox.local.yaml's `compose:`, gone (see migrate_local), and Docker
 # Compose's own top-level keys, which a file from before `compose:` had at
 # its top.
@@ -187,6 +197,17 @@ TOOL_HEADERS_REFUSED = (
     "transfer-encoding",
     "upgrade",
 )
+# security.inject: what a rule holds, and a secret's name in a value of it: the
+# whole value, or in a header what follows a fixed text ("Bearer {name}").
+INJECT_KEYS = ("url", "headers", "fields", "query", "methods")
+INJECT_VALUE = re.compile(r"\{([A-Za-z0-9_-]+)\}")
+INJECT_HEADER = re.compile(r"([ -z|~]*)\{([A-Za-z0-9_-]+)\}")
+# The sandbox's variable with a secret's placeholder; a prefix of its own, so
+# that no `auth` name makes one of agbox's variables.
+INJECT_VARIABLE = "AGBOX_SECRET_"
+# `kind:` of an `auth` entry: a bare 2FA secret (an otpauth:// link is told by
+# itself).
+KIND_TOTP = "totp"
 # What makes tools trust the certificate the proxy shows for those hosts
 # (assets/certificate.sh): the system's bundle, with it added, for those that
 # don't read it by themselves, and the certificate alone for Node.
@@ -373,6 +394,25 @@ security:
   #     api.github.com: {{auth: github}}
   api_tokens:{api_tokens}
 
+  # Secrets agbox's proxy puts into requests to addresses you name, so that a
+  # script (a browser test's login, say) holds placeholders only. Each
+  # `{{name}}` is one of `auth`; the sandbox finds its placeholder in
+  # AGBOX_SECRET_<NAME>. Needs `outbound: strict`, and the host on the
+  # outbound list. For each rule:
+  #   url: the one https address, without what follows `?`.
+  #   fields: of a form or JSON body (nested keys: user.password), and
+  #   query: parameters after `?` (servers often log those); each swapped only
+  #        where its whole value is the placeholder, at exactly that address.
+  #   headers: set on every request at or below it ("Bearer {{name}}").
+  #   methods: [POST]   only these (all by default).
+  # A 2FA secret (an otpauth:// link; a bare one with `kind: totp` in `auth`)
+  # goes in as its current code. The agent can do what the account it logs in
+  # to can: use one made for tests. E.g.:
+  #   inject:
+  #     - url: https://login.example.com/session
+  #       fields: {{password: "{{staff-password}}", otp: "{{staff-2fa}}"}}
+  inject:{inject}
+
   # Log the agent's calls to the remote MCP servers of `agent.mcp` (`type:
   # http`), on this machine, where the agent can't read or change the log;
   # `agbox mcp-log` shows it, and a start says which servers it can't cover:
@@ -498,6 +538,11 @@ security:
   #   api_tokens:
   #     api.github.com: {{auth: github}}
   api_tokens:{api_tokens}
+  # Your own rules for security.inject, beside agbox.yaml's. E.g.:
+  #   inject:
+  #     - url: https://login.example.com/session
+  #       fields: {{password: "{{staff-password}}"}}
+  inject:{inject}
 """
 
 LOCAL_ONLY_HEADER = """\
@@ -534,6 +579,8 @@ class Auth:
     # An added project's entry is named `PROJECT.NAME` in the main project's
     # settings; its token stays stored under the project's own name for it.
     stored: str | None = None
+    # KIND_TOTP: a 2FA secret, which security.inject sends as its code.
+    kind: str | None = None
 
     @property
     def token_name(self) -> str:
@@ -543,10 +590,11 @@ class Auth:
     @property
     def written(self) -> dict[str, Any]:
         """As the settings write it."""
+        kind = {"kind": self.kind} if self.kind else {}
         if self.reference is not None:
             user = {"user": self.user} if self.user else {}
-            return {"token": self.reference, **user}
-        return {"token": TOKEN_STORED}
+            return {"token": self.reference, **user, **kind}
+        return {"token": TOKEN_STORED, **kind}
 
 
 @dataclass(frozen=True)
@@ -586,6 +634,35 @@ class ToolAccess:
         return f"Authorization: Bearer {token}"
 
 
+@dataclass(frozen=True)
+class InjectRule:
+    """A rule of security.inject: one address, and the `auth` names of the
+    secrets the proxy puts into requests to it, by where they go."""
+
+    host: str
+    path: str
+    methods: tuple[str, ...] = ()  # empty: all
+    # Header -> (the text before the secret, its name).
+    headers: dict[str, tuple[str, str]] = field(default_factory=dict)
+    fields: dict[str, str] = field(default_factory=dict)
+    query: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def names(self) -> list[str]:
+        headers = [name for _, name in self.headers.values()]
+        return [*headers, *self.fields.values(), *self.query.values()]
+
+
+def inject_variable(name: str) -> str:
+    return INJECT_VARIABLE + name.replace("-", "_").upper()
+
+
+def inject_placeholder(name: str, totp: bool = False) -> str:
+    """What stands for a secret in the sandbox; a 2FA code's is six digits, as
+    login pages take nothing else there."""
+    return "000000" if totp else f"agbox-placeholder-{name}"
+
+
 @dataclass
 class Config:
     root: Path
@@ -614,6 +691,11 @@ class Config:
     api_tokens: dict[str, Any] = field(default_factory=dict)
     local_api_tokens: dict[str, Any] = field(default_factory=dict)
     tools: dict[str, ToolAccess] = field(default_factory=dict)
+    # security.inject: agbox.yaml's rules and agbox.local.yaml's as written,
+    # and both as read.
+    inject: list[Any] = field(default_factory=list)
+    local_inject: list[Any] = field(default_factory=list)
+    injected: tuple[InjectRule, ...] = ()
     hidden: list[str] = field(default_factory=list)
     replace: dict[str, str] = field(default_factory=dict)
     host_values: dict[str, str] = field(default_factory=dict)
@@ -732,12 +814,40 @@ class Config:
 
     @property
     def tool_environment(self) -> dict[str, str]:
-        """What command-line tools need for security.api_tokens: the
-        placeholders, and the certificates to trust."""
-        if not self.tools:
+        """What programs need for security.api_tokens and security.inject: the
+        placeholders, and the certificates to trust. A 2FA secret told only by
+        its value is known at the start (generate.inject_environment)."""
+        if not self.tools and not self.injected:
             return {}
         names = [name for tool in self.tools.values() for name in tool.env]
-        return {**dict.fromkeys(names, TOOL_PLACEHOLDER), **TOOL_CA_ENV}
+        return {
+            **dict.fromkeys(names, TOOL_PLACEHOLDER),
+            **{
+                inject_variable(name): inject_placeholder(
+                    name, self.auth[name].kind == KIND_TOTP
+                )
+                for name in self.inject_names
+            },
+            **TOOL_CA_ENV,
+        }
+
+    @property
+    def inject_names(self) -> list[str]:
+        """The `auth` names security.inject uses, each once."""
+        return list(dict.fromkeys(n for rule in self.injected for n in rule.names))
+
+    @property
+    def inject_hosts(self) -> list[str]:
+        return list(dict.fromkeys(rule.host for rule in self.injected))
+
+    def only_injected(self, name: str) -> bool:
+        """Whether `auth: NAME` is security.inject's alone: then it is a
+        password or the like, never "user:token"."""
+        return (
+            name in self.inject_names
+            and name not in self.git_access.values()
+            and not any(self.auth_uses(name))
+        )
 
     def auth_uses(self, name: str) -> tuple[list[ApiAccess], list[ToolAccess]]:
         """The remote MCP servers' hosts and those of security.api_tokens
@@ -1320,6 +1430,8 @@ def load(
     local_mcp_ = _agent_mcp(local, local_path, local=True)
     api_tokens = _api_tokens(data, path, local=False)
     local_api_tokens = _api_tokens(local, local_path, local=True)
+    inject = _inject(data, path)
+    local_inject = _inject(local, local_path)
     identity = {
         **_git_identity(git, path),
         **_git_identity(local_git, local_path),
@@ -1354,6 +1466,9 @@ def load(
         api_tokens=api_tokens,
         local_api_tokens=local_api_tokens,
         tools=_tools(((api_tokens, path), (local_api_tokens, local_path)), auth),
+        inject=inject,
+        local_inject=local_inject,
+        injected=_injected(((inject, path), (local_inject, local_path)), auth),
         hidden=hidden,
         replace=_str_map(data, "security.replace", path),
         host_values=_host_values(data, path),
@@ -1378,7 +1493,7 @@ def load(
     )
     if config.environment:
         _env_agents(config, path)
-    if config.tools:
+    if config.tools or config.injected:
         _tool_conflicts(config, path)
     if not config.cloned:
         _folder_of_repositories(config, path)
@@ -1637,6 +1752,7 @@ def render(
     mcp_log: str = MCP_LOG_OFF,
     mcp_log_mask: list[str] | None = None,
     api_tokens: dict[str, Any] | None = None,
+    inject: list[Any] | None = None,
     self_analysis: bool = True,
     upgrade: bool = True,
     copy: list[str] | None = None,
@@ -1669,6 +1785,7 @@ def render(
             outbound=outbound,
             host_ports="[" + ", ".join(str(p) for p in host_ports or []) + "]",
             api_tokens=_block(api_tokens or {}, 4, "{}"),
+            inject=_block(inject or [], 4, "[]"),
             mcp_log=mcp_log,
             mcp_log_mask="[" + ", ".join(scalar(n) for n in mcp_log_mask or []) + "]",
             replace=_block(replace or {}, 4, "{}"),
@@ -1690,6 +1807,7 @@ def render_local(
     mounts: list[str] | None = None,
     shared: str | None = None,
     api_tokens: dict[str, Any] | None = None,
+    inject: list[Any] | None = None,
     own: bool = True,
 ) -> str:
     """agbox.local.yaml with your own settings, this machine's and the
@@ -1707,7 +1825,10 @@ def render_local(
         mounts=_block(mounts or [], 4, "[]"),
         shared=shared or MANUAL,
     )
-    security = LOCAL_SECURITY.format(api_tokens=_block(api_tokens or {}, 4, "{}"))
+    security = LOCAL_SECURITY.format(
+        api_tokens=_block(api_tokens or {}, 4, "{}"),
+        inject=_block(inject or [], 4, "[]"),
+    )
     if not own:
         return f"{LOCAL_ONLY_HEADER}\nagent:\n{mcp}{variables}{machine}{security}"
     text = LOCAL_TEMPLATE.format(
@@ -2587,17 +2708,187 @@ def _tools(
     return found
 
 
+def _inject(data: dict[str, Any], path: Path) -> list[Any]:
+    """security.inject as written, each rule checked."""
+    value = data.get("security.inject")
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise ConfigError(
+            f"{path}: `security.inject` must be a list of rules, each with a `url` "
+            "and `fields`, `headers` or `query`"
+        )
+    for number, entry in enumerate(value, 1):
+        _inject_rule(entry, f"{path}: security.inject: rule {number}")
+    return value
+
+
+def _inject_rule(entry: Any, where: str) -> InjectRule:
+    """One rule of security.inject."""
+    if not isinstance(entry, dict):
+        raise ConfigError(f"{where}: give it a `url` and `fields`")
+    unknown = [str(key) for key in entry if key not in INJECT_KEYS]
+    if unknown:
+        raise ConfigError(
+            f"{where}: unknown key(s) {', '.join(unknown)}; it takes "
+            f"{', '.join(INJECT_KEYS)}"
+        )
+    host, url_path = _inject_url(entry.get("url"), where)
+    methods = _tool_list(entry, "methods", where, ())
+    if ("methods" in entry and not methods) or not set(methods) <= set(TOOL_METHODS):
+        raise ConfigError(f"{where}: methods: of {', '.join(TOOL_METHODS)}")
+    headers: dict[str, tuple[str, str]] = {}
+    for header, value in _inject_places(entry, "headers", where).items():
+        if (
+            not re.fullmatch(r"[A-Za-z0-9-]+", header)
+            or header.lower() in TOOL_HEADERS_REFUSED
+        ):
+            raise ConfigError(f"{where}: headers: `{header}` can't hold a secret")
+        found = INJECT_HEADER.fullmatch(value)
+        if found is None:
+            raise ConfigError(
+                f'{where}: headers: {header}: write "{{NAME}}" or "Bearer {{NAME}}", '
+                "NAME being one of `auth`, in quotes"
+            )
+        headers[header] = (found[1], found[2])
+    swapped: dict[str, dict[str, str]] = {"fields": {}, "query": {}}
+    for kind, names in swapped.items():
+        for name, value in _inject_places(entry, kind, where).items():
+            found = INJECT_VALUE.fullmatch(value)
+            if found is None:
+                raise ConfigError(
+                    f'{where}: {kind}: {name}: write "{{NAME}}", NAME being one of '
+                    "`auth`, in quotes"
+                )
+            names[name] = found[1]
+    rule = InjectRule(host, url_path, methods, headers, **swapped)
+    if not rule.names:
+        raise ConfigError(f"{where}: say where: `fields`, `headers` or `query`")
+    return rule
+
+
+def _inject_places(entry: dict[str, Any], key: str, where: str) -> dict[str, str]:
+    value = entry.get(key)
+    if value is None:
+        return {}
+    # {name} without quotes is a mapping to YAML: the likely slip.
+    if not isinstance(value, dict) or not all(
+        isinstance(k, str) and k and isinstance(v, str) for k, v in value.items()
+    ):
+        raise ConfigError(
+            f'{where}: {key}: a mapping of names to "{{NAME}}", in quotes'
+        )
+    return value
+
+
+def _inject_url(url: Any, where: str) -> tuple[str, str]:
+    """A rule's host and path: one https address on the usual port."""
+    try:
+        parts = urlsplit(url) if isinstance(url, str) else None
+    except ValueError:
+        parts = None
+    if (
+        parts is None
+        or parts.scheme != "https"
+        or not API_HOST.fullmatch(parts.netloc)
+        or parts.netloc.rpartition(".")[2].isdigit()
+        or "?" in url
+        or "#" in url
+        or not re.fullmatch(r"(/[!-~]*)?", parts.path)
+        or "\\" in parts.path
+        or {".", ".."} & set(unquote(parts.path).split("/"))
+    ):
+        raise ConfigError(
+            f"{where}: url: one https address, its host in lower case, without a "
+            "port or what follows `?` (https://login.example.com/session)"
+        )
+    return parts.netloc, parts.path or "/"
+
+
+def _injected(
+    files: tuple[tuple[list[Any], Path], ...], auth: dict[str, Auth]
+) -> tuple[InjectRule, ...]:
+    """The rules of security.inject, agbox.yaml's then agbox.local.yaml's:
+    each secret one of `auth`, and never two for one place."""
+    rules: list[InjectRule] = []
+    variables: dict[str, str] = {}
+    for entries, path in files:
+        for number, entry in enumerate(entries, 1):
+            where = f"{path}: security.inject: rule {number}"
+            rule = _inject_rule(entry, where)
+            for name in rule.names:
+                if name not in auth:
+                    raise ConfigError(
+                        f"{where}: uses `{name}`, which `auth` doesn't name "
+                        f"({', '.join(auth) or 'none'})"
+                    )
+                other = variables.setdefault(inject_variable(name), name)
+                if other != name:
+                    raise ConfigError(
+                        f"{where}: `{name}` and `{other}` would share the variable "
+                        f"{inject_variable(name)}: rename one in `auth`"
+                    )
+            for before in rules:
+                taken = _same_places(before, rule)
+                if taken:
+                    raise ConfigError(
+                        f"{where}: {', '.join(taken)}: another rule already fills "
+                        f"it at https://{before.host}{before.path}"
+                    )
+            rules.append(rule)
+    return tuple(rules)
+
+
+def _same_places(one: InjectRule, other: InjectRule) -> list[str]:
+    """What both rules would fill in one request."""
+    if one.host != other.host:
+        return []
+    if one.methods and other.methods and not set(one.methods) & set(other.methods):
+        return []
+    a, b = (unquote(rule.path).rstrip("/") + "/" for rule in (one, other))
+    found: list[str] = []
+    if a.startswith(b) or b.startswith(a):
+        mine = {header.lower() for header in one.headers}
+        found += [header for header in other.headers if header.lower() in mine]
+    if unquote(one.path) == unquote(other.path):
+        found += [name for name in other.fields if name in one.fields]
+        found += [name for name in other.query if name in one.query]
+    return found
+
+
+def inject_auth_names(*entries: list[Any] | None) -> set[str]:
+    """The `auth` names security.inject's rules use, as written (checked)."""
+    return {
+        name
+        for each in entries
+        for entry in each or []
+        for name in _inject_rule(entry, "security.inject").names
+    }
+
+
 def _tool_conflicts(config: Config, path: Path) -> None:
-    """What can't go with security.api_tokens. A remote MCP server's host: its
-    calls get their token on the proxy's API port, where they are logged
-    (security.mcp_log); here they would pass by the log. Nor the API of an
-    agent of the folder's, which gets the agent's own login."""
+    """What can't go with security.api_tokens and security.inject.
+
+    A remote MCP server's host: its calls get their token on the proxy's API
+    port, where they are logged (security.mcp_log); here they would pass by
+    the log. Nor the API of an agent of the folder's, which gets the agent's
+    own login."""
+    used = {
+        **dict.fromkeys(config.inject_hosts, "security.inject"),
+        **dict.fromkeys(config.tools, "security.api_tokens"),
+    }
+    for host in config.inject_hosts:
+        if host in config.tools:
+            raise ConfigError(
+                f"{path}: security.inject: `{host}` is in security.api_tokens too: "
+                "give its token there as `headers` of a rule here instead"
+            )
     for agent in config.agents:
         credential = AGENTS[agent].credential
         for host in sorted(credential.hosts() if credential else ()):
-            if host in config.tools:
+            if host in used:
                 raise ConfigError(
-                    f"{path}: security.api_tokens: `{host}`: the agent's own API; "
+                    f"{path}: {used[host]}: `{host}`: the agent's own API; "
                     "its token is `agbox token set`'s"
                 )
     for servers in (config.agent_mcp, config.local_mcp):
@@ -2605,9 +2896,9 @@ def _tool_conflicts(config: Config, path: Path) -> None:
             for name, entry in entries.items():
                 url = entry.get("url") if isinstance(entry, dict) else None
                 mcp_host = _url_host(url) if isinstance(url, str) else None
-                if mcp_host in config.tools:
+                if mcp_host in used:
                     raise ConfigError(
-                        f"{path}: security.api_tokens: `{mcp_host}` is the MCP server "
+                        f"{path}: {used[mcp_host]}: `{mcp_host}` is the MCP server "
                         f"`{name}`'s host: give the server its token with `auth:` "
                         "in agent.mcp instead"
                     )
@@ -2615,8 +2906,8 @@ def _tool_conflicts(config: Config, path: Path) -> None:
     if clash:
         raise ConfigError(
             f"{path}: agent.env: {', '.join(clash)}: agbox sets it for "
-            "security.api_tokens; remove it there, or name other variables in "
-            "the host's `env`"
+            "security.api_tokens and security.inject; remove it there, or name "
+            "other variables in the host's `env`"
         )
 
 
@@ -2651,23 +2942,25 @@ def local_used_auth(
     path: Path,
     mcp: dict[str, Any],
     api_tokens: dict[str, Any] | None = None,
+    inject: list[Any] | None = None,
 ) -> dict:
     """The `auth` entries of agbox.local.yaml's text that its MCP servers
-    (`mcp`, as local_mcp read it) and `api_tokens` (as local_kept did) name,
+    (`mcp`, as local_mcp read it), `api_tokens` and `inject` (as local_kept did) name,
     as written, for `agbox init` to keep with them; one that isn't a stored
     token is refused (names it lacks are your global settings'). The rest of
     the file isn't read."""
     entries = _local_node(text, path, "auth")
     entries = entries if isinstance(entries, dict) else {}
     kept: dict[str, Any] = {}
-    for name in sorted(mcp_auth_names(mcp) | tool_auth_names(api_tokens)):
+    used = mcp_auth_names(mcp) | tool_auth_names(api_tokens)
+    for name in sorted(used | inject_auth_names(inject)):
         if name not in entries:
             continue
         entry = entries[name]
         if not isinstance(entry, dict) or "token" not in entry:
             raise ConfigError(
-                f"{path}: auth: `{name}`, used by an MCP server or "
-                "security.api_tokens, must be a token to be kept"
+                f"{path}: auth: `{name}`, used by an MCP server, "
+                "security.api_tokens or security.inject, must be a token to be kept"
             )
         _token_entry(entry, name, "", path.parent, f"{path}: auth: `{name}`")
         kept[name] = entry
@@ -2676,9 +2969,9 @@ def local_used_auth(
 
 def local_kept(text: str | None, path: Path) -> dict[str, Any]:
     """agbox.local.yaml's agent.env, sandbox.memory, sandbox.mounts,
-    sandbox.shared and security.api_tokens as written (render_local's `env`,
-    `memory`, `mounts`, `shared`, `api_tokens`), for `agbox init` to keep;
-    those it doesn't set are left out."""
+    sandbox.shared, security.api_tokens and security.inject as written
+    (render_local's `env`, `memory`, `mounts`, `shared`, `api_tokens`,
+    `inject`), for `agbox init` to keep; those it doesn't set are left out."""
     flat = own_settings(text, path)
     kept = {
         "env": flat.get("agent.env"),
@@ -2687,6 +2980,7 @@ def local_kept(text: str | None, path: Path) -> dict[str, Any]:
         # `manual` is what it is anyway: nothing to keep.
         "shared": LIVE if _live(flat, path) else None,
         "api_tokens": _api_tokens(flat, path, local=True),
+        "inject": _inject(flat, path),
     }
     return {key: value for key, value in kept.items() if value}
 
@@ -2942,14 +3236,18 @@ def _token_entry(
     `user:` when the field holds the token alone)."""
     from . import providers
 
-    token, user = entry["token"], entry.get("user")
+    token, user, kind = entry["token"], entry.get("user"), entry.get("kind")
+    if kind not in (None, KIND_TOTP):
+        raise ConfigError(
+            f"{where}: kind: `{KIND_TOTP}` (a 2FA secret), or leave it out"
+        )
     if token == TOKEN_STORED:
         if "user" in entry:
             raise ConfigError(
                 f"{where}: `user` goes with a {_managers('token')}; a stored one "
                 f"holds its user name (`agbox auth set {name}`)"
             )
-        return Auth(name, scope, base)
+        return Auth(name, scope, base, kind=kind)
     if providers.manager_of(token) is None:
         raise ConfigError(
             f"{where}: token: `{TOKEN_STORED}` (kept on this machine: `agbox "
@@ -2972,7 +3270,7 @@ def _token_entry(
                 for m in providers.MANAGERS
             )
         )
-    return Auth(name, scope, base, reference=token, user=user)
+    return Auth(name, scope, base, reference=token, user=user, kind=kind)
 
 
 def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str, Auth]:
@@ -2999,7 +3297,7 @@ def _auth(data: dict[str, Any], path: Path, scope: str, base: Path) -> dict[str,
         if (
             not isinstance(entry, dict)
             or "token" not in entry
-            or not (set(entry) <= {"token", "user"})
+            or not (set(entry) <= {"token", "user", "kind"})
         ):
             from . import providers
 
