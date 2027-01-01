@@ -174,4 +174,4 @@ checks, and so does every start.
   `agbox pull` before `agbox remove-project`, or add it back (same folder)
   to reach it again. `agbox reset --all` removes every clone of the sandbox,
   one of a project taken out included.
-- ww's side of the sandbox is the main project's alone.
+- `sandbox.folders` is the main project's alone: an added project's is not used.

@@ -3,9 +3,10 @@
 
 agbox.yaml and agbox.local.yaml live in the folder the agent can write to.
 Without this check an agent could weaken its next sandbox (stop hiding .env),
-mount a folder of this machine (sandbox.mounts), or have `host_values` run commands on
-this machine. The approved copies live outside the folder, in the user's
-config directory, where the sandbox cannot reach them.
+mount a folder of this machine (sandbox.mounts, sandbox.folders), or have
+`host_values` run commands on this machine. The approved copies live outside
+the folder, in the user's config directory, where the sandbox cannot reach
+them.
 
 What is compared and stored is the text the settings were loaded from
 (Config.texts), never a second read of the files: an agent changing them in
@@ -118,6 +119,7 @@ def _check_settings(
                     + "".join(f"  {shown(line)}\n" for line in text.splitlines())
                 )
         _show_changes(changes)
+        _show_folders(config)
         confirm(interactive)
         approve(config, pins=False)
         return
@@ -137,8 +139,21 @@ def _check_settings(
         "agbox: the sandbox settings changed since you last approved them:",
         file=sys.stderr,
     )
+    _show_folders(config)
     confirm_each(interactive, [*found, *_remotes_change(changes)])
     approve(config, pins=False)
+
+
+def _show_folders(config: Config) -> None:
+    """What sandbox.folders lets the agent read of the folder as it is here."""
+    for entry in config.extra_folders:
+        if entry.source is not None:
+            print(
+                f"agbox: the agent can read everything in {shown(entry.source)} as "
+                f"it is here, files git ignores included ({shown(entry.at)}, "
+                "sandbox.folders)",
+                file=sys.stderr,
+            )
 
 
 def shown(line: str) -> str:

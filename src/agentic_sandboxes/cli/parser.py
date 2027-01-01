@@ -37,6 +37,7 @@ agbox auth 1password [set|clear]  the service account op:// tokens are read with
 agbox add-project [PATH]     add another project to this sandbox (asks)
 agbox remove-project NAME    take an added project out
 agbox projects               the projects added to this sandbox
+agbox folders [AT]           where the sandbox's own folders are on this machine
 """
 
 from __future__ import annotations
@@ -175,6 +176,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         ("remove-project", "take an added project out of this sandbox"),
         ("projects", "the projects added to this sandbox, and their services"),
+        (
+            "folders",
+            "where the sandbox's own folders (sandbox.folders) are on this machine",
+        ),
     ):
         sub = commands.add_parser(
             name,
@@ -203,6 +208,16 @@ def build_parser() -> argparse.ArgumentParser:
                 "settings: like a first start",
             )
             sub.add_argument("--yes", "-y", action="store_true", help="don't ask")
+            sub.add_argument(
+                "--delete-folders",
+                action="store_true",
+                help="with --all: also the sandbox's own folders (sandbox.folders), "
+                "which --yes alone keeps",
+            )
+        if name == "folders":
+            sub.add_argument(
+                "at", nargs="?", help="print the path of this one alone (its `at`)"
+            )
         if name == "egress-log":
             sub.add_argument(
                 "--last",
@@ -321,6 +336,7 @@ def build_parser() -> argparse.ArgumentParser:
             "add-project",
             "remove-project",
             "projects",
+            "folders",
         ):
             sub.add_argument("agent", nargs="?", help=f"one of: {', '.join(AGENTS)}")
         if name == "bash":

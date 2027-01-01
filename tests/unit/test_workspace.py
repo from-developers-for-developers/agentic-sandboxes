@@ -106,46 +106,6 @@ def test_the_clone_is_mounted_not_the_folder(root: Path) -> None:
     assert str(root / "secrets") in targets
 
 
-def test_ww_gets_its_own_side_state_and_read_only_cards(root: Path) -> None:
-    touch(root, "ww.json", "{}")
-    config, doc = compose(root)
-    service = doc["services"]["claude"]
-    assert service["environment"]["WW_SIDE"] == workspace.ww_side(config)
-    assert service["environment"]["AGBOX_WW_CARDS"] == workspace.WW_CARDS_TARGET
-    assert {
-        "type": "bind",
-        "source": str(workspace.ww_store(config)),
-        "target": str(root / ".ww"),
-    } in service["volumes"]
-    assert {
-        "type": "bind",
-        "source": str(workspace.ww_cards(config)),
-        "target": workspace.WW_CARDS_TARGET,
-        "read_only": True,
-    } in service["volumes"]
-    # Outside the folder and the generated files `agbox reset` removes.
-    assert root not in workspace.ww_store(config).parents
-    assert config.state_dir not in workspace.ww_store(config).parents
-
-
-def test_without_ww_nothing_of_it_is_mounted(root: Path) -> None:
-    _, doc = compose(root)
-    service = doc["services"]["claude"]
-    assert "WW_SIDE" not in service["environment"]
-    assert not any(v["target"].endswith("/.ww") for v in service["volumes"])
-
-
-def test_the_ww_side_is_a_valid_id_of_ww(tmp_path: Path) -> None:
-    long = tmp_path / ("a-very-long-project-name-" * 4)
-    long.mkdir()
-    config = cfg.Config(root=long, agents=["claude"], default_agent="claude")
-    side = workspace.ww_side(config)
-    assert side.startswith("agbox:")
-    assert len(side) <= 64
-    assert side.endswith(config.folder_id.rpartition("-")[2])
-    assert "/" not in side
-
-
 def test_the_transfers_stay_out_of_the_image_build(root: Path) -> None:
     config, _ = compose(root)
     ignored = (config.state_dir / ".dockerignore").read_text().split()

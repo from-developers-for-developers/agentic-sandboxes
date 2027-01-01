@@ -51,7 +51,7 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     checkouts."""
     clones = workspace.clones(config)
     workspace.check_repositories(config)
-    workspace.make_folders(config)
+    made = workspace.make_folders(config)
     image = generate.image_name(config, agent)
     with startlock.workspace(config):
         busy = running(config)
@@ -66,15 +66,16 @@ def fill(config: cfg.Config, agent: Agent) -> None:
                 # A project added since the sandbox started gets its clone
                 # now; the running session sees it at its next start.
                 inbound = _git_in(clone, image, workspace.START, leave)
-            _copy_under_ww(clone, image, inbound)
             copied.remember_sent(clone, inbound.copied)
             _send_shared(clone, image, there)
+            # Last, right before the sandbox mounts them.
+            if workspace.prepare_folders(clone, made):
+                _helper(clone, image, workspace.FOLDERS)
             for line in inbound.skipped:
                 print(
                     f"agbox: warning: {clone.label}remote {approval.shown(line)}",
                     file=sys.stderr,
                 )
-    _hint_ww(config)
 
 
 def _outside_git(clone: workspace.Clone) -> str:
@@ -223,15 +224,6 @@ def _git_in(
     for line in inbound.left_out:
         say(f"{clone.label}{line}")
     return inbound
-
-
-def _copy_under_ww(
-    clone: workspace.Clone, image: str, inbound: workspace.Inbound
-) -> None:
-    """The sandbox.copy entries under .ww, by a helper of their own: it has
-    the sandbox's ww state mounted there, which git's work must not touch."""
-    if set(inbound.copied) & set(workspace.ww_copies(clone)):
-        _helper(clone, image, workspace.SYNC_WW)
 
 
 def _start(clone: workspace.Clone) -> Path:
@@ -519,7 +511,6 @@ def push(config: cfg.Config, force: bool = False) -> int:
             inbound = _git_in(clone, image, action, leave)
             if busy:
                 _helper(clone, image, workspace.SYNC_FILES)
-            _copy_under_ww(clone, image, inbound)
             copied.remember_sent(clone, inbound.copied)
             sent = _send_shared(clone, image, there, force=force)
             refused = refused or not sent
@@ -557,13 +548,6 @@ def _helper(
         (str(transfer / "out"), workspace.HELPER_OUT, False),
         (str(script), workspace.HELPER_SCRIPT, True),
     ]
-    # As the sandbox has it, where files under .ww cross.
-    if action in (workspace.SYNC_WW, workspace.EXPORT_FILES) and workspace.ww_copies(
-        clone
-    ):
-        workspace.make_folders(clone.sandbox)
-        store = str(workspace.ww_store(clone.sandbox))
-        mounts.append((store, str(clone.root / workspace.WW_DIR), False))
     args = docker.helper_command(
         image,
         clone.volume,
@@ -598,20 +582,3 @@ class _NeedsEverythingError(AgboxError):
 def running(config: cfg.Config) -> bool:
     project = generate.project_name(config)
     return any(docker.running_containers(project, name) for name in config.agents)
-
-
-def _hint_ww(config: cfg.Config) -> None:
-    """Once per folder: how ww here reads the sandbox's ww state."""
-    if not workspace.ww_used(config):
-        return
-    marker = workspace.folder(config) / "ww-peer-hinted"
-    if marker.exists() or marker.is_symlink():
-        return
-    print(
-        "agbox: ww in the sandbox keeps its own state; to see its tasks here "
-        f"(read-only) run once: {workspace.ww_peer_command(config)}\n"
-        "agbox: and, once, `ww peer isolate` if this folder was shared with a "
-        "sandbox before",
-        file=sys.stderr,
-    )
-    marker.write_text("")

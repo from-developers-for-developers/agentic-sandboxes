@@ -30,7 +30,11 @@ changelog and in [limitations.md](limitations.md):
   sandbox clones, comparing real paths with letter case ignored; and
   writable ones of agbox's own: the agent's proposal and, where the agent
   can't reach them, the proxy's logs, the egress log with `outbound: strict`
-  and the MCP log with `security.mcp_log`), no home
+  and the MCP log with `security.mcp_log`, and the sandbox's own folders of
+  `sandbox.folders`, each made by agbox in its data and never an existing one;
+  with `from`, a folder of the project, read-only, refused when it is or goes
+  through a link, or holds a git directory, a socket or anything hidden or
+  replaced), no home
   folder, no host credentials, no Docker socket.
   agbox writes the sandbox's compose file itself: no setting passes Docker
   Compose through. `agent.env` never enters the container's environment: it

@@ -10,8 +10,8 @@
 #                uncommitted work in, copy sandbox.copy
 #   sync-git     take your commits in, leaving the agent's checkout alone
 #   sync-files   copy sandbox.copy again
-#   sync-ww      copy sandbox.copy's entries under .ww, where this container
-#                has the sandbox's ww state mounted, as the sandbox does
+#   folders      make room for the folders of its own the sandbox mounts in the
+#                clone (sandbox.folders), right before it starts
 #   export-files the files of sandbox.copy and the shared folder, as they are
 #                in the clone
 #   merge-files  your files of the shared folder, one by one (shared.py)
@@ -358,9 +358,9 @@ remember_ours() {
   printf '%s\n%s\n%s\n' "$(g rev-parse HEAD)" "$now" "$current" >"$mark"
 }
 
-# The entries of in/$1, from in/copy.
+# The entries of in/copy-list, from in/copy.
 copy_in() {
-  list="$in/$1"
+  list="$in/copy-list"
   [ -s "$list" ] || return 0
   while read -r entry; do
     [ -n "$entry" ] || continue
@@ -380,12 +380,47 @@ make_shared() {
   shared=$(cat "$in/shared")
   no_link "$shared/x" || return 0
   mkdir -p "./$shared" 2>/dev/null || return 0
+  exclude "$shared"
+}
+
+# git leaves the folder $1 out, unless the agent made a link of the file.
+exclude() {
   if [ -L .git ] || [ -L .git/info ] || [ -L .git/info/exclude ]; then
     return 0
   fi
-  grep -qxF -- "/$shared/" .git/info/exclude 2>/dev/null && return 0
+  grep -qxF -- "/$1/" .git/info/exclude 2>/dev/null && return 0
   mkdir -p .git/info
-  printf '\n/%s/\n' "$shared" >>.git/info/exclude
+  printf '\n/%s/\n' "$1" >>.git/info/exclude
+}
+
+# The folders the sandbox mounts its own over (in/folders), each a real one all
+# the way: through a link the agent left, Docker would put the mount, which the
+# agent writes in, anywhere in the container, over its programs too. What is in
+# the way is moved aside, never deleted.
+make_folders() {
+  [ -s "$in/folders" ] || return 0
+  while read -r state path; do
+    [ -n "$path" ] || continue
+    rest=$path
+    at=.
+    while [ -n "$rest" ]; do
+      at="$at/${rest%%/*}"
+      case "$rest" in
+        */*) rest=${rest#*/} ;;
+        *) rest="" ;;
+      esac
+      if [ -L "$at" ] || { [ -e "$at" ] && [ ! -d "$at" ]; }; then
+        aside="$at.aside-$(date +%s)-$$"
+        mv "$at" "$aside"
+        report "$path: ${at#./} was not a folder; moved to ${aside#./}"
+      fi
+      [ -d "$at" ] || mkdir "$at"
+    done
+    if [ "$state" = new ] && [ -n "$(ls -A "./$path")" ]; then
+      report "$path: what the clone held there is covered by the sandbox's own folder, which starts empty"
+    fi
+    exclude "$path"
+  done <"$in/folders"
 }
 
 # Whether no folder on the way to $1 is a link.
@@ -495,7 +530,7 @@ case "$action" in
     rm -f "$scratch"
     take_in start
     bring_yours_in
-    copy_in copy-list
+    copy_in
     make_shared
     remember_ours
     ;;
@@ -506,8 +541,8 @@ case "$action" in
       report "your uncommitted changes come in at the sandbox's next start, not during a session"
     fi
     ;;
-  sync-files) copy_in copy-list ;;
-  sync-ww) copy_in copy-list-ww ;;
+  sync-files) copy_in ;;
+  folders) make_folders ;;
   export-files) export_files ;;
   merge-files) merge_files ;;
   export) export_out ;;

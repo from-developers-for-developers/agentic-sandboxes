@@ -129,6 +129,13 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   limited, the number of files is not. Programs that
   watch folders (indexers, previews) read them as they arrive. And what you
   put there the agent can read within seconds: no secrets.
+- **`sandbox.folders` with `from` shows a live folder.** It is checked for
+  hidden files, git directories and sockets at the start only: one that
+  appears there during a session is readable. The sandbox's own folders are
+  written by the agent and stay on your machine: open what is in them as you
+  would a stranger's file. What is in the way of their mount is moved aside
+  right before a start; another session of the same sandbox, running at that
+  moment, could still put a link there.
 - **Folders you mount are yours.** `sandbox.mounts` in `agbox.local.yaml`
   is not checked against `hidden`: what it mounts, the agent reads. agbox
   refuses your home itself, the folders of keys and credentials it knows

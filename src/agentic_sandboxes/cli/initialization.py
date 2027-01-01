@@ -755,6 +755,7 @@ def write_generated(root: Path, written: str | dict[str, str] | None) -> Path:
     try:
         # The compose file mounts over what the clone's commit holds.
         workspace.check_repositories(config)
+        workspace.check_folders(config, None)
     except AgboxError as error:
         print(f"agbox: before the first start: {error}")
         return config.state_dir

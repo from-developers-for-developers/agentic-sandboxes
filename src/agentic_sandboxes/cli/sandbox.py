@@ -219,6 +219,9 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
     # Before anything a refusal would waste: approval, a token, an image build.
     with progress.step("checking every folder is a repository to clone"):
         workspace.check_repositories(config)
+        missing = workspace.check_folders(config, workspace_cli.started_in)
+    for line in missing:
+        print(f"agbox: {approval.shown(line)}", file=sys.stderr)
     with progress.step("checking the settings are approved"):
         # Read once: what is approved is what the sandbox gets.
         remotes = projects.remotes(config)
@@ -885,11 +888,18 @@ def _old_files(legacy: Path) -> list[Path]:
     return found if shared.exists() or shared.is_symlink() else [legacy]
 
 
-def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
+def reset(
+    config: cfg.Config, everything: bool, yes: bool, delete_folders: bool = False
+) -> int:
     """Stop the folder's sandboxes and remove what agbox made for it, so the
     next start builds afresh; with `everything`, the agents' homes (settings,
-    history) and the approvals too, as at a first start."""
+    history) and the approvals too, as at a first start. The sandbox's own
+    folders (sandbox.folders) may hold the only copy of what is in them: they
+    go only when asked about apart, or with `delete_folders`."""
+    if delete_folders and not everything:
+        raise AgboxError("--delete-folders goes with `agbox reset --all`")
     docker.require_docker()
+    folders = workspace.kept_on_disk(config) if everything else []
     project = generate.project_name(config)
     agents = [known_agent(name) for name in config.agents]
     containers = [
@@ -935,9 +945,13 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             f"the log of its MCP calls, if any ({mcplog.folder(config)})",
             f"the log of its connections, if any ({egress.folder(config)})",
             f"the sandbox's own clone(s) ({', '.join(clones)}), with their "
-            "uncommitted work and the branches neither fetched nor pushed, and "
-            f"its ww state ({workspace.folder(config)})",
+            "uncommitted work and the branches neither fetched nor pushed",
         ]
+        if folders and delete_folders:
+            lines.append(
+                "the sandbox's own folders (sandbox.folders), with all in them: "
+                + ", ".join(str(path) for path in folders)
+            )
     lines.append("kept: your outbound domains, agbox.yaml and the folder itself")
     if config.ssh:
         lines.append(
@@ -961,6 +975,17 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
     if not yes and not _asked("reset?"):
         print("agbox: nothing removed", file=sys.stderr)
         return 0
+    if folders and not delete_folders:
+        print(
+            "agbox: the sandbox's own folders (sandbox.folders), maybe the only "
+            "copy of what is in them:",
+            file=sys.stderr,
+        )
+        sys.stderr.writelines(f"  {path}\n" for path in folders)
+        if yes:
+            print("agbox: kept (--delete-folders removes them)", file=sys.stderr)
+        else:
+            delete_folders = _asked("delete them too?")
     # Not while a connection of an SSH app starts the sandbox.
     with startlock.starting(config):
         failed = docker.remove("container", containers)
@@ -975,7 +1000,20 @@ def reset(config: cfg.Config, everything: bool, yes: bool) -> int:
             shutil.rmtree(path, ignore_errors=True)
     if everything:
         shutil.rmtree(approval.store(config), ignore_errors=True)
-        shutil.rmtree(workspace.folder(config), ignore_errors=True)
+        # Only what agbox notes there, and the folders you agreed to.
+        records = workspace.folder(config)
+        if not records.is_symlink() and records.is_dir():
+            for path in records.iterdir():
+                if path.is_symlink() or not path.is_dir():
+                    path.unlink(missing_ok=True)
+        if delete_folders:
+            for path in folders:
+                if path.is_symlink() or not path.is_dir():
+                    path.unlink(missing_ok=True)
+                else:
+                    shutil.rmtree(path, ignore_errors=True)
+                if path.exists():
+                    failed.append(f"folder {path}")
         shutil.rmtree(mcplog.folder(config), ignore_errors=True)
         shutil.rmtree(egress.folder(config), ignore_errors=True)
         approval.forget_remotes(config)

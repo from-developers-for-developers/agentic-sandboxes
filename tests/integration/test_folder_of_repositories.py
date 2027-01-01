@@ -80,7 +80,6 @@ def test_only_the_projects_are_cloned(work: Path) -> None:
     assert set(compose["volumes"]) >= {"workspace-api", "workspace-web"}
     assert "workspace" not in compose["volumes"]
     assert service["working_dir"] == str(work)
-    assert not workspace.ww_used(config)
 
 
 def test_the_folder_s_hidden_patterns_apply_from_it_too(work: Path) -> None:

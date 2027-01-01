@@ -131,7 +131,7 @@ unreviewed (see
 | `agbox my` | Your personal sandbox, for no project, from any folder, with Claude Code or Codex; files go through `~/.agbox/my/files`. Other commands work there too: `agbox my resume`. |
 | `agbox bash` | A shell in the running sandbox. |
 | `agbox approve` | Accept changed settings after reviewing them (asked at the start in a terminal). |
-| `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history), approvals and logs. |
+| `agbox reset` | Stop this folder's sandboxes and remove its image; `--all` also the agent's home (settings, history), approvals and logs, asking apart about `sandbox.folders`. |
 | `agbox git` | Look through the agent's branches and new commits with the arrow keys; check a branch out, or take it as your own. |
 | `agbox pull` | From the sandbox: its branches, as `agbox/<branch>` here, and what the agent changed in `.agbox/shared` and `sandbox.copy`, stored once you agree. |
 | `agbox push` | Into the sandbox: your commits, your uncommitted work, `.agbox/shared` and `sandbox.copy`, now. What the agent changed there is not replaced without `--force`. |

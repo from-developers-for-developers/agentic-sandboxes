@@ -895,25 +895,21 @@ def compose_yaml(
             "target": proposal.MOUNT_TARGET,
         }
     )
-    if workspace.ww_used(config):
-        # ww's state for the sandbox's side, kept on this machine for ww here
-        # to read as a peer (never to run anything from), and the task cards
-        # ww here hands it, read-only.
-        volumes.append(
-            {
-                "type": "bind",
-                "source": str(workspace.ww_store(config)),
-                "target": f"{root}/{workspace.WW_DIR}",
-            }
-        )
-        volumes.append(
-            {
-                "type": "bind",
-                "source": str(workspace.ww_cards(config)),
-                "target": workspace.WW_CARDS_TARGET,
-                "read_only": True,
-            }
-        )
+    # sandbox.folders: the sandbox's own, in agbox's data (the only folders of
+    # this machine a setting makes writable, each made by agbox), and the
+    # project's, read-only.
+    volumes += [
+        {
+            "type": "bind",
+            "source": str(workspace.kept_folder(config, entry)),
+            "target": f"{root}/{entry.at}",
+        }
+        for entry in config.extra_folders
+        if entry.source is None
+    ]
+    volumes += [
+        over(Path(at), str(source)) for source, at in workspace.shown_folders(config)[0]
+    ]
     # The clones' volumes: made by the workspace helper before every start;
     # without one the start fails rather than run on an empty volume.
     home_volumes: dict[str, dict] = {
@@ -949,14 +945,6 @@ def compose_yaml(
         **({"AGBOX_SHARED": str(config.root / config.shared)} if config.cloned else {}),
         # sandbox.projects: NAME=PATH per added project, one a line.
         **({"AGBOX_PROJECTS": projects.environment(config)} if config.projects else {}),
-        **(
-            {
-                "WW_SIDE": workspace.ww_side(config),
-                "AGBOX_WW_CARDS": workspace.WW_CARDS_TARGET,
-            }
-            if workspace.ww_used(config)
-            else {}
-        ),
         "AGBOX_OUTBOUND": config.outbound,
         # The gateways of the networks joined (the host's way in), blocked
         # but for host_ports: the sandbox sees only its default route's.

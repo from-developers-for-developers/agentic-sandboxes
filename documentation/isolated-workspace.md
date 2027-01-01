@@ -81,8 +81,7 @@ longer needed: remove it.
   an entry `security.hidden` matches is refused: show a stand-in with
   `security.replace` instead. Inside an entry, what `hidden` matches is
   left out; only the entries are searched, never the whole folder. An entry
-  that isn't on your machine is named at the start. [With ww](#with-ww),
-  files of yours in `.ww` can be entries (`.ww/documents`), ww's own state not.
+  that isn't on your machine is named at the start.
 - **Hidden files** are found with git, not by searching your folder: the
   files of the commit checked out where you started agbox that
   `security.hidden` matches read as empty in the clone, matched folders
@@ -272,26 +271,21 @@ wait at `host/<branch>` for it, and a branch it doesn't have checked out is
 fast-forwarded when it can be. Your uncommitted changes wait for the next
 start, when they come in as above.
 
-## With ww
+## Folders of the sandbox's own
 
-When the project runs ww (it commits `ww.yaml` or `ww.json`), the sandbox is
-a ww side of its own (`WW_SIDE=agbox:<folder>`):
+What a tool keeps in the project and git ignores is in the clone's Docker
+volume alone. An entry of
+[`sandbox.folders`](configuration.md#folders-beside-the-clone-sandboxfolders)
+puts such a folder on your machine instead, in agbox's data
+(`~/.local/share/agbox/workspaces/<id>/folders/`): mounted over its place in
+the clone, writable, and never in your project.
 
-- its ww state is the clone's `.ww`, kept on your machine in
-  `~/.local/share/agbox/workspaces/<id>/ww`, which ww here reads as a peer
-  and never runs anything from. It covers the clone's own `.ww`, so a file
-  there reaches the agent only as an entry of `sandbox.copy`, even when git
-  holds it;
-- `ww peer send TASK agbox:<folder>` hands it a task: the card lands in a
-  folder mounted read-only at `$AGBOX_WW_CARDS`, where the agent starts it
-  with `ww start --card`;
-- `ww adopt` takes a sandbox task over here, at a commit of its branch you
-  reviewed; ww's `branch_sources: ["agbox", "origin"]` (ww/git, in
-  `ww.json`) lets ww find the branch as `agbox/<branch>`.
-
-The first start prints the `ww peer add` command to run once. If the folder
-was mounted into a sandbox before (agbox before 2026-12-23), run
-`ww peer isolate` once: it marks the runs that were open then as untrusted.
+- It survives a rebuild, `agbox reset`, and Docker's own data being lost.
+- git in the clone ignores it, so nothing in it is committed.
+- Files the clone already held there stay underneath, covered; agbox says so
+  when it makes the folder.
+- A link or file the agent left in its place is moved aside (`NAME.aside-…`)
+  at each start, so the mount can't land elsewhere in the container.
 
 ## Added projects
 

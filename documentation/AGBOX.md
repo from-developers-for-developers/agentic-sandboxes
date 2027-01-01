@@ -55,8 +55,9 @@ Docker volume, at the same path (`AGBOX_WORKSPACE` is always `isolated`):
   files (`.env`, `.venv`, `node_modules`, build output) are not: install
   dependencies inside (`sandbox.setup` in `agbox.yaml` does it at the start
   for everyone), and expect local configuration to be missing.
-- **ww keeps its own state** for the sandbox's side (`WW_SIDE`); task cards
-  the host hands over are in `$AGBOX_WW_CARDS`, for `ww start --card`.
+- **Folders of the sandbox's own** (`sandbox.folders` in `agbox.yaml`) hold
+  other files here than on the host; those at `/mnt/NAME` are the host's,
+  read-only.
 
 ## Writing utilities that work in both
 

@@ -125,7 +125,6 @@ def test_agent_env_refused_for_an_agent_without_settings_env(root: Path) -> None
         "RUBYLIB",
         "GEM_HOME",
         "TERM",
-        "WW_SIDE",
         "1ST",
         "A-B",
     ],
