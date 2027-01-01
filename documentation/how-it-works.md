@@ -168,7 +168,9 @@ A secret of `security.inject` (a test login's password, a 2FA code) goes into
 the one field, parameter or header its rule names, where the script sent its
 placeholder; the proxy stars it out of the site's answers. A new test user's
 password is calculated there, from a master secret and the name the script
-gives, so none is stored.
+gives, so none is stored. To a mailbox (`imaps://`) the proxy speaks IMAP
+itself: it puts the password into the login and passes on only the commands
+that read.
 
 A command-line tool's token (`security.api_tokens`) is added to the tool's own
 HTTPS requests, so the proxy ends the TLS of those hosts' connections. At each

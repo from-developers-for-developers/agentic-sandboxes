@@ -951,7 +951,13 @@ def test_missing_secrets_stop_the_proxy_without_showing_any(tmp_path: Path) -> N
         secret = {"placeholder": "x", "value": "not-base32-made-up", "totp": True}
         setup.write_text(
             json.dumps(
-                {"secrets": {"a": secret}, "rules": [], "limits": {}, "created": None}
+                {
+                    "secrets": {"a": secret},
+                    "rules": [],
+                    "limits": {},
+                    "created": None,
+                    "mailboxes": {},
+                }
             )
         )
         with pytest.raises(SystemExit) as stopped:

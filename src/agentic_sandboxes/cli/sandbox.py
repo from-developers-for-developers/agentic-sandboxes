@@ -33,6 +33,7 @@ from .. import (
     projects,
     projectsetup,
     proposal,
+    sandbox_imap,
     sandbox_inject,
     sandbox_project_setup,
     selfanalysis,
@@ -370,8 +371,13 @@ def _read_ahead(config: cfg.Config, agent: str) -> None:
         *config.tools.values(),
     ]
     hosts = [*(api.host for api in apis), *config.inject_hosts]
-    if config.outbound != "strict" or all(
-        outbound.reaches(config, host) for host in hosts
+    if (
+        config.outbound != "strict"
+        or all(outbound.reaches(config, host) for host in hosts)
+        and all(
+            outbound.reaches(config, host, sandbox_imap.PORT)
+            for host in config.mailboxes
+        )
     ):
         entries += [config.auth[api.auth] for api in apis]
         entries += [config.auth[name] for name in config.inject_names]
@@ -430,7 +436,7 @@ def _tool_tokens(config: cfg.Config, remotes: list[gitrepos.Remote]) -> list[str
 def _inject_secrets(config: cfg.Config) -> dict[str, str]:
     """security.inject's secrets by their `auth` name; one not stored yet is
     asked for in a terminal. Stops where the proxy couldn't put them in."""
-    if config.injected and config.outbound != "strict":
+    if (config.injected or config.mailboxes) and config.outbound != "strict":
         raise AgboxError(
             "security.inject needs `outbound: strict`: with `open`, programs "
             "connect past the proxy that puts the secrets in"
@@ -445,6 +451,14 @@ def _inject_secrets(config: cfg.Config) -> dict[str, str]:
             raise AgboxError(
                 f"security.inject has a rule for {host}, which is not on this "
                 f"sandbox's outbound list: run `agbox allow {host}` on this machine"
+            )
+    for host in config.mailboxes:
+        if not outbound.reaches(config, host, sandbox_imap.PORT):
+            listed = f"{host}:{sandbox_imap.PORT}"
+            raise AgboxError(
+                f"security.inject has a rule for the mailbox {host}, and {listed} is "
+                f"not on this sandbox's outbound list: run `agbox allow {listed}` on "
+                "this machine"
             )
     secrets = {}
     for name in config.inject_names:

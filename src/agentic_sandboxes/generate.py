@@ -71,6 +71,7 @@ IMAGE_FORMAT = "16"
 VERSION_LABEL = "agbox.agent-version"
 PROXY_PY = (Path(__file__).with_name("sandbox_proxy.py")).read_text(encoding="utf-8")
 INJECT_PY = (Path(__file__).with_name("sandbox_inject.py")).read_text(encoding="utf-8")
+IMAP_PY = (Path(__file__).with_name("sandbox_imap.py")).read_text(encoding="utf-8")
 MCPLOG_PY = (Path(__file__).with_name("sandbox_mcplog.py")).read_text(encoding="utf-8")
 FETCH_PY = (Path(__file__).with_name("sandbox_fetch.py")).read_text(encoding="utf-8")
 PROJECT_SETUP_PY = (
@@ -283,6 +284,7 @@ def write_all(
     _write(state / "proxy.py", PROXY_PY)
     _write(state / "mcplog.py", MCPLOG_PY)
     _write(state / "inject.py", INJECT_PY)
+    _write(state / "imap.py", IMAP_PY)
     _write(state / "fetch.py", FETCH_PY)
     _write(state / "project_setup.py", PROJECT_SETUP_PY)
     _write(state / "ssh_session.py", SSH_SESSION_PY)
@@ -423,12 +425,14 @@ def dockerfile(
         "COPY proxy.py /usr/local/bin/agbox-proxy",
         "COPY mcplog.py /usr/local/bin/agbox_mcplog.py",
         "COPY inject.py /usr/local/bin/agbox_inject.py",
+        "COPY imap.py /usr/local/bin/agbox_imap.py",
         "COPY fetch.py /usr/local/bin/agbox-fetch",
         "COPY project_setup.py /usr/local/bin/agbox-project-setup",
         "RUN chmod 755 /usr/local/bin/agbox-entrypoint /usr/local/bin/agbox-proxy "
         "/usr/local/bin/agbox-certificate /usr/local/bin/agbox-fetch "
         "/usr/local/bin/agbox-project-setup "
-        "&& chmod 644 /usr/local/bin/agbox_mcplog.py /usr/local/bin/agbox_inject.py",
+        "&& chmod 644 /usr/local/bin/agbox_mcplog.py /usr/local/bin/agbox_inject.py "
+        "/usr/local/bin/agbox_imap.py",
     ]
     if config.site_hosts:
         # certutil: browsers trust a certificate from a store of their own.
@@ -481,7 +485,7 @@ def dockerfile(
     ]
     body = "\n".join(lines) + "\n"
     recipe = body + SETUP_SH + ENTRYPOINT_SH + PROXY_PY + MCPLOG_PY + FETCH_PY
-    recipe += PROJECT_SETUP_PY + CERTIFICATE_SH + INJECT_PY
+    recipe += PROJECT_SETUP_PY + CERTIFICATE_SH + INJECT_PY + IMAP_PY
     if config.ssh:
         recipe += SSH_SESSION_PY
     digest = hashlib.sha256(recipe.encode()).hexdigest()[:16]
@@ -645,6 +649,7 @@ def inject_setup(config: Config, secrets: dict[str, str]) -> str:
                 else None
             ),
             "rules": [asdict(rule) for rule in config.injected],
+            "mailboxes": {host: asdict(box) for host, box in config.mailboxes.items()},
             "limits": {host: asdict(limit) for host, limit in config.limited.items()},
         }
     )

@@ -52,6 +52,8 @@ what the sandbox says it cannot. For example:
   passwords are made from, or having the proxy put it
   anywhere but where a rule names (but for what limitations.md says of a
   secret the site sends back);
+- with a mailbox of `security.inject`, changing anything in it, sending, or
+  opening a folder its limit doesn't list;
 - with `security.limits`, a request with another method, or outside its
   `paths` when it has any, reaching the site under a limited name, or a subdomain of it without a limit of its own (but
   for what limitations.md says of it);

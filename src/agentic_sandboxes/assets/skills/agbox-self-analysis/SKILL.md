@@ -147,7 +147,8 @@ setting does:
   `security.inject`: secrets it puts into requests to an address, such as a
   test login's form, where a script sent `AGBOX_SECRET_<NAME>`'s value, and
   in a field set to `{created}` a password for each new user, where it sent
-  `agbox:secret:NAME`, the name its own choice, such as `Anna7`; a
+  `agbox:secret:NAME`, the name its own choice, such as `Anna7`, and into
+  a mailbox's login (`imaps://`, read-only, through the same proxy); a
   browser needs `HTTPS_PROXY` as its proxy; and `security.limits`: sites only
   the methods it lists reach, so a 405 that names it is agbox's). There is
   no other way to change the sandbox's Docker Compose.

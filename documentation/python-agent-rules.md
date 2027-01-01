@@ -127,7 +127,10 @@ changelog and in [limitations.md](limitations.md):
   that says `{created}`, never for a name of `auth`, and its master goes to no
   site and into no variable); a header only at and below its
   address, with the agent's credentials and cookies dropped; no header that
-  names another address or method goes with a secret. Every answer of those
+  names another address or method goes with a secret; a mailbox's password goes
+  only into the login of its own host, and only commands that read (`SEARCH`,
+  `FETCH`, `EXAMINE` and the like), each taken apart and written anew, reach it,
+  in the folders its limit lists. Every answer of those
   hosts has the secrets starred out where they stand as they are or as a page,
   a URL or JSON writes them (never a 2FA code, nor one of under 6
   characters, and of made passwords the last 200 used since the start). The sandbox's variables hold
