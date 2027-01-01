@@ -208,7 +208,7 @@ API_HOST = re.compile(
 # Where a token of the global settings' `auth` is stored (auth_token_name).
 GLOBAL_SCOPE = "global"
 
-# How apps that work over SSH (the Claude desktop app) reach a folder's
+# How apps that work over SSH (Claude's and Codex's desktop apps) reach a folder's
 # sandbox, set with `agbox enable ssh` and kept on this machine, never in the
 # folder: the app's own login goes into the sandbox, or a gateway on this
 # machine swaps it for the agent's placeholder first.
@@ -907,8 +907,9 @@ def ssh_hosts_file() -> Path:
 
 def ssh_hosts(strict: bool = False) -> dict[str, dict[str, Any]]:
     """{host name: {"root": folder, "mode": one of SSH_MODES, "docker":
-    Docker's folder, "env": {name: value} carried into its connections}}, the
-    last two as at its `agbox enable ssh`. A file that
+    Docker's folder, "env": {name: value} carried into its connections,
+    "asked": whether you chose the mode}}, the
+    last three as at its `agbox enable ssh`. A file that
     can't be read as such: no host when reading for a start, an error when
     about to rewrite it (`strict`), so no other folder's entry is lost."""
     path = ssh_hosts_file()
@@ -929,6 +930,7 @@ def ssh_hosts(strict: bool = False) -> dict[str, dict[str, Any]]:
             "mode": entry["mode"],
             "docker": entry.get("docker", ""),
             "env": dict(entry.get("env", {})),
+            "asked": entry.get("asked", True),
         }
         for name, entry in (entries or {}).items()
         if isinstance(name, str)
@@ -937,6 +939,7 @@ def ssh_hosts(strict: bool = False) -> dict[str, dict[str, Any]]:
         and entry.get("mode") in SSH_MODES
         and isinstance(entry.get("docker", ""), str)
         and _variables(entry.get("env", {}))
+        and isinstance(entry.get("asked", True), bool)
     }
     if strict and (entries is None or len(hosts) != len(entries)):
         raise ConfigError(f"{path} has entries agbox doesn't know; fix or remove it")

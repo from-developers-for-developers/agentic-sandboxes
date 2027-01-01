@@ -4,7 +4,7 @@
 sandbox that works in its own clone of one git repository and sees nothing
 else of your machine. Only its commits come out, when you fetch them. It
 fits next to an existing Docker Compose setup. Today it
-supports **Claude Code** and, newly, **Codex** (without SSH apps yet); it is
+supports **Claude Code** and, newly, **Codex**; it is
 built so other agents can follow.
 
 What it protects:
@@ -134,7 +134,7 @@ unreviewed (see
 | `agbox git` | Look through the agent's branches and new commits with the arrow keys; check a branch out, or take it as your own. |
 | `agbox pull` | From the sandbox: its branches, as `agbox/<branch>` here, and what the agent changed in `.agbox/shared` and `sandbox.copy`, stored once you agree. |
 | `agbox push` | Into the sandbox: your commits, your uncommitted work, `.agbox/shared` and `sandbox.copy`, now. What the agent changed there is not replaced without `--force`. |
-| `agbox enable ssh` | Let the Claude desktop app (or another SSH app) work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
+| `agbox enable ssh` | Let Claude's or Codex's desktop app work in this sandbox; see [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md). |
 | `agbox -v` | Say what a slow start is doing: each step with its time, and the docker commands (also `AGBOX_VERBOSE=1`). |
 
 `agbox --help` lists the rest.
@@ -206,9 +206,8 @@ agbox does not do yet.
   global settings, `agbox.local.yaml`, the outbound list.
 - [git-and-credentials.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/git-and-credentials.md): remotes
   over HTTPS, tokens, host aliases, several remotes.
-- [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md): the Claude
-  desktop app (or another SSH app) in the sandbox, with or without its own
-  login.
+- [ssh-apps.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/ssh-apps.md): Claude's
+  and Codex's desktop apps in the sandbox, and whose login they use there.
 - [how-it-works.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/how-it-works.md): what the agent gets,
   approvals, the proxy, the image.
 - [limitations.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/limitations.md): what the sandbox does not

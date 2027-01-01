@@ -101,7 +101,8 @@ changelog and in [limitations.md](limitations.md):
   and neither it nor the sandbox ever the refresh token. `agbox token setup` runs the agent's setup command in a throwaway
   container of agbox's own image (the default base and the agent's CLI,
   never a folder's image or install steps) with nothing of the host mounted. The
-  Claude app's `--app-login` still puts the app's own login in the session.
+  Claude app's `--app-login` still puts the app's own login in the session, and
+  signing in from Codex's app while connected could put that login there.
   The proxy adds a
   git token to the git requests of the repositories `git.access` gives it
   only. So are the tokens remote MCP servers' `auth:` gives hosts: the proxy

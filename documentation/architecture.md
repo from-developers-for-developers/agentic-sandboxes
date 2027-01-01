@@ -76,7 +76,7 @@ All under `src/agentic_sandboxes/`:
 | `private.py` | Writing a file only you can read. |
 | `credentials.py` | The agent's token (and the other tokens agbox stores), checked and kept in this machine's store (`providers.store`), never in the folder. Which kind it is (subscription token, API key) is the agent's `Credential` (`agents/`), told by how it starts. |
 | `chatgptlogin.py` | Codex's ChatGPT login: reading it from what the sign-in left, renewing it on this machine under a lock, what of it the proxy gets, and the login file without secrets the agent gets. |
-| `loginkeeper.py` | Renews that login while a session runs and hands the sandbox's proxy the new access token. |
+| `loginkeeper.py` | Renews that login while a session runs, or an SSH app is connected, and hands the sandbox's proxy the new access token. |
 | `tomltext.py` | Settings written as TOML, for Codex. |
 | `agents/` | One module per agent (`claude.py`, `codex.py`): how to install it, its command, its home folder, managed settings and MCP servers (Codex's are translated from `.mcp.json` entries), and how it calls a skill. |
 | `assets/` | The shell scripts the image runs: `setup.sh` (build time), `entrypoint.sh` (every start) and `certificate.sh`, which makes the certificate for the hosts whose connections the proxy opens (`security.api_tokens`', and Codex's API). |

@@ -117,8 +117,13 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
     """The tokens a start gives the sandbox, as stored now (to tell a running
     sandbox's from them: never shown or written as they are). A password
     manager's token counts by its reference, not read: reading asks for an
-    approval each time, and a value changed there is the next start's."""
+    approval each time, and a value changed there is the next start's. A login
+    agbox renews counts by whose it is: a running sandbox is given the new one."""
+    login = renewed_login(agent)
     given: dict[str, str | None] = {"agent": credentials.load(agent.name)}
+    if login is not None:
+        whose = chatgptlogin.parse(login)
+        given["agent"] = f"{whose.account} {whose.user}"
     tools = [config.auth[tool.auth] for tool in config.tools.values()]
     for entry in [*access.used(config), *tools]:
         if entry.reference is not None:
@@ -126,6 +131,13 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
         else:
             given[f"auth.{entry.name}"] = auth.token(entry)
     return given
+
+
+def renewed_login(agent: Agent) -> str | None:
+    """The agent's stored login, when it is of a kind agbox must renew."""
+    token = credentials.load(agent.name)
+    kind = agent.credential.kind_of(token) if agent.credential and token else None
+    return token if kind is not None and kind.login else None
 
 
 def _build(config: cfg.Config, agent: Agent, version: str | None = None) -> int:
@@ -698,14 +710,13 @@ def _exchanger(config: cfg.Config, agent: Agent) -> livefiles.Exchanger | None:
 def _keeper(config: cfg.Config, agent: Agent) -> loginkeeper.Keeper | None:
     """Renews the agent's login until the session ends, when it is of a kind
     that must be."""
-    token = credentials.load(agent.name)
-    kind = agent.credential.kind_of(token) if agent.credential and token else None
-    if token is None or kind is None or not kind.login:
+    login = renewed_login(agent)
+    if login is None:
         return None
     project = generate.project_name(config)
     keeper = loginkeeper.Keeper(
         agent.name,
-        token,
+        login,
         lambda: [cid for cid, _ in docker.running_containers(project, agent.name)],
     )
     keeper.start()

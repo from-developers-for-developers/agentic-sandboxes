@@ -229,6 +229,31 @@ def test_a_session_s_processes_stop_with_the_connection(
     pytest.fail("the session's background process outlived the connection")
 
 
+@pytest.mark.skipif(not shutil.which("ssh"), reason="needs OpenSSH's client")
+def test_a_server_started_in_the_background_outlives_its_session(
+    home: Path, gateway: tuple[Path, str, dict[str, str]]
+) -> None:
+    """As Codex's app starts its server, also asking for a tunnel back to
+    itself, which agbox's settings drop without failing the connection."""
+    _, name, env = gateway
+    result = ssh(
+        home,
+        env,
+        *("-o", "ExitOnForwardFailure=yes", "-R", "0:127.0.0.1:9"),
+        name,
+        "nohup sleep 300 >/dev/null 2>&1 </dev/null & echo $!",
+    )
+    assert result.returncode == 0, result.stderr.decode()
+    assert b"Allocated port" not in result.stderr
+    server = int(result.stdout)
+    try:
+        time.sleep(3)  # a session cut short is stopped within 2 seconds
+        assert _alive(server)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(server, signal.SIGKILL)
+
+
 def _alive(pid: int) -> bool:
     """Running, not just a zombie no one reaped yet."""
     try:

@@ -1,6 +1,7 @@
 # Apps that work over SSH
 
-The Claude desktop app's Code tab can run Claude Code on an SSH host. With
+The Claude desktop app's Code tab can run Claude Code on an SSH host, and
+[Codex's desktop app](#codexs-app) can run Codex on one. With
 `agbox enable ssh`, a folder's sandbox is such a host: the app works in the
 folder, and the sandbox keeps everything it keeps in a terminal session
 (its own clone of the folder's repository, filled before it starts, hidden
@@ -13,7 +14,7 @@ agbox enable ssh --gateway      # or --app-login; without either it asks
 agbox: SSH apps reach this folder as `agbox-my-app` (gateway)
 ```
 
-In the app: Code, environment, SSH, host `agbox-my-app`, folder the folder's
+In Claude's app: Code, environment, SSH, host `agbox-my-app`, folder the folder's
 path. The app's SSH setting must be OpenSSH (its built-in one doesn't read
 `~/.ssh/config`). The first connection builds the image and starts the
 sandbox; it keeps running between connections until `agbox stop`.
@@ -21,10 +22,57 @@ sandbox; it keeps running between connections until `agbox stop`.
 folders that were moved or deleted since (not those on a drive under
 `/Volumes`, `/media` or `/mnt` that is only unmounted).
 
-A folder whose agents include Codex can't be enabled yet, and one that starts
-Codex refuses the connection.
+The app works with the folder's default agent (the first of `agent.use`):
+Claude's app needs Claude Code there, Codex's needs Codex.
+
+## Codex's app
+
+```console
+agbox enable ssh
+agbox: SSH apps reach this folder as `agbox-my-app`
+```
+
+In the app: Settings, Connections, turn on (or type) the host `agbox-my-app`,
+then add the project by the folder's full path (the one `agbox enable ssh`
+prints) and start the chat in it. A chat started without a project opens in
+the sandbox's home folder, `/home/agent`: it is in the sandbox too, but not in
+your project, and files made there don't reach your folder.
+
+The first connection builds the image and may take longer than the app waits:
+start it with `ssh agbox-my-app true` in a terminal, or connect again when it
+is done.
+
+There is no mode to choose in a folder that uses Codex alone. The app starts
+the sandbox's own Codex as a server (`codex app-server`) and uses the login it
+finds there, which is agbox's file without a secret in it; the proxy adds your
+stored login (`agbox token setup codex`), as in a terminal session. In a folder
+that also uses Claude Code, `agbox enable ssh` asks, for Claude's app. If a
+folder enabled without the question later starts Claude Code, connections are
+refused until you run `agbox enable ssh` again and choose.
+
+- **The login is renewed by connections.** A ChatGPT login's access token ends
+  after some days. Each connection gives the sandbox the current one and renews
+  it while it lasts; an agent working on with no app connected stops reaching
+  OpenAI once its token ends, until the next connection.
+- **The app's tools on your machine stay out.** The app asks ssh for a tunnel
+  from the sandbox back to itself, for the tools it offers there. agbox's ssh
+  settings drop it: what runs in the sandbox can't reach your machine that way,
+  and the agent doesn't have those tools.
+- **The server runs until `agbox stop`**, in between connections too.
+- **Don't sign in from the app** while it is connected to a sandbox. Codex's
+  server takes a login an app sends it, and would keep it in the sandbox, where
+  the agent can read it. No report says the app does that by itself, and
+  `--gateway` couldn't tell: it recognises Claude's logins only.
+
+What is known so far: the app was tried with a sandbox on a Mac (Codex 0.180.0
+in the sandbox): it connected, answered with the login there and ran commands
+in the project's folder. How Codex's server behaves was also read in its
+source. The app's own source isn't public, so an update of either could change
+how they work together.
 
 ## Three ways to use agbox
+
+This choice is about Claude's app.
 
 | | Terminal only | `--app-login` | `--gateway` |
 | --- | --- | --- | --- |
@@ -136,7 +184,9 @@ changed (agbox.yaml, agbox.local.yaml, your global agbox.yaml, the mode,
 agbox's version, a token it was given: `agbox token set`, `agbox auth set`,
 or the key your ssh logs in with), or its image is out of date or was
 rebuilt since, the connection is refused with `run agbox stop`. A rotated
-or revoked token never stays in use. A 1Password token (`token: "op://…"`)
+or revoked token never stays in use. A ChatGPT login renewed by agbox, or
+signed in again to the same account, doesn't count as changed: the running
+sandbox is given the new one. A 1Password token (`token: "op://…"`)
 is read at the start only: the check compares its reference, so a
 connection never asks 1Password to approve, and a value changed in 1Password
 is used from the next start (`agbox stop`, then connect again). Nothing is built during that check; the next start does

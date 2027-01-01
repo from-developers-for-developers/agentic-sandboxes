@@ -165,10 +165,11 @@ def _new_name(config: Config, taken: set[str]) -> str:
     return base + "-" + config.folder_id.rsplit("-", 1)[-1]
 
 
-def enable(config: Config, mode: str) -> str:
+def enable(config: Config, mode: str, asked: bool = True) -> str:
     """Register the folder under its host name and set up your ssh; returns
-    the name. What can be checked is checked before anything is written;
-    the `Include` goes in only once agbox's file reads as ssh config."""
+    the name. `asked`: you chose the mode (see sshconnect.py). What can be
+    checked is checked before anything is written; the `Include` goes in only
+    once agbox's file reads as ssh config."""
     assert mode in SSH_MODES
     if config.is_global:
         raise AgboxError(
@@ -196,6 +197,7 @@ def enable(config: Config, mode: str) -> str:
             "mode": mode,
             "docker": docker,
             "env": carried,
+            "asked": asked,
         }
         _write_client_config(hosts, check=name)
         _ensure_include()
