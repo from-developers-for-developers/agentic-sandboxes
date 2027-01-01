@@ -162,11 +162,13 @@ A remote MCP server's calls come to port 3131 as `/HOST/PATH`, the URL agbox
 writes into the agent's MCP servers; any other host or method is refused.
 
 To a host of `security.limits` the proxy passes only the HTTP methods given
-(`GET`, `HEAD`), which it can tell as it opens that host's connections.
+(`GET`, `HEAD`), at the paths given, which it can tell as it opens that host's connections.
 
 A secret of `security.inject` (a test login's password, a 2FA code) goes into
 the one field, parameter or header its rule names, where the script sent its
-placeholder; the proxy stars it out of the site's answers.
+placeholder; the proxy stars it out of the site's answers. A new test user's
+password is calculated there, from a master secret and the name the script
+gives, so none is stored.
 
 A command-line tool's token (`security.api_tokens`) is added to the tool's own
 HTTPS requests, so the proxy ends the TLS of those hosts' connections. At each

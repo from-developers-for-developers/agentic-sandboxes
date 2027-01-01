@@ -49,6 +49,7 @@ from .config import (
     CA_BUNDLE,
     CONFIG_NAME,
     GITHUB_API,
+    INJECT_MASTER,
     KIND_TOTP,
     SSH_APP_LOGIN,
     TOOL_CA_FILE,
@@ -635,7 +636,14 @@ def inject_setup(config: Config, secrets: dict[str, str]) -> str:
                     "totp": _is_totp(config, name, secret),
                 }
                 for name, secret in secrets.items()
+                if name != INJECT_MASTER
             },
+            # What passwords are made from, and the names never made one for.
+            "created": (
+                {"master": secrets[INJECT_MASTER], "taken": list(config.auth)}
+                if config.creates
+                else None
+            ),
             "rules": [asdict(rule) for rule in config.injected],
             "limits": {host: asdict(limit) for host, limit in config.limited.items()},
         }
@@ -647,6 +655,7 @@ def inject_environment(config: Config, secrets: dict[str, str]) -> dict[str, str
     return {
         inject_variable(name): inject_placeholder(name, _is_totp(config, name, secret))
         for name, secret in secrets.items()
+        if name != INJECT_MASTER
     }
 
 

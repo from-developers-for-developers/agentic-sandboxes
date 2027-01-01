@@ -64,13 +64,11 @@ def test_a_rule_and_its_placeholders(root: Path) -> None:
     config = give(root, RULE)
     assert config.injected == (
         cfg.InjectRule(
-            HOST, LOGIN, fields={"password": "staff-password", "otp": "staff-2fa"}
+            HOST, LOGIN, fields={"password": ("staff-password",), "otp": ("staff-2fa",)}
         ),
     )
     environment = config.tool_environment
-    assert (
-        environment["AGBOX_SECRET_STAFF_PASSWORD"] == "agbox-placeholder-staff-password"
-    )
+    assert environment["AGBOX_SECRET_STAFF_PASSWORD"] == "agbox:secret:staff-password"
     assert environment["SSL_CERT_FILE"] == cfg.CA_BUNDLE
 
 
@@ -173,13 +171,17 @@ def test_your_own_limit_wins(root: Path) -> None:
         ("[a]", "must map"),
         ("{'*.example.com': {}}", "one host"),
         ("{a.example.com: null}", "give it"),
-        ("{a.example.com: {paths: [/x]}}", "unknown key"),
+        ("{a.example.com: {path: [/x]}}", "unknown key"),
+        ("{a.example.com: {paths: []}}", "at least one"),
+        ("{a.example.com: {paths: [x]}}", "is not a path"),
+        ("{a.example.com: {paths: ['/x?a=1']}}", "is not a path"),
+        ("{a.example.com: {paths: ['~/x(']}}", "is not a path"),
         ("{a.example.com: {methods: []}}", "methods"),
         ("{a.example.com: {methods: [get]}}", "methods"),
-        ("{a.example.com: {allow: ['/login']}}", "one exact path"),
-        ("{a.example.com: {allow: ['POST /a*']}}", "one exact path"),
-        ("{a.example.com: {allow: ['POST /a/../b']}}", "one exact path"),
-        ("{a.example.com: {allow: ['TRACE /a']}}", "one exact path"),
+        ("{a.example.com: {allow: ['/login']}}", "is not a method"),
+        ("{a.example.com: {allow: ['POST /a**']}}", "is not a method"),
+        ("{a.example.com: {allow: ['POST /a/../b']}}", "is not a method"),
+        ("{a.example.com: {allow: ['TRACE /a']}}", "is not a method"),
         ("{api.anthropic.com: {}}", "agent's own"),
     ],
 )
@@ -208,7 +210,9 @@ def test_a_limit_needs_strict_outbound_and_says_what_it_leaves(root: Path) -> No
     service = yaml.safe_load(path.read_text())["services"]["claude"]
     assert service["environment"]["AGBOX_INJECT_HOSTS"] == LIMITED
     setup = json.loads(generate.inject_file(config).read_text())
-    assert setup["limits"] == {LIMITED: {"methods": ["GET", "HEAD"], "allowed": []}}
+    assert setup["limits"] == {
+        LIMITED: {"methods": ["GET", "HEAD"], "allowed": [], "paths": []}
+    }
     config.outbound = "open"
     with pytest.raises(AgboxError, match="needs `outbound: strict`"):
         sandbox._inject_secrets(config)
@@ -305,19 +309,19 @@ def test_only_the_named_field_holding_the_placeholder_is_swapped() -> None:
     out, swapped = sandbox_inject.swap_body(
         "application/x-www-form-urlencoded; charset=UTF-8", body, WANTED
     )
-    assert swapped == 1
+    assert swapped == [PASSWORD]
     assert out.startswith(b"comment=stand-in&password=p%3Ass")
     assert out.endswith(b"&password2=stand-in&x=%ff+a")
     assert parse_qs(out.decode())["password"] == [PASSWORD]
     for left in (b"password=my+stand-in", b"password=", b"password"):
-        assert sandbox_inject.swap_body(sandbox_inject.FORM, left, WANTED) == (left, 0)
+        assert sandbox_inject.swap_body(sandbox_inject.FORM, left, WANTED) == (left, [])
 
 
 def test_json_is_swapped_by_its_keys() -> None:
     wanted = {"user.password": WANTED["password"]}
     body = json.dumps({"user": {"password": "stand-in"}, "password": "stand-in"})
     out, swapped = sandbox_inject.swap_body("application/json", body.encode(), wanted)
-    assert swapped == 1
+    assert swapped == [PASSWORD]
     assert json.loads(out) == {"user": {"password": PASSWORD}, "password": "stand-in"}
     for left in (
         b"{not json",
@@ -325,8 +329,8 @@ def test_json_is_swapped_by_its_keys() -> None:
         b'{"user": "stand-in"}',
         b'{"user": {"password": "stand-in", "password": "stand-in"}}',
     ):
-        assert sandbox_inject.swap_body("application/json", left, wanted) == (left, 0)
-    assert sandbox_inject.swap_body("text/plain", body.encode(), wanted)[1] == 0
+        assert sandbox_inject.swap_body("application/json", left, wanted) == (left, [])
+    assert sandbox_inject.swap_body("text/plain", body.encode(), wanted)[1] == []
 
 
 @pytest.mark.parametrize("size", [1, 3, 7, 1000])
@@ -477,7 +481,7 @@ def post(path: str, body: str, more: str = "") -> str:
     )
 
 
-FORM = "user=me&password=agbox-placeholder-staff-password&otp=000000"
+FORM = "user=me&password=agbox:secret:staff-password&otp=000000"
 
 
 def test_a_login_gets_the_secrets_and_the_client_never_does(
@@ -567,13 +571,13 @@ def test_the_query_is_swapped_only_by_its_own_rule(
         call(
             port,
             certificates,
-            f"GET {path}?{name}=agbox-placeholder-key HTTP/1.1\r\n\r\n",
+            f"GET {path}?{name}=agbox:secret:key HTTP/1.1\r\n\r\n",
         )
     lines = [head.split("\r\n")[0] for head, _ in site.requests]
     assert lines == [
         "GET /old?pw=key-made-up HTTP/1.1",
-        "GET /old?q=agbox-placeholder-key HTTP/1.1",
-        f"GET {LOGIN}?password=agbox-placeholder-key HTTP/1.1",
+        "GET /old?q=agbox:secret:key HTTP/1.1",
+        f"GET {LOGIN}?password=agbox:secret:key HTTP/1.1",
     ]
 
 
@@ -638,6 +642,60 @@ def test_only_what_a_limit_passes_reaches_the_site(
     if passes:
         assert "Override" not in site.requests[0][0]
         assert "\r\nCookie: a=b" in site.requests[0][0]
+
+
+@pytest.mark.parametrize(
+    ("address", "passing", "refused"),
+    [
+        ("/a/*/c", ["/a/5/c", "/a/%35/c"], ["/a/c", "/a//c", "/a/5/6/c", "/a/5%2F6/c"]),
+        ("/a/v*", ["/a/v", "/a/v1.0"], ["/a/x", "/a/v1/b"]),
+        ("/a/**", ["/a/", "/a/b/c"], ["/a", "/ab", "/b/a/c"]),
+        ("/a.b/*", ["/a.b/c"], ["/axb/c"]),
+        ("~/a/[0-9]+", ["/a/5"], ["/a/x", "/a/5/b", "/x/a/5"]),
+        ("/a", ["/a", "/%61"], ["/a/", "/A", "/a/b"]),
+        ("=/a/*", ["/a/*"], ["/a/b"]),
+        # What a server may take for another path.
+        ("/a/**", [], ["/a/../b", "/a/%2e%2e/b", "/a/..;/b", "/a/..", "/a/./b"]),
+        ("~/a/.*", [], ["/a/%252e%252e/b", "/a/..%5Cb", "/a/%0d%0ab"]),
+    ],
+)
+def test_which_paths_an_address_of_a_limit_is(
+    address: str, passing: list[str], refused: list[str]
+) -> None:
+    limit = sandbox_inject.Limit([], [("POST", address)])
+    assert [p for p in passing + refused if limit.passes("POST", p)] == passing
+    assert not any(limit.passes("PUT", p) for p in passing)
+
+
+def test_only_the_listed_paths_are_reached() -> None:
+    limit = sandbox_inject.Limit(["GET"], [("POST", "/login")], ["/shop/**"])
+    for method in ("GET", "OPTIONS"):
+        assert limit.passes(method, "/shop/a")
+        assert not limit.passes(method, "/admin")
+    assert limit.passes("POST", "/login")
+    assert limit.passes("OPTIONS", "/login")
+    assert not limit.passes("GET", "/login")
+    assert not limit.passes("POST", "/shop/a")
+    refusal = sandbox_proxy.limit_refusal(limit, HOST, "GET")
+    assert "the addresses its `paths` list" in refusal
+
+
+def test_a_limits_paths_reach_the_proxy(root: Path) -> None:
+    config = limit(
+        root,
+        f"{{{LIMITED}: {{paths: ['/shop/**'], allow: ['POST ~/a/[0-9]+']}}}}",
+    )
+    assert config.limited[LIMITED] == cfg.Limit(
+        ("GET", "HEAD"), (("POST", "~/a/[0-9]+"),), ("/shop/**",)
+    )
+    setup = config.state_dir / "inject.json"
+    setup.parent.mkdir(parents=True, exist_ok=True)
+    setup.write_text(generate.inject_setup(config, {}))
+    with mock.patch.object(sandbox_proxy, "INJECT_SETUP", str(setup)):
+        passes = sandbox_proxy.inject_sites([LIMITED])[LIMITED].limit.passes
+    assert passes("GET", "/shop/a")
+    assert passes("POST", "/a/5")
+    assert not passes("GET", "/a/5")
 
 
 def test_a_limited_sites_login_works(limited: tuple[int, Site, Path]) -> None:
@@ -742,6 +800,149 @@ def test_without_a_secret_answers_pass_as_they_are(
     )
 
 
+# ---- passwords made for new names
+
+MASTER = "master-made-up-for-these-tests"
+CREATED_RULE = (
+    f'[{{url: "https://{HOST}{LOGIN}", fields: {{password: '
+    '["{staff-password}", "{created}"], again: "{created}"}}]'
+)
+
+
+def test_a_made_password_never_changes_and_passes_a_sites_rules() -> None:
+    made = sandbox_inject.created_password
+    assert made(MASTER, "Anna7") == made(MASTER, "Anna7")
+    passwords = [made(MASTER, f"user{n}") for n in range(50)]
+    passwords += [made(MASTER, "Anna7"), made(MASTER, "anna7"), made("x", "Anna7")]
+    assert len(set(passwords)) == len(passwords)
+    for password in passwords:
+        assert re.fullmatch(r"[A-Z][a-z][0-9][!@#$][A-Za-z0-9]{16}", password)
+    with pytest.raises(ValueError, match="shorter than"):
+        sandbox_inject.Creator("short", ())
+
+
+def test_only_a_new_name_gets_a_password() -> None:
+    creator = sandbox_inject.Creator(MASTER, ["staff-password"])
+    assert creator.replaces("agbox:secret:Anna7") == creator.password("Anna7")
+    for text in (
+        "agbox:secret:staff-password",
+        "agbox:secret:Staff-Password",
+        "agbox:secret:",
+        "agbox:secret:a b",
+        "Anna7",
+    ):
+        assert creator.replaces(text) is None
+    for number in range(sandbox_inject.CREATED_KEPT + 5):
+        creator.replaces(f"agbox:secret:u{number}")
+    assert len(creator.secrets()) == sandbox_inject.CREATED_KEPT
+
+
+def test_the_master_is_one_of_yours_or_agboxs_own(root: Path) -> None:
+    config = give(root, CREATED_RULE)
+    assert config.inject_names == ["staff-password", "master"]
+    assert "AGBOX_SECRET_MASTER" not in config.tool_environment
+    stored: dict[str, str] = {"auth:x": "x"}
+    with (
+        mock.patch.object(outbound, "reaches", return_value=True),
+        mock.patch.object(auth.credentials, "load", stored.get),
+        mock.patch.object(auth.credentials, "store", stored.__setitem__),
+    ):
+        stored[config.auth["staff-password"].token_name] = f"x:{PASSWORD}"
+        first = sandbox._inject_secrets(config)
+        assert sandbox._inject_secrets(config) == first
+        assert len(first["master"]) >= 40
+        stored[config.auth["master"].token_name] = "x:short"
+        with pytest.raises(AgboxError, match="shorter than"):
+            sandbox._inject_secrets(config)
+    setup = json.loads(generate.inject_setup(config, first))
+    assert set(setup["secrets"]) == {"staff-password"}
+    assert setup["created"]["master"] == first["master"]
+    assert "AGBOX_SECRET_MASTER" not in generate.inject_environment(config, first)
+
+
+@pytest.mark.parametrize(
+    ("rules", "message"),
+    [
+        ('[{url: "https://a.example.com/", fields: {p: "{master}"}}]', "no site"),
+        ('[{url: "https://a.example.com/", query: {p: "{created}"}}]', "alone"),
+        ('[{url: "https://a.example.com/", headers: {X: "{created}"}}]', "alone"),
+        ('[{url: "https://a.example.com/", fields: {p: []}}]', "empty list"),
+    ],
+)
+def test_made_passwords_go_into_fields_alone(
+    root: Path, rules: str, message: str
+) -> None:
+    with pytest.raises(cfg.ConfigError, match=message):
+        give(root, rules)
+
+
+def test_the_master_is_for_nothing_else(root: Path) -> None:
+    edit_config(root, "  key:\n", "  master:\n")
+    edit_config(root, "  api_tokens: {}\n", "  api_tokens: {a.b.com: {auth: master}}\n")
+    with pytest.raises(cfg.ConfigError, match="anything else"):
+        give(root, CREATED_RULE)
+
+
+def test_a_new_user_registers_and_logs_in(
+    proxy: tuple[int, Site, Path], root: Path, tmp_path: Path
+) -> None:
+    port, site, certificates = proxy
+    edit_config(root, RULE[:-1], CREATED_RULE[:-1])
+    config = cfg.load(root)
+    (tmp_path / "inject.json").write_text(
+        generate.inject_setup(config, {**SECRETS, "key": "k-made-up", "master": MASTER})
+    )
+    sandbox_proxy.InjectHandler.sites = sandbox_proxy.inject_sites([HOST])
+    new = "password=agbox:secret:Anna7&again=agbox%3Asecret%3AAnna7&bio=agbox:secret:Z"
+    answer = call(port, certificates, post(LOGIN, new))
+    password = sandbox_inject.created_password(MASTER, "Anna7")
+    assert parse_qs(site.requests[0][1]) == {
+        "password": [password],
+        "again": [password],
+        "bio": ["agbox:secret:Z"],
+    }
+    assert "\r\nX-Agbox-Swapped: 2" in answer
+    assert "\r\nX-Agbox-Created: 2" in answer
+    # The site repeats it, now and on another page: starred out.
+    assert "password=***" in answer
+    assert password[4:] not in answer
+    later = call(port, certificates, post("/notes", f"again={password}"))
+    assert password not in later
+    stored = call(
+        port, certificates, post(LOGIN, "password=agbox:secret:staff-password")
+    )
+    assert parse_qs(site.requests[2][1])["password"] == [PASSWORD]
+    assert "X-Agbox-Created" not in stored
+    # A stored secret's name is never made one for, nor is any elsewhere.
+    for path, body in (
+        (LOGIN, "again=agbox:secret:staff-password"),
+        ("/notes", new),
+    ):
+        site.requests.clear()
+        call(port, certificates, post(path, body))
+        assert site.requests[0][1] == body
+
+
+def test_your_machine_shows_a_made_password(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with pytest.raises(AgboxError, match="no field"):
+        auth_cli.command(["show", "Anna7"], root)
+    give(root, CREATED_RULE)
+    with mock.patch.object(auth, "injected", return_value=MASTER):
+        assert auth_cli.command(["show", "Anna7"], root) == 0
+        shown = capsys.readouterr().out
+        assert shown == sandbox_inject.created_password(MASTER, "Anna7") + "\n"
+        for name in ("staff-password", "a b"):
+            with pytest.raises(AgboxError, match="no password is made"):
+                auth_cli.command(["show", name], root)
+    with (
+        mock.patch.object(auth, "injected", return_value=None),
+        pytest.raises(AgboxError, match="first start"),
+    ):
+        auth_cli.command(["show", "Anna7"], root)
+
+
 def test_missing_secrets_stop_the_proxy_without_showing_any(tmp_path: Path) -> None:
     setup = tmp_path / "inject.json"
     with mock.patch.object(sandbox_proxy, "INJECT_SETUP", str(setup)):
@@ -749,7 +950,9 @@ def test_missing_secrets_stop_the_proxy_without_showing_any(tmp_path: Path) -> N
             sandbox_proxy.inject_sites([HOST])
         secret = {"placeholder": "x", "value": "not-base32-made-up", "totp": True}
         setup.write_text(
-            json.dumps({"secrets": {"a": secret}, "rules": [], "limits": {}})
+            json.dumps(
+                {"secrets": {"a": secret}, "rules": [], "limits": {}, "created": None}
+            )
         )
         with pytest.raises(SystemExit) as stopped:
             sandbox_proxy.inject_sites([HOST])

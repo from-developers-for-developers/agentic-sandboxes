@@ -5,6 +5,7 @@ settings), as they are on this machine.
   agbox auth                each entry: whether its token is stored
   agbox auth set NAME       store a `token: stored` entry's token
   agbox auth clear NAME     remove it
+  agbox auth show NAME      the password security.inject made for a new name
   agbox auth 1password [set|clear]
                             the 1Password service account `op://` tokens
                             are read with, in place of the 1Password app
@@ -17,19 +18,21 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from .. import auth, credentials, gitrepos, projects, providers
+from .. import auth, credentials, gitrepos, projects, providers, sandbox_inject
 from .. import config as cfg
 from ..errors import AgboxError
 from ..providers import Account
 
-ACTIONS = ("set", "clear")
+ACTIONS = ("set", "clear", "show")
 
 
 def _usage() -> AgboxError:
     accounts = "".join(
         f" | {m.name} [set | clear]" for m in providers.MANAGERS if m.account
     )
-    return AgboxError(f"usage: agbox auth [set NAME | clear NAME{accounts}]")
+    return AgboxError(
+        f"usage: agbox auth [set NAME | clear NAME | show NAME{accounts}]"
+    )
 
 
 def command(words: list[str], start: Path) -> int:
@@ -42,6 +45,8 @@ def command(words: list[str], start: Path) -> int:
     action, names = words[0], words[1:]
     if action not in ACTIONS or len(names) != 1:
         raise _usage()
+    if action == "show":
+        return _show(config, names[0])
     entry = config.auth.get(names[0])
     if entry is None:
         raise AgboxError(
@@ -73,6 +78,30 @@ def command(words: list[str], start: Path) -> int:
         raise AgboxError("nothing stored")
     credentials.store(entry.token_name, credentials.checked(secret))
     print(f"agbox: stored the token of `{entry.name}` on this machine")
+    return 0
+
+
+def _show(config: cfg.Config, name: str) -> int:
+    """A password the proxy makes, never a stored secret."""
+    if not config.creates:
+        raise AgboxError('no field of security.inject takes "{created}"')
+    master = auth.injected(config, config.auth[cfg.INJECT_MASTER])
+    if master is None:
+        raise AgboxError("no password was made yet: the first start makes the master")
+    try:
+        password = sandbox_inject.Creator(master, config.auth).password(name)
+    except ValueError as error:
+        raise AgboxError(f"auth: `{cfg.INJECT_MASTER}`: {error}") from None
+    if password is None:
+        raise AgboxError(
+            f"no password is made for `{name}`: "
+            + (
+                "it is a secret of `auth`"
+                if name.lower() in {each.lower() for each in config.auth}
+                else "a name has up to 64 letters, digits, `.`, `_` and `-`"
+            )
+        )
+    print(password)
     return 0
 
 

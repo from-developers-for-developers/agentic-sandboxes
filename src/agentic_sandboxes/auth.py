@@ -12,10 +12,11 @@ command-line tools' (`security.api_tokens`), and puts it where
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Iterable
 
 from . import credentials, gitrepos, providers
-from .config import Auth, Config
+from .config import INJECT_MASTER, Auth, Config
 from .providers import PasswordManager
 
 
@@ -41,6 +42,13 @@ def injected(config: Config, entry: Auth) -> str | None:
         return _read(entry.reference)
     secret = token(entry)
     return None if secret is None else secret.partition(":")[2]
+
+
+def new_master(entry: Auth) -> str:
+    """Make and store what security.inject makes passwords from."""
+    secret = secrets.token_urlsafe(32)
+    credentials.store(entry.token_name, f"{gitrepos.DEFAULT_USER}:{secret}")
+    return secret
 
 
 def _read(reference: str) -> str:
@@ -87,6 +95,13 @@ TOOL_HOW_TO_GET = (
 )
 
 
+MASTER_HOW_TO_GET = (
+    "a long random text (a password manager can make one) that security.inject "
+    "makes new passwords from; another one makes other passwords, and the "
+    "accounts registered so far can't be logged in to"
+)
+
+
 INJECT_HOW_TO_GET = (
     "the secret alone, as security.inject's requests need it (a password, a key, "
     "or a 2FA secret: its otpauth:// link), best of an account made for tests"
@@ -102,6 +117,8 @@ def how_to_get(config: Config, name: str) -> str:
         return MCP_HOW_TO_GET
     if tools:
         return TOOL_HOW_TO_GET
+    if name == INJECT_MASTER and config.creates:
+        return MASTER_HOW_TO_GET
     if config.only_injected(name):
         return INJECT_HOW_TO_GET
     return "best one allowed only what it is used for"

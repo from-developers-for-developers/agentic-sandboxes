@@ -248,7 +248,10 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   secret the site sends back is starred out only as it is or as a page, a URL
   or JSON writes it; a site that changes it otherwise (encodes, splits,
   compresses against the request) would show it, as would one of under 6
-  characters or a 2FA code. The stars are as many as the secret's characters,
+  characters or a 2FA code. Passwords made for new users (`{created}`) come from
+  one master secret: whoever has it has them all, and a name used on two sites
+  has the same password on both. Only the last 200 used since the start are
+  starred out: a site that repeats an older one shows it to the agent. The stars are as many as the secret's characters,
   and the end of a part of an answer that may begin a secret waits for the
   next part: on a site that repeats what it is sent, and slowly, an agent
   could time its guesses. The secrets are in the

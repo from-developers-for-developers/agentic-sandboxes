@@ -27,6 +27,7 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
+from . import sandbox_inject
 from .agents import AGENTS
 from .errors import ConfigError
 from .hidden import match as hidden_match
@@ -204,11 +205,15 @@ TOOL_HEADERS_REFUSED = (
 INJECT_KEYS = ("url", "headers", "fields", "query", "methods")
 INJECT_VALUE = re.compile(r"\{([A-Za-z0-9_-]+)\}")
 INJECT_HEADER = re.compile(r"([ -z|~]*)\{([A-Za-z0-9_-]+)\}")
+# The `auth` entry passwords are made from, where a field takes "{created}".
+INJECT_MASTER = "master"
 # security.limits: what an entry holds, the methods without `methods`, and an
-# exception ("POST /login").
-LIMIT_KEYS = ("methods", "allow")
+# exception ("POST /login"; `*` and `**` stand for parts of a path, and what
+# follows `~` is a regular expression).
+LIMIT_KEYS = ("methods", "paths", "allow")
 LIMIT_METHODS = ("GET", "HEAD")
-LIMIT_ALLOWED = re.compile(r"([A-Z]+) (/[!-~]*)")
+LIMIT_ALLOWED = re.compile(r"([A-Z]+) (~?/[!-~]*)")
+LIMIT_PATH = re.compile(r"~?/[!-~]*")
 # The sandbox's variable with a secret's placeholder; a prefix of its own, so
 # that no `auth` name makes one of agbox's variables.
 INJECT_VARIABLE = "AGBOX_SECRET_"
@@ -412,6 +417,9 @@ security:
   #        where its whole value is the placeholder, at exactly that address.
   #   headers: set on every request at or below it ("Bearer {{name}}").
   #   methods: [POST]   only these (all by default).
+  # A field may take "{{created}}" too, alone or in a list: there the proxy
+  # makes a password for any name `auth` doesn't have (agbox:secret:Anna7), the
+  # same one each time, from `auth`'s `master` (agbox makes one without it).
   # A 2FA secret (an otpauth:// link; a bare one with `kind: totp` in `auth`)
   # goes in as its current code. The agent can do what the account it logs in
   # to can: use one made for tests. E.g.:
@@ -424,8 +432,11 @@ security:
   # production site, say, which then can't change it. agbox's proxy refuses
   # every other request. Needs `outbound: strict`. For each host:
   #   methods: [GET, HEAD]  (the default).
-  #   allow: ["POST /token"]  single exceptions, at exactly that path; those of
+  #   paths: ["/shop/**"]   only there (the whole site by default).
+  #   allow: ["POST /token"]  exceptions, each a method and a path; those of
   #          `inject` rules with `fields` (a login) need none.
+  # A path is exact; `*` is one part of it, `**` all below, and after `~` it
+  # is a regular expression for the whole path ("~/orders/[0-9]+").
   # Its subdomains are refused unless they have an entry too. E.g.:
   #   limits:
   #     www.example.com: {{methods: [GET, HEAD]}}
@@ -664,22 +675,40 @@ class InjectRule:
     methods: tuple[str, ...] = ()  # empty: all
     # Header -> (the text before the secret, its name).
     headers: dict[str, tuple[str, str]] = field(default_factory=dict)
-    fields: dict[str, str] = field(default_factory=dict)
+    # Field -> the names it takes, sandbox_inject.CREATED among them where
+    # passwords are made.
+    fields: dict[str, tuple[str, ...]] = field(default_factory=dict)
     query: dict[str, str] = field(default_factory=dict)
 
     @property
-    def names(self) -> list[str]:
+    def placed(self) -> list[str]:
+        """The names as the rule gives them."""
         headers = [name for _, name in self.headers.values()]
-        return [*headers, *self.fields.values(), *self.query.values()]
+        fields = [name for names in self.fields.values() for name in names]
+        return [*headers, *fields, *self.query.values()]
+
+    @property
+    def creates(self) -> bool:
+        return sandbox_inject.CREATED in self.placed
+
+    @property
+    def names(self) -> list[str]:
+        """The `auth` names it needs: for passwords it makes, the master's."""
+        return [
+            INJECT_MASTER if name == sandbox_inject.CREATED else name
+            for name in self.placed
+        ]
 
 
 @dataclass(frozen=True)
 class Limit:
-    """A host of security.limits: the methods that reach it, and the
-    exceptions, each a method and the one path it is for."""
+    """A host of security.limits: the methods that reach it, at `paths` alone
+    when there are any, and the exceptions, each a method and its path; paths
+    as sandbox_inject.Address reads them."""
 
     methods: tuple[str, ...] = LIMIT_METHODS
     allowed: tuple[tuple[str, str], ...] = ()
+    paths: tuple[str, ...] = ()
 
 
 def inject_variable(name: str) -> str:
@@ -689,7 +718,7 @@ def inject_variable(name: str) -> str:
 def inject_placeholder(name: str, totp: bool = False) -> str:
     """What stands for a secret in the sandbox; a 2FA code's is six digits, as
     login pages take nothing else there."""
-    return "000000" if totp else f"agbox-placeholder-{name}"
+    return "000000" if totp else sandbox_inject.PLACEHOLDER + name
 
 
 @dataclass
@@ -860,7 +889,7 @@ class Config:
                 inject_variable(name): inject_placeholder(
                     name, self.auth[name].kind == KIND_TOTP
                 )
-                for name in self.inject_names
+                for name in self.placeholder_names
             },
             **TOOL_CA_ENV,
         }
@@ -869,6 +898,17 @@ class Config:
     def inject_names(self) -> list[str]:
         """The `auth` names security.inject uses, each once."""
         return list(dict.fromkeys(n for rule in self.injected for n in rule.names))
+
+    @property
+    def placeholder_names(self) -> list[str]:
+        """Those with a placeholder in the sandbox: all but the master, which
+        goes to no site."""
+        return [name for name in self.inject_names if name != INJECT_MASTER]
+
+    @property
+    def creates(self) -> bool:
+        """Whether security.inject makes passwords somewhere."""
+        return any(rule.creates for rule in self.injected)
 
     @property
     def inject_hosts(self) -> list[str]:
@@ -1472,6 +1512,9 @@ def load(
     local_api_tokens = _api_tokens(local, local_path, local=True)
     inject = _inject(data, path)
     local_inject = _inject(local, local_path)
+    if INJECT_MASTER in inject_auth_names(inject, local_inject):
+        # Without one of yours agbox makes one (cli.sandbox) and keeps it here.
+        auth = {INJECT_MASTER: Auth(INJECT_MASTER, scope, where), **auth}
     injected = _injected(((inject, path), (local_inject, local_path)), auth)
     limits, local_limits = _limits(data, path), _limits(local, local_path)
     identity = {
@@ -2793,36 +2836,56 @@ def _inject_rule(entry: Any, where: str) -> InjectRule:
             or header.lower() in TOOL_HEADERS_REFUSED
         ):
             raise ConfigError(f"{where}: headers: `{header}` can't hold a secret")
-        found = INJECT_HEADER.fullmatch(value)
+        found = INJECT_HEADER.fullmatch(value) if isinstance(value, str) else None
         if found is None:
             raise ConfigError(
                 f'{where}: headers: {header}: write "{{NAME}}" or "Bearer {{NAME}}", '
                 "NAME being one of `auth`, in quotes"
             )
         headers[header] = (found[1], found[2])
-    swapped: dict[str, dict[str, str]] = {"fields": {}, "query": {}}
-    for kind, names in swapped.items():
-        for name, value in _inject_places(entry, kind, where).items():
-            found = INJECT_VALUE.fullmatch(value)
-            if found is None:
-                raise ConfigError(
-                    f'{where}: {kind}: {name}: write "{{NAME}}", NAME being one of '
-                    "`auth`, in quotes"
-                )
-            names[name] = found[1]
-    rule = InjectRule(host, url_path, methods, headers, **swapped)
+    fields = {}
+    for name, value in _inject_places(entry, "fields", where).items():
+        values = value if isinstance(value, list) else [value]
+        fields[name] = tuple(
+            dict.fromkeys(_inject_name(v, f"{where}: fields: {name}") for v in values)
+        )
+        if not values:
+            raise ConfigError(f"{where}: fields: {name}: an empty list")
+    query = {
+        name: _inject_name(value, f"{where}: query: {name}")
+        for name, value in _inject_places(entry, "query", where).items()
+    }
+    rule = InjectRule(host, url_path, methods, headers, fields, query)
     if not rule.names:
         raise ConfigError(f"{where}: say where: `fields`, `headers` or `query`")
+    named = [name for _, name in headers.values()] + list(query.values())
+    if sandbox_inject.CREATED in named:
+        raise ConfigError(f'{where}: "{{created}}" is for `fields` alone')
+    if INJECT_MASTER in rule.placed:
+        raise ConfigError(
+            f"{where}: `{INJECT_MASTER}` is what passwords are made from, and goes "
+            'to no site: write "{created}", or name your secret otherwise'
+        )
     return rule
 
 
-def _inject_places(entry: dict[str, Any], key: str, where: str) -> dict[str, str]:
+def _inject_name(value: Any, where: str) -> str:
+    """The name that a "{NAME}" gives."""
+    found = INJECT_VALUE.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        # {name} without quotes is a mapping to YAML: the likely slip.
+        raise ConfigError(
+            f'{where}: write "{{NAME}}", NAME being one of `auth`, in quotes'
+        )
+    return found[1]
+
+
+def _inject_places(entry: dict[str, Any], key: str, where: str) -> dict[str, Any]:
     value = entry.get(key)
     if value is None:
         return {}
-    # {name} without quotes is a mapping to YAML: the likely slip.
     if not isinstance(value, dict) or not all(
-        isinstance(k, str) and k and isinstance(v, str) for k, v in value.items()
+        isinstance(name, str) and name for name in value
     ):
         raise ConfigError(
             f'{where}: {key}: a mapping of names to "{{NAME}}", in quotes'
@@ -2865,6 +2928,16 @@ def _injected(
         for number, entry in enumerate(entries, 1):
             where = f"{path}: security.inject: rule {number}"
             rule = _inject_rule(entry, where)
+            if rule.creates and sandbox_inject.CREATED in auth:
+                raise ConfigError(
+                    f'{where}: "{{created}}" makes passwords: give the entry '
+                    "`created` of `auth` another name"
+                )
+            if rule.creates and auth[INJECT_MASTER].kind is not None:
+                raise ConfigError(
+                    f"{where}: `{INJECT_MASTER}` in `auth` is a long random text, "
+                    "without `kind`"
+                )
             for name in rule.names:
                 if name not in auth:
                     raise ConfigError(
@@ -2872,7 +2945,7 @@ def _injected(
                         f"({', '.join(auth) or 'none'})"
                     )
                 other = variables.setdefault(inject_variable(name), name)
-                if other != name:
+                if other != name and INJECT_MASTER not in (other, name):
                     raise ConfigError(
                         f"{where}: `{name}` and `{other}` would share the variable "
                         f"{inject_variable(name)}: rename one in `auth`"
@@ -2916,23 +2989,42 @@ def _limit(entry: Any, where: str) -> Limit:
             f"{', '.join(LIMIT_KEYS)}"
         )
     methods = _tool_list(entry, "methods", where, LIMIT_METHODS)
+    paths = _tool_list(entry, "paths", where, ())
+    for text in paths:
+        if not LIMIT_PATH.fullmatch(text) or not _is_address(text):
+            raise ConfigError(f"{where}: paths: {text!r} is not {LIMIT_ADDRESS}")
+    if "paths" in entry and not paths:
+        raise ConfigError(f"{where}: paths: at least one, or leave it out")
     if not methods or not set(methods) <= set(TOOL_METHODS):
         raise ConfigError(f"{where}: methods: of {', '.join(TOOL_METHODS)}")
     allowed = []
     for text in _tool_list(entry, "allow", where, ()):
         found = LIMIT_ALLOWED.fullmatch(text)
-        if (
-            found is None
-            or found[1] not in TOOL_METHODS
-            or re.search(r"[?#\\*]", found[2])
-            or {".", ".."} & set(unquote(found[2]).split("/"))
-        ):
+        if found is None or found[1] not in TOOL_METHODS or not _is_address(found[2]):
             raise ConfigError(
-                f"{where}: allow: {text!r} is not a method and one exact path, "
-                'without what follows `?` ("POST /login")'
+                f'{where}: allow: {text!r} is not a method ("POST /login") and '
+                f"{LIMIT_ADDRESS}"
             )
         allowed.append((found[1], found[2]))
-    return Limit(methods, tuple(allowed))
+    return Limit(methods, tuple(allowed), paths)
+
+
+LIMIT_ADDRESS = (
+    "a path: an exact one without what follows `?`, one with `*` (one part) or "
+    "`**` (all below), or after `~` a regular expression (~/orders/[0-9]+)"
+)
+
+
+def _is_address(text: str) -> bool:
+    if text[0] != "~" and (
+        re.search(r"[?#\\]", text) or {".", ".."} & set(unquote(text).split("/"))
+    ):
+        return False
+    try:
+        sandbox_inject.Address(text)
+    except (ValueError, re.error):
+        return False
+    return True
 
 
 def _limited(limits: dict[str, Any], rules: tuple[InjectRule, ...]) -> dict[str, Limit]:
@@ -2942,13 +3034,16 @@ def _limited(limits: dict[str, Any], rules: tuple[InjectRule, ...]) -> dict[str,
     for host, entry in limits.items():
         limit = _limit(entry, f"security.limits: `{host}`")
         logins = [
-            (method, rule.path)
+            # `=`: that address, whatever signs it has.
+            (method, ("=" if "*" in rule.path else "") + rule.path)
             for rule in rules
             if rule.host == host and rule.fields
             for method in rule.methods or ("POST",)
         ]
         found[host] = Limit(
-            limit.methods, tuple(dict.fromkeys([*limit.allowed, *logins]))
+            limit.methods,
+            tuple(dict.fromkeys([*limit.allowed, *logins])),
+            limit.paths,
         )
     return found
 
@@ -3031,6 +3126,11 @@ def _tool_conflicts(config: Config, path: Path) -> None:
                         f"`{name}`'s host: give the server its token with `auth:` "
                         "in agent.mcp instead"
                     )
+    if config.creates and not config.only_injected(INJECT_MASTER):
+        raise ConfigError(
+            f"{path}: auth: `{INJECT_MASTER}` is what security.inject makes "
+            "passwords from: use another entry for anything else"
+        )
     clash = sorted(set(config.environment) & set(config.tool_environment))
     if clash:
         raise ConfigError(

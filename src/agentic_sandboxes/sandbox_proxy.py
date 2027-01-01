@@ -1625,7 +1625,8 @@ def limit_refusal(limit: inject.Limit, host: str, method: str) -> str:
     """Said so that a test doesn't take it for the site's own fault."""
     return (
         f"agbox refused this {method}, and {host} never got it: only "
-        f"{', '.join(limit.methods)} go there"
+        f"{', '.join(limit.methods) or 'its exceptions'} go there"
+        + (", to the addresses its `paths` list" if limit.paths else "")
     )
 
 
@@ -1639,8 +1640,10 @@ class Site:
         rules: Iterable[inject.Rule],
         secrets: Iterable[inject.Secret],
         limit: inject.Limit | None = None,
+        creator: inject.Creator | None = None,
     ) -> None:
         self.limit = limit
+        self.creator = creator
         self.host = host
         self.rules = tuple(rules)
         self.secrets = tuple(secrets)
@@ -1675,8 +1678,8 @@ class InjectHandler(TokenHandler):
                 )
                 return None
             self.removed += STEERING
-        if site.secrets:
-            self.masker = inject.Masker(site.secrets)
+        if site.secrets or site.creator is not None:
+            self.masker = self.masking(site)
             # A part of an answer could begin or end within a secret.
             self.removed += ("range:", "if-range:")
         lines = []
@@ -1704,6 +1707,11 @@ class InjectHandler(TokenHandler):
         self.withheld = ToolHandler.withheld
         return site.host, "\r\n".join(lines)
 
+    @staticmethod
+    def masking(site: Site) -> inject.Masker:
+        made = [] if site.creator is None else site.creator.secrets()
+        return inject.Masker([*site.secrets, *made])
+
     def changed(
         self,
         method: str,
@@ -1714,14 +1722,14 @@ class InjectHandler(TokenHandler):
     ) -> tuple[str, bytes | None]:
         path = target.partition("?")[0]
         query: dict[str, inject.Secret] = {}
-        wanted: dict[str, inject.Secret] = {}
+        wanted: dict[str, inject.Field] = {}
         for rule in self.request.tool.rules:
             if rule.is_at(path) and rule.applies(method):
                 query.update(rule.query)
                 wanted.update(rule.fields)
         if method in ("GET", "HEAD", "OPTIONS"):
             wanted = {}
-        swapped = 0
+        swapped: list[str] = []
         if query:
             target, swapped = inject.swap_target(target, query)
         body = None
@@ -1738,7 +1746,15 @@ class InjectHandler(TokenHandler):
             # The secret is for this address alone.
             self.removed += STEERING
             # For whoever sets the rule up: how many, never what.
-            self.added = (b"X-Agbox-Swapped: %d" % swapped,)
+            self.added = (b"X-Agbox-Swapped: %d" % len(swapped),)
+        creator = self.request.tool.creator
+        if creator is not None and swapped:
+            made = {secret.text for secret in creator.secrets()}
+            created = sum(secret in made for secret in swapped)
+            if created:
+                # So that a slip in a stored secret's name shows.
+                self.added += (b"X-Agbox-Created: %d" % created,)
+                self.masker = self.masking(self.request.tool)
         return target, body
 
 
@@ -2180,10 +2196,14 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
         }
         limits = {
             host: inject.Limit(
-                given["methods"], [(method, path) for method, path in given["allowed"]]
+                given["methods"],
+                [(method, path) for method, path in given["allowed"]],
+                given["paths"],
             )
             for host, given in setup["limits"].items()
         }
+        created = setup["created"]
+        creator = created and inject.Creator(created["master"], created["taken"])
         found = {}
         for host in hosts:
             rules = [rule for rule in setup["rules"] if rule["host"] == host]
@@ -2191,12 +2211,16 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
                 name
                 for rule in rules
                 for name in [
-                    *rule["fields"].values(),
+                    *(name for names in rule["fields"].values() for name in names),
                     *rule["query"].values(),
                     *(name for _, name in rule["headers"].values()),
                 ]
             }
-            if not (used or host in limits) or not all(
+            creates = inject.CREATED in used
+            used.discard(inject.CREATED)
+            if creates and not creator:
+                raise ValueError("no master secret")
+            if not (used or creates or host in limits) or not all(
                 secrets[name].text for name in used
             ):
                 raise ValueError(host)
@@ -2210,17 +2234,28 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
                             header: (before, secrets[name])
                             for header, (before, name) in rule["headers"].items()
                         },
-                        {f: secrets[name] for f, name in rule["fields"].items()},
+                        {
+                            field: inject.Field(
+                                [
+                                    secrets[name]
+                                    for name in names
+                                    if name != inject.CREATED
+                                ],
+                                creator if inject.CREATED in names else None,
+                            )
+                            for field, names in rule["fields"].items()
+                        },
                         {q: secrets[name] for q, name in rule["query"].items()},
                     )
                     for rule in rules
                 ],
                 [secrets[name] for name in sorted(used)],
                 limits.get(host),
+                creator if creates else None,
             )
         if not set(limits) <= set(found):
             raise ValueError("a limit for no host")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, re.error):
         # Not the error itself: it could hold a secret.
         sys.exit(
             "agbox: the setup of security.inject and security.limits is missing or "

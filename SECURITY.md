@@ -48,11 +48,12 @@ what the sandbox says it cannot. For example:
 - with `security.api_tokens`, reading the token, having the proxy send it to
   another host or outside the entry's `methods` and `paths`, or using the
   sandbox's certificate authority to stand in for a host;
-- with `security.inject`, reading a secret, or having the proxy put it
+- with `security.inject`, reading a secret or the master that new users'
+  passwords are made from, or having the proxy put it
   anywhere but where a rule names (but for what limitations.md says of a
   secret the site sends back);
-- with `security.limits`, a request with another method reaching the site
-  under a limited name, or a subdomain of it without a limit of its own (but
+- with `security.limits`, a request with another method, or outside its
+  `paths` when it has any, reaching the site under a limited name, or a subdomain of it without a limit of its own (but
   for what limitations.md says of it);
 - with `security.outbound: strict`, reading or changing the egress log from
   inside, or making a connection through the proxy that it leaves out (but
@@ -137,12 +138,14 @@ runs.
 **Secrets in requests, when you ask for them.** For the hosts of
 `security.inject`'s rules the proxy decrypts the requests likewise, and puts
 your secret (a test login's password, a 2FA code) where a rule says, in place
-of the placeholder the sandbox holds. The session such a login gives is the
+of the placeholder the sandbox holds. Where a field says `{created}` it puts a
+password calculated from a master secret, which goes to no site. The session such a login gives is the
 agent's to use.
 
 **Read-only sites, when you ask for them.** For the hosts of
 `security.limits` the proxy decrypts the requests likewise, and refuses every
-method but those you list and the exceptions you name; no secret is needed
+method but those you list, any path outside `paths` when you list some, all
+but for the exceptions you name; no secret is needed
 for it.
 
 **The agent's token.** `agbox token set` (or `agbox token setup`) keeps the

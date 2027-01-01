@@ -32,6 +32,7 @@ agbox enable ssh [--app-login|--gateway]  let SSH apps (desktop apps) use it
 agbox disable ssh            stop that
 agbox stop                   stop the sandbox SSH apps use here
 agbox auth [set|clear NAME]  the credentials of auth: in your settings
+agbox auth show NAME         the password the proxy made for a new test user
 agbox auth 1password [set|clear]  the service account op:// tokens are read with
 agbox add-project [PATH]     add another project to this sandbox (asks)
 agbox remove-project NAME    take an added project out
