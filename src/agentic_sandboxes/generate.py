@@ -903,7 +903,7 @@ def compose_yaml(
             {
                 "type": "bind",
                 "source": str(workspace.ww_store(config)),
-                "target": f"{root}/.ww",
+                "target": f"{root}/{workspace.WW_DIR}",
             }
         )
         volumes.append(

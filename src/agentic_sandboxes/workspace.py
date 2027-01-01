@@ -66,6 +66,7 @@ WORKSPACE_KEY = "workspace"
 START = "start"
 SYNC_GIT = "sync-git"
 SYNC_FILES = "sync-files"
+SYNC_WW = "sync-ww"
 EXPORT = "export"
 EXPORT_FILES = "export-files"
 MERGE_FILES = "merge-files"
@@ -84,6 +85,8 @@ BRANCH_FILE = "branch"
 HEAD_FILE = "head"
 COPY_DIR = "copy"
 COPY_LIST = "copy-list"
+# The entries under .ww, apart: they go into the folder mounted there.
+COPY_LIST_WW = "copy-list-ww"
 LIMIT_FILE = "limit"  # the most export-files may archive, in bytes
 SHARED_FILE = "shared"  # the shared folder's path (Config.shared)
 # What merge-files does, "<hash the clone's has, or -> <path>" a line, and
@@ -109,6 +112,24 @@ MAX_REPORT_BYTES = 64 * 1024
 # Inside the sandbox: where ww's task cards for it are.
 WW_CARDS_TARGET = "/run/agbox/ww-cards"
 WW_FILES = ("ww.yaml", "ww.json")
+WW_DIR = ".ww"
+# What ww keeps in .ww: the sandbox's side has its own, which yours must never
+# replace, nor its come here.
+WW_STATE = frozenset(
+    {
+        "config",
+        "deprecations-shown.json",
+        "executions.jsonl",
+        "ext",
+        "feedback.json",
+        "locks",
+        "reached-files.json",
+        "reviews.json",
+        "side.json",
+        "tasks",
+        "usage",
+    }
+)
 
 
 def volume_name(config: Config) -> str:
@@ -212,6 +233,26 @@ def ww_side(config: Config) -> str:
 def ww_store(config: Config) -> Path:
     """The sandbox's ww state, mounted as the clone's `.ww`."""
     return folder(config) / "ww"
+
+
+def ww_copies(clone: Clone) -> list[str]:
+    """The sandbox.copy entries under `.ww`, where the sandbox has ww_store
+    mounted over the clone's. Only the main folder's clone has that mount."""
+    config = clone.folder
+    if clone.name is not None or not ww_used(config):
+        return []
+    found = []
+    for entry in config.copy:
+        top, _, inside = entry.partition("/")
+        if top != WW_DIR:
+            continue
+        if not inside or inside.split("/")[0].casefold() in WW_STATE:
+            raise ConfigError(
+                f"`sandbox.copy`: {entry} holds ww's own state, which the sandbox "
+                "has its own of; name the files and folders of yours in .ww instead"
+            )
+        found.append(entry)
+    return found
 
 
 def ww_cards(config: Config) -> Path:
@@ -484,8 +525,13 @@ def prepare_inbound(
         left_out = uncommitted(clone, start, inbound / UNCOMMITTED_PATCH)
     copied: list[str] = []
     if files:
-        copied = _copy_in(clone, inbound / COPY_DIR, set(leave))
-        _write(inbound / COPY_LIST, "".join(f"{entry}\n" for entry in copied))
+        under_ww = set(ww_copies(clone))
+        copied = _copy_in(clone, inbound / COPY_DIR, set(leave), left_out)
+        for name, entries in (
+            (COPY_LIST, [e for e in copied if e not in under_ww]),
+            (COPY_LIST_WW, [e for e in copied if e in under_ww]),
+        ):
+            _write(inbound / name, "".join(f"{entry}\n" for entry in entries))
     return Inbound(branch, sent, head, remotes, skipped, copied, left_out)
 
 
@@ -798,11 +844,14 @@ def mountpoints(config: Config, found: Covered) -> list[str]:
     return sorted(p for p in found_paths if "\n" not in p)
 
 
-def _copy_in(clone: Clone, target: Path, leave: set[str]) -> list[str]:
+def _copy_in(
+    clone: Clone, target: Path, leave: set[str], left_out: list[str]
+) -> list[str]:
     """Copy sandbox.copy's files and folders under `target`: regular files
     only (no links), nothing `hidden` matches, nothing `replace` shows a
     stand-in for. Only the entries are searched, never the whole folder.
-    Returns the entries found."""
+    Returns the entries found; a line for each that is not here goes to
+    `left_out`."""
     config = clone.folder
     # The shared folder's files go in one by one (shared.py).
     entries = [entry for entry in config.copy if entry != config.shared]
@@ -816,7 +865,10 @@ def _copy_in(clone: Clone, target: Path, leave: set[str]) -> list[str]:
     found = []
     for entry in entries:
         source = config.root / entry
-        if entry in leave or not os.path.lexists(source):
+        if entry in leave:
+            continue
+        if not os.path.lexists(source):
+            left_out.append(f"`sandbox.copy`: {entry} was not copied in: no {source}")
             continue
         no_link_on_the_way(config.root, source, entry)
         files, folders = listing(config.root, source)

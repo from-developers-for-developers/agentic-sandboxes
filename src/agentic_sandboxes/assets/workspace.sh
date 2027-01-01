@@ -10,6 +10,8 @@
 #                uncommitted work in, copy sandbox.copy
 #   sync-git     take your commits in, leaving the agent's checkout alone
 #   sync-files   copy sandbox.copy again
+#   sync-ww      copy sandbox.copy's entries under .ww, where this container
+#                has the sandbox's ww state mounted, as the sandbox does
 #   export-files the files of sandbox.copy and the shared folder, as they are
 #                in the clone
 #   merge-files  your files of the shared folder, one by one (shared.py)
@@ -356,8 +358,10 @@ remember_ours() {
   printf '%s\n%s\n%s\n' "$(g rev-parse HEAD)" "$now" "$current" >"$mark"
 }
 
+# The entries of in/$1, from in/copy.
 copy_in() {
-  [ -s "$in/copy-list" ] || return 0
+  list="$in/$1"
+  [ -s "$list" ] || return 0
   while read -r entry; do
     [ -n "$entry" ] || continue
     # Whatever the agent left there goes, links included: copied anew.
@@ -365,8 +369,8 @@ copy_in() {
     parent=$(dirname "./$entry")
     mkdir -p "$parent"
     cp -R "$in/copy/$entry" "$parent/"
-  done <"$in/copy-list"
-  report "copied $(wc -l <"$in/copy-list" | tr -d ' ') sandbox.copy entr(ies) in"
+  done <"$list"
+  report "copied $(wc -l <"$list" | tr -d ' ') sandbox.copy entr(ies) in"
 }
 
 # The folder you exchange files with the agent in (in/shared): there from the
@@ -491,7 +495,7 @@ case "$action" in
     rm -f "$scratch"
     take_in start
     bring_yours_in
-    copy_in
+    copy_in copy-list
     make_shared
     remember_ours
     ;;
@@ -502,7 +506,8 @@ case "$action" in
       report "your uncommitted changes come in at the sandbox's next start, not during a session"
     fi
     ;;
-  sync-files) copy_in ;;
+  sync-files) copy_in copy-list ;;
+  sync-ww) copy_in copy-list-ww ;;
   export-files) export_files ;;
   merge-files) merge_files ;;
   export) export_out ;;

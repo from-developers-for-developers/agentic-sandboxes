@@ -80,7 +80,9 @@ longer needed: remove it.
   since (see [below](#files-git-doesnt-hold)). Links are not copied, and
   an entry `security.hidden` matches is refused: show a stand-in with
   `security.replace` instead. Inside an entry, what `hidden` matches is
-  left out; only the entries are searched, never the whole folder.
+  left out; only the entries are searched, never the whole folder. An entry
+  that isn't on your machine is named at the start. [With ww](#with-ww),
+  files of yours in `.ww` can be entries (`.ww/documents`), ww's own state not.
 - **Hidden files** are found with git, not by searching your folder: the
   files of the commit checked out where you started agbox that
   `security.hidden` matches read as empty in the clone, matched folders
@@ -277,7 +279,9 @@ a ww side of its own (`WW_SIDE=agbox:<folder>`):
 
 - its ww state is the clone's `.ww`, kept on your machine in
   `~/.local/share/agbox/workspaces/<id>/ww`, which ww here reads as a peer
-  and never runs anything from;
+  and never runs anything from. It covers the clone's own `.ww`, so a file
+  there reaches the agent only as an entry of `sandbox.copy`, even when git
+  holds it;
 - `ww peer send TASK agbox:<folder>` hands it a task: the card lands in a
   folder mounted read-only at `$AGBOX_WW_CARDS`, where the agent starts it
   with `ww start --card`;

@@ -66,6 +66,7 @@ def fill(config: cfg.Config, agent: Agent) -> None:
                 # A project added since the sandbox started gets its clone
                 # now; the running session sees it at its next start.
                 inbound = _git_in(clone, image, workspace.START, leave)
+            _copy_under_ww(clone, image, inbound)
             copied.remember_sent(clone, inbound.copied)
             _send_shared(clone, image, there)
             for line in inbound.skipped:
@@ -222,6 +223,15 @@ def _git_in(
     for line in inbound.left_out:
         say(f"{clone.label}{line}")
     return inbound
+
+
+def _copy_under_ww(
+    clone: workspace.Clone, image: str, inbound: workspace.Inbound
+) -> None:
+    """The sandbox.copy entries under .ww, by a helper of their own: it has
+    the sandbox's ww state mounted there, which git's work must not touch."""
+    if set(inbound.copied) & set(workspace.ww_copies(clone)):
+        _helper(clone, image, workspace.SYNC_WW)
 
 
 def _start(clone: workspace.Clone) -> Path:
@@ -509,6 +519,7 @@ def push(config: cfg.Config, force: bool = False) -> int:
             inbound = _git_in(clone, image, action, leave)
             if busy:
                 _helper(clone, image, workspace.SYNC_FILES)
+            _copy_under_ww(clone, image, inbound)
             copied.remember_sent(clone, inbound.copied)
             sent = _send_shared(clone, image, there, force=force)
             refused = refused or not sent
@@ -541,15 +552,23 @@ def _helper(
     workspace lock."""
     transfer = clone.transfer
     script = generate.write_workspace_script(clone.sandbox)
+    mounts = [
+        (str(transfer / "in"), workspace.HELPER_IN, True),
+        (str(transfer / "out"), workspace.HELPER_OUT, False),
+        (str(script), workspace.HELPER_SCRIPT, True),
+    ]
+    # As the sandbox has it, where files under .ww cross.
+    if action in (workspace.SYNC_WW, workspace.EXPORT_FILES) and workspace.ww_copies(
+        clone
+    ):
+        workspace.make_folders(clone.sandbox)
+        store = str(workspace.ww_store(clone.sandbox))
+        mounts.append((store, str(clone.root / workspace.WW_DIR), False))
     args = docker.helper_command(
         image,
         clone.volume,
         str(clone.root),
-        [
-            (str(transfer / "in"), workspace.HELPER_IN, True),
-            (str(transfer / "out"), workspace.HELPER_OUT, False),
-            (str(script), workspace.HELPER_SCRIPT, True),
-        ],
+        mounts,
         workspace.HELPER_SCRIPT,
         action,
     )
