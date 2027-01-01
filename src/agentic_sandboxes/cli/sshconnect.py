@@ -173,16 +173,24 @@ def _wait_for(command: list[str]) -> int:
     """Run the connection's program on agbox's own stdin and stdout, and stop
     it when ssh hangs up."""
 
+    process: subprocess.Popen[bytes] | None = None
+    ended: list[int] = []
+
     def ending(number: int, frame: object) -> None:
-        raise SystemExit(128 + number)
+        ended.append(number)
+        # While the program is being started, nothing could stop it yet.
+        if process is not None:
+            raise SystemExit(128 + number)
 
     for number in (signal.SIGHUP, signal.SIGTERM):
         signal.signal(number, ending)
-    process = subprocess.Popen(command)
     try:
+        process = subprocess.Popen(command)
+        if ended:
+            raise SystemExit(128 + ended[0])
         return process.wait()
     finally:
-        if process.poll() is None:
+        if process is not None and process.poll() is None:
             process.terminate()
 
 

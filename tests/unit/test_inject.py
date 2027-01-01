@@ -232,6 +232,30 @@ def test_a_secret_is_read_as_it_is_colons_and_all(root: Path) -> None:
         assert auth.injected(config, held) == PASSWORD
 
 
+def test_a_secret_with_spaces_is_read_and_a_bad_one_named(root: Path) -> None:
+    config = give(root, RULE)
+    held = cfg.Auth("staff-2fa", "s", root, reference="op://a/b/c")
+    link = f"otpauth://totp/Büro Login: me?secret={TOTP_KEY}&issuer=Büro Login"
+
+    def read(value: str, entry: cfg.Auth = held) -> str | None:
+        with mock.patch.object(onepassword.OnePassword, "read", return_value=value):
+            return auth.injected(config, entry)
+
+    assert read("made up words") == "made up words"
+    code = sandbox_inject.Totp(read(link) or "").code(59)
+    assert code == sandbox_inject.Totp(TOTP_KEY).code(59)
+    with pytest.raises(AgboxError) as refused:
+        read("mäde-up")
+    assert "`staff-2fa` (op://a/b/c)" in str(refused.value)
+    assert "de-up" not in str(refused.value)
+    token = cfg.Auth("git", "s", root, reference="op://a/b/git")
+    with pytest.raises(AgboxError, match="`git`.*without spaces"):
+        read("made up", token)
+    with mock.patch.object(auth.credentials.providers, "store") as store:
+        auth.credentials.store("x", "x-token:made up", spaces=True)
+    store().write.assert_called_once_with("x", "x-token:made up")
+
+
 def test_secrets_are_read_only_where_the_proxy_can_use_them(root: Path) -> None:
     config = give(root, RULE)
     with mock.patch.object(auth, "injected", side_effect=SECRETS.values()) as read:

@@ -13,10 +13,13 @@ command-line tools' (`security.api_tokens`), and puts it where
 from __future__ import annotations
 
 import secrets
+import string
 from collections.abc import Iterable
+from urllib.parse import quote
 
-from . import credentials, gitrepos, providers
+from . import credentials, gitrepos, providers, sandbox_inject
 from .config import INJECT_MASTER, Auth, Config
+from .errors import AgboxError
 from .providers import PasswordManager
 
 
@@ -25,13 +28,13 @@ def token(entry: Auth) -> str | None:
     from its password manager now (stopping when it can't be)."""
     if entry.reference is None:
         return credentials.load(entry.token_name)
-    secret = _read(entry.reference)
+    secret = _read(entry, entry.reference)
     if entry.user is None:
         # The field's "user:token", or a token alone.
         return secret if ":" in secret else f"{gitrepos.DEFAULT_USER}:{secret}"
     user = entry.user
     if providers.manager_of(user) is not None:
-        user = _read(user)
+        user = _read(entry, user)
     return f"{user}:{secret}"
 
 
@@ -39,7 +42,7 @@ def injected(config: Config, entry: Auth) -> str | None:
     """A secret of security.inject by itself, whatever signs it holds: one
     used elsewhere too is "user:token" there, and its token here."""
     if entry.reference is not None and config.only_injected(entry.name):
-        return _read(entry.reference)
+        return _read(entry, entry.reference, whole=True)
     secret = token(entry)
     return None if secret is None else secret.partition(":")[2]
 
@@ -51,10 +54,19 @@ def new_master(entry: Auth) -> str:
     return secret
 
 
-def _read(reference: str) -> str:
+def _read(entry: Auth, reference: str, whole: bool = False) -> str:
+    """`whole`: a secret as it is (a password, a 2FA link), spaces and all."""
     manager = providers.manager_of(reference)
     assert manager is not None  # config checked it
-    return credentials.checked(manager.read(reference))
+    secret = manager.read(reference)
+    if whole and sandbox_inject.is_totp(secret):
+        # Its account's name, which no code needs, may hold any letter.
+        secret = quote(secret, safe=string.punctuation + " ")
+    try:
+        return credentials.checked(secret, spaces=whole)
+    except AgboxError as error:
+        # Which one, never what it holds.
+        raise AgboxError(f"auth: `{entry.name}` ({reference}): {error}") from None
 
 
 def read_ahead(entries: Iterable[Auth]) -> None:

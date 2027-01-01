@@ -17,18 +17,23 @@ from . import providers
 from .errors import AgboxError
 
 
-def checked(token: str) -> str:
-    """The token as stored: one line of printable text, no spaces."""
+def checked(token: str, spaces: bool = False) -> str:
+    """The token as stored: one line of printable text, without spaces unless
+    `spaces` (a password may hold some)."""
     token = token.strip()
     if not token:
         raise AgboxError("no token given")
-    if any(c.isspace() or not c.isprintable() or not c.isascii() for c in token):
-        raise AgboxError("a token is one line of letters, digits and signs")
+    plain = token.replace(" ", "") if spaces else token
+    if any(c.isspace() or not c.isprintable() or not c.isascii() for c in plain):
+        raise AgboxError(
+            "it must be one line of letters without accents, digits and signs"
+            + ("" if spaces else ", without spaces")
+        )
     return token
 
 
-def store(name: str, token: str) -> None:
-    providers.store().write(name, checked(token))
+def store(name: str, token: str, spaces: bool = False) -> None:
+    providers.store().write(name, checked(token, spaces))
 
 
 def load(name: str) -> str | None:
