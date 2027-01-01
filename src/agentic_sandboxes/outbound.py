@@ -194,6 +194,24 @@ def reaches(config: Config, host: str) -> bool:
     return not any(map(covers, denied)) and any(map(covers, allowed))
 
 
+def limit_warnings(config: Config) -> list[str]:
+    """Listed domains above a host of security.limits: the site's other names
+    there are reached with any method."""
+    allowed, _ = effective(config)
+    domains = {entry.partition(":")[0] for entry in allowed} - set(config.limited)
+    found: dict[str, list[str]] = {}
+    for host in config.limited:
+        for domain in domains:
+            if host.endswith("." + domain):
+                found.setdefault(domain, []).append(host)
+    return [
+        f"security.limits holds {', '.join(hosts)} alone: {domain} is on the "
+        "outbound list, and its other subdomains are reached with any method; "
+        "limit those the site uses too, or allow only the names you need"
+        for domain, hosts in sorted(found.items())
+    ]
+
+
 def publish(config: Config) -> Path:
     """Write the effective list where the sandbox reads it; returns the folder."""
     allowed, denied = effective(config)

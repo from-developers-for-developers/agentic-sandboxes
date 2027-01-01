@@ -140,7 +140,7 @@ Run `agbox init` again where there are settings. It asks whether to change
 some, start over or keep them. To change some, it shows what is set now and
 you tick what to change; each of those questions proposes what is set, and
 everything else stays as it is, including what no question covers
-(`sandbox.install`, `setup`, `host_values`, `replace`, `api_tokens`, `inject`, `mcp_log`, `agent.settings`, `agent.mcp`
+(`sandbox.install`, `setup`, `host_values`, `replace`, `api_tokens`, `inject`, `limits`, `mcp_log`, `agent.settings`, `agent.mcp`
 and `agent.env` in both files, `sandbox.memory`, `sandbox.mounts`,
 `sandbox.shared`). It shows
 the changes to each file before writing them.
@@ -247,6 +247,7 @@ the top level is refused with what to write instead.
 | `host_ports` | `[]` | TCP ports of this machine the sandbox may reach, at `host.docker.internal` (`[5432, 6379]`): those alone; the rest of this machine and the local network stay closed. See [below](#ports-of-this-machine). |
 | `api_tokens` | `{}` | Tokens for command-line tools that call an API over HTTPS (`gh`), by host: agbox's proxy adds them, the tool never holds one. See [below](#tokens-for-command-line-tools). |
 | `inject` | `[]` | Secrets the proxy puts into the requests to addresses you name: a form's fields, headers, the query. For test logins with a password and a 2FA code. See [below](#secrets-in-requests-test-logins). |
+| `limits` | `{}` | Sites only some HTTP methods reach (`GET` and `HEAD`), by host: for smoke tests that can't change a production site. See [below](#read-only-sites-smoke-tests). |
 | `mcp_log` | `off` | `short` or `full`: log the agent's calls to remote MCP servers on this machine. See [below](#a-log-of-the-calls). |
 | `mcp_log_mask` | `[]` | More parameter names whose values a `full` log masks (`[customer_id]`), besides the built-in ones. |
 | `hidden` | `.env`, keys, `secrets/` | Patterns, like `.gitignore`'s: matching files and folders look empty. |
@@ -833,6 +834,57 @@ on a real site for real: give it few rights and a password of its own.
 - A secret is one line of letters, digits and signs, without spaces.
 - WebSockets don't work on these hosts, and a login page that encrypts the
   password in the browser sends no placeholder to swap.
+
+### Read-only sites: smoke tests
+
+`security.limits` names sites that only some HTTP methods reach. agbox's proxy
+refuses every other request with a 405 before it leaves the sandbox, whatever
+makes it: a browser, `curl`, a script. To let an agent smoke-test a
+production site, logged in, without being able to change it:
+
+```yaml
+security:
+  limits:
+    www.example.com: {methods: [GET, HEAD]}
+    login.example.com: {allow: ["POST /realms/prod/protocol/openid-connect/token"]}
+  inject:
+    - url: https://login.example.com/realms/prod/login-actions/authenticate
+      fields: {password: "{smoke-password}", otp: "{smoke-2fa}"}
+```
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `methods` | `[GET, HEAD]` | The methods that go through. `OPTIONS` always does: browsers ask with it before some requests. |
+| `allow` | | Single exceptions: a method and one exact path, without what follows `?`. |
+
+The address of a [`security.inject`](#secrets-in-requests-test-logins) rule
+with `fields` is allowed for its `methods` (`POST` without any), so a login
+needs no exception; what a site sends after it, such as the token request
+above, does. The refusal's text says that agbox refused the request and the
+site never got it. `agbox.local.yaml`'s entry for a host wins over
+`agbox.yaml`'s.
+
+**Nothing goes round it**: plain `http://` requests are held to the same
+methods, the host's other ports are refused, and so are its subdomains without
+an entry of their own (one that `inject` or `api_tokens` names stops the start
+until it has one). A start warns when a listed domain above the host leaves
+its other subdomains unlimited.
+
+**Good to know**:
+
+- Pages send `POST`s of their own (search, analytics, GraphQL): what depends
+  on them fails, and that isn't the site's fault.
+- A `GET` can change something too, on a site that lets it (`/logout`,
+  `/delete?id=5`): use an account with few rights.
+- It keeps the site from being changed, not data from leaving: a `GET` can
+  carry some in its address.
+- Another host's requests aren't limited: give the site's API its own entry,
+  or keep it off the outbound list. A git remote's pushes with a token of
+  `git.access` go on as that setting says.
+- It needs `outbound: strict`. The proxy reads the requests to these hosts, so
+  what [a browser needs](#secrets-in-requests-test-logins) applies here too,
+  and WebSockets don't work. A host can't be in `api_tokens` too: give its
+  token in `headers` of a `security.inject` rule.
 
 ### A log of the calls
 

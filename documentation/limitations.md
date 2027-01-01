@@ -253,6 +253,12 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   next part: on a site that repeats what it is sent, and slowly, an agent
   could time its guesses. The secrets are in the
   proxy's memory, in the agent's container, under a user the agent can't read.
+- **A read-only site is as read-only as its `GET`s.** `security.limits` has
+  the proxy refuse other methods, but for the exceptions you name, which take
+  any body; a site that changes something on a `GET` still does, data can
+  leave in an address, and a server that answers for the site under another
+  allowed name is reached through that name unlimited. Pushes to a remote
+  `git.access` gives a token go on as that setting says.
 - **Git reaches remotes over HTTPS only.** Every SSH remote is
   rewritten to HTTPS, so a host that serves a repository over SSH alone
   (a server of your own without HTTPS) can't be fetched from or pushed to in

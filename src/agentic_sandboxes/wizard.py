@@ -1073,6 +1073,7 @@ def current(config: Config) -> Answers:
             "host_ports": list(config.host_ports),
             "api_tokens": config.api_tokens,
             "inject": config.inject,
+            "limits": config.limits,
             "mcp_log": config.mcp_log,
             "mcp_log_mask": list(config.mcp_log_mask),
             "replace": dict(config.replace),

@@ -53,7 +53,8 @@ each request goes on over HTTPS of the proxy's own with that host's token (see
 ToolHandler), so that a tool such as gh needs none. Those to the hosts of
 security.inject (AGBOX_INJECT_HOSTS) end here likewise: a secret goes into the
 headers, form or JSON fields and query parameters its rules name, where the
-client sent its placeholder (see InjectHandler and sandbox_inject.py).
+client sent its placeholder (see InjectHandler and sandbox_inject.py). So do
+those to the hosts of security.limits, which only the methods it gives reach.
 
 In a strict sandbox it logs every connection it makes, on all of its ports:
 where to and how many bytes each way, never what they were (see Egress).
@@ -534,8 +535,29 @@ class Handler(socketserver.BaseRequestHandler):
                     f"list. On your machine: agbox allow {host}:{port}",
                 )
             return
+        name = host.lower().rstrip(".")
+        limit = limit_over(name)
+        if limit is not None:
+            status, problem = 403, ""
+            limited = InjectHandler.sites.get(name)
+            if limited is None or limited.limit is None:
+                problem = f"{name} is below a limited host, without a limit of its own"
+            elif tunnel and port != HTTPS_PORT:
+                problem = f"only port {HTTPS_PORT} of {name}, which is limited"
+            elif not tunnel:
+                # A lenient server could read a second request, or another
+                # method, out of a head or length that isn't plain HTTP/1.x.
+                problem = _malformed_head(lines)
+                if not re.fullmatch("[0-9]{1,18}", fields.get("content-length", "0")):
+                    problem = "bad Content-Length"
+                status = 400
+                if not problem and not limit.passes(method, path.partition("?")[0]):
+                    status, problem = 405, limit_refusal(limit, name, method)
+            if problem:
+                self.log_blocked(f"{name}:{port} ({method}, security.limits)")
+                self.reply(status, "security.limits: " + problem)
+                return
         if tunnel and port == HTTPS_PORT:
-            name = host.lower().rstrip(".")
             tool = ToolHandler.tools.get(name)
             if tool is not None:
                 self.with_token(name, ToolHandler, rest, tool)
@@ -568,9 +590,8 @@ class Handler(socketserver.BaseRequestHandler):
                 if rest:
                     upstream.sendall(rest)
             else:
-                headers = [
-                    h for h in lines[1:] if not h.lower().startswith(HOP_HEADERS)
-                ]
+                dropped = HOP_HEADERS if limit is None else HOP_HEADERS + STEERING
+                headers = [h for h in lines[1:] if not h.lower().startswith(dropped)]
                 if "host" not in _fields(lines[1:]):
                     name = f"[{host}]" if ":" in host else host
                     headers.append(
@@ -1589,12 +1610,37 @@ class ToolHandler(TokenHandler):
         )
 
 
+def limit_over(host: str) -> inject.Limit | None:
+    """security.limits' entry for a host; for one without, the nearest limited
+    host's above it, whatever other setting names the host."""
+    while host:
+        site = InjectHandler.sites.get(host)
+        if site is not None and site.limit is not None:
+            return site.limit
+        host = host.partition(".")[2]
+    return None
+
+
+def limit_refusal(limit: inject.Limit, host: str, method: str) -> str:
+    """Said so that a test doesn't take it for the site's own fault."""
+    return (
+        f"agbox refused this {method}, and {host} never got it: only "
+        f"{', '.join(limit.methods)} go there"
+    )
+
+
 class Site:
-    """A host of security.inject: its rules, and every secret they use."""
+    """A host of security.inject or security.limits: its rules, every secret
+    they use, and its limit."""
 
     def __init__(
-        self, host: str, rules: Iterable[inject.Rule], secrets: Iterable[inject.Secret]
+        self,
+        host: str,
+        rules: Iterable[inject.Rule],
+        secrets: Iterable[inject.Secret],
+        limit: inject.Limit | None = None,
     ) -> None:
+        self.limit = limit
         self.host = host
         self.rules = tuple(rules)
         self.secrets = tuple(secrets)
@@ -1605,9 +1651,10 @@ class InjectHandler(TokenHandler):
     and below their addresses, as a tool's token is; its fields and query
     parameters are swapped at exactly their address, only where the client
     sent the placeholder. Any other request goes on as it is, its cookies
-    too (a login is a session), and every answer of the host is masked."""
+    too (a login is a session), and every answer of a host with a secret is
+    masked. With security.limits, only what its limit passes gets there."""
 
-    port_name = "agbox's proxy with security.inject"
+    port_name = "agbox's proxy with security.inject or security.limits"
     via = "inject"
     # OPTIONS: what a browser asks before some requests; never with a header.
     methods = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
@@ -1619,9 +1666,19 @@ class InjectHandler(TokenHandler):
         if not path.startswith("/") or {".", ".."} & set(parts):
             self.reply(403, "no other address, dot segments or escapes of them here")
             return None
-        self.masker = inject.Masker(site.secrets)
-        # A part of an answer could begin or end within a secret.
-        self.removed = ("range:", "if-range:")
+        if site.limit is not None:
+            if not site.limit.passes(method, path):
+                self.log_blocked(f"{site.host} ({method}, security.limits)")
+                self.reply(
+                    405,
+                    "security.limits: " + limit_refusal(site.limit, site.host, method),
+                )
+                return None
+            self.removed += STEERING
+        if site.secrets:
+            self.masker = inject.Masker(site.secrets)
+            # A part of an answer could begin or end within a secret.
+            self.removed += ("range:", "if-range:")
         lines = []
         for rule in site.rules:
             if method == "OPTIONS" or not rule.headers or not rule.is_over(path):
@@ -2121,6 +2178,12 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
             name: inject.Secret(given["placeholder"], given["value"], given["totp"])
             for name, given in setup["secrets"].items()
         }
+        limits = {
+            host: inject.Limit(
+                given["methods"], [(method, path) for method, path in given["allowed"]]
+            )
+            for host, given in setup["limits"].items()
+        }
         found = {}
         for host in hosts:
             rules = [rule for rule in setup["rules"] if rule["host"] == host]
@@ -2133,7 +2196,9 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
                     *(name for _, name in rule["headers"].values()),
                 ]
             }
-            if not used or not all(secrets[name].text for name in used):
+            if not (used or host in limits) or not all(
+                secrets[name].text for name in used
+            ):
                 raise ValueError(host)
             found[host] = Site(
                 host,
@@ -2151,10 +2216,16 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
                     for rule in rules
                 ],
                 [secrets[name] for name in sorted(used)],
+                limits.get(host),
             )
+        if not set(limits) <= set(found):
+            raise ValueError("a limit for no host")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         # Not the error itself: it could hold a secret.
-        sys.exit("agbox: the secrets of security.inject are missing or unreadable")
+        sys.exit(
+            "agbox: the setup of security.inject and security.limits is missing or "
+            "unreadable"
+        )
     return found
 
 

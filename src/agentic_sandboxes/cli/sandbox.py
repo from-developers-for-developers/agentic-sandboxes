@@ -283,6 +283,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
             ),
             *docker.desktop_warnings(),
             *mcplog.warnings(config, agent.name),
+            *outbound.limit_warnings(config),
         ]
     for warning in warnings:
         print(f"agbox: warning: {approval.shown(warning)}", file=sys.stderr)
@@ -433,6 +434,11 @@ def _inject_secrets(config: cfg.Config) -> dict[str, str]:
         raise AgboxError(
             "security.inject needs `outbound: strict`: with `open`, programs "
             "connect past the proxy that puts the secrets in"
+        )
+    if config.limited and config.outbound != "strict":
+        raise AgboxError(
+            "security.limits needs `outbound: strict`: with `open`, programs "
+            "connect past the proxy that holds them to it"
         )
     for host in config.inject_hosts:
         if not outbound.reaches(config, host):

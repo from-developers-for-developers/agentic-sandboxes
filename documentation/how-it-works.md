@@ -142,7 +142,7 @@ firewall lets nothing else out, so a tool that ignores the proxy fails rather
 than slips past it. The proxy logs where each of its connections went and how
 many bytes passed, on your machine, out of the agent's reach
 (`agbox egress-log`). HTTPS is not decrypted, but for the hosts of
-`security.api_tokens` and `security.inject`, and Codex's API: the proxy sees which domain a
+`security.api_tokens`, `security.inject` and `security.limits`, and Codex's API: the proxy sees which domain a
 connection is for, not what is sent, and checks that the TLS handshake asks
 for that same domain, so a connection to an allowed server can't be turned to
 another site it hosts. git over SSH doesn't leave the sandbox: every SSH
@@ -160,6 +160,10 @@ the proxy's user can read it, and, but for a tool's, added by the proxy to
 plain-HTTP calls made to its own ports, for the hosts, paths and methods the settings give it.
 A remote MCP server's calls come to port 3131 as `/HOST/PATH`, the URL agbox
 writes into the agent's MCP servers; any other host or method is refused.
+
+To a host of `security.limits` the proxy passes only the HTTP methods given
+(`GET`, `HEAD`), which it can tell as it opens that host's connections.
+
 A secret of `security.inject` (a test login's password, a 2FA code) goes into
 the one field, parameter or header its rule names, where the script sent its
 placeholder; the proxy stars it out of the site's answers.
