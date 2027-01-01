@@ -146,7 +146,8 @@ setting does:
   tool such as `gh`, by host; its variable holds a placeholder; and
   `security.inject`: secrets it puts into requests to an address, such as a
   test login's form, where a script sent `AGBOX_SECRET_<NAME>`'s value; a
-  browser needs `HTTPS_PROXY` as its proxy). There is
+  browser needs `HTTPS_PROXY` as its proxy; and `security.limits`: sites only
+  the methods it lists reach, so a 405 that names it is agbox's). There is
   no other way to change the sandbox's Docker Compose.
 
 @PROPOSAL_FORMAT@

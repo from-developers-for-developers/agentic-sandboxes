@@ -5,6 +5,7 @@ secrets where a rule says, and nowhere else."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import socket
 import ssl
@@ -132,6 +133,85 @@ def test_the_settings_are_written_back_as_they_were(root: Path) -> None:
     text = cfg.render_local(inject=rules, auth=entry)
     path = root / cfg.OVERRIDE_NAME
     assert cfg.local_used_auth(text, path, {}, None, rules) == entry
+
+
+LIMITED = "www.example.com"
+
+
+def limit(root: Path, entries: str) -> cfg.Config:
+    edit_config(root, "  limits: {}\n", f"  limits: {entries}\n")
+    return cfg.load(root)
+
+
+def test_a_limit_and_the_login_it_lets_through(root: Path) -> None:
+    give(root, RULE)
+    config = limit(
+        root,
+        f'{{{LIMITED}: {{}}, {HOST}: {{methods: [GET], allow: ["POST /token"]}}}}',
+    )
+    assert config.limited == {
+        LIMITED: cfg.Limit(("GET", "HEAD"), ()),
+        HOST: cfg.Limit(("GET",), (("POST", "/token"), ("POST", LOGIN))),
+    }
+    assert config.site_hosts == [HOST, LIMITED]
+
+
+def test_your_own_limit_wins(root: Path) -> None:
+    (root / cfg.OVERRIDE_NAME).write_text(
+        f"security:\n  limits:\n    {LIMITED}: {{methods: [GET, POST]}}\n"
+    )
+    config = limit(root, f"{{{LIMITED}: {{}}}}")
+    assert config.limited[LIMITED].methods == ("GET", "POST")
+    kept = {"limits": {LIMITED: {"methods": ["GET"]}}}
+    text = cfg.render_local(**kept)  # type: ignore[arg-type]
+    assert cfg.local_kept(text, root / cfg.OVERRIDE_NAME) == kept
+
+
+@pytest.mark.parametrize(
+    ("entries", "message"),
+    [
+        ("[a]", "must map"),
+        ("{'*.example.com': {}}", "one host"),
+        ("{a.example.com: null}", "give it"),
+        ("{a.example.com: {paths: [/x]}}", "unknown key"),
+        ("{a.example.com: {methods: []}}", "methods"),
+        ("{a.example.com: {methods: [get]}}", "methods"),
+        ("{a.example.com: {allow: ['/login']}}", "one exact path"),
+        ("{a.example.com: {allow: ['POST /a*']}}", "one exact path"),
+        ("{a.example.com: {allow: ['POST /a/../b']}}", "one exact path"),
+        ("{a.example.com: {allow: ['TRACE /a']}}", "one exact path"),
+        ("{api.anthropic.com: {}}", "agent's own"),
+    ],
+)
+def test_any_other_limit_is_refused(root: Path, entries: str, message: str) -> None:
+    with pytest.raises(cfg.ConfigError, match=message):
+        limit(root, entries)
+
+
+def test_a_named_host_below_a_limited_one_needs_its_own_limit(root: Path) -> None:
+    give(root, RULE)
+    with pytest.raises(cfg.ConfigError, match="give it an entry"):
+        limit(root, "{example.com: {}}")
+    edit_config(root, "{example.com: {}}", f"{{example.com: {{}}, {HOST}: {{}}}}")
+    assert set(cfg.load(root).limited) == {"example.com", HOST}
+
+
+def test_a_limit_needs_strict_outbound_and_says_what_it_leaves(root: Path) -> None:
+    config = limit(root, f"{{{LIMITED}: {{}}}}")
+    for listed, warned in (("example.com", True), (LIMITED, False)):
+        with mock.patch.object(outbound, "effective", return_value=({listed: ""}, {})):
+            assert bool(outbound.limit_warnings(config)) is warned
+    assert sandbox._inject_secrets(config) == {}
+    path = generate.write_all(
+        config, CLAUDE, None, [], git_identity={}, inject_secrets={}
+    )
+    service = yaml.safe_load(path.read_text())["services"]["claude"]
+    assert service["environment"]["AGBOX_INJECT_HOSTS"] == LIMITED
+    setup = json.loads(generate.inject_file(config).read_text())
+    assert setup["limits"] == {LIMITED: {"methods": ["GET", "HEAD"], "allowed": []}}
+    config.outbound = "open"
+    with pytest.raises(AgboxError, match="needs `outbound: strict`"):
+        sandbox._inject_secrets(config)
 
 
 # ---- the secrets, on this machine
@@ -519,13 +599,158 @@ def test_a_header_is_set_at_and_below_its_address(
         assert answer.startswith("HTTP/1.1 403")
 
 
+@pytest.fixture
+def limited(proxy: tuple[int, Site, Path]) -> tuple[int, Site, Path]:
+    """The proxy, its site limited to GET, its login and POST /token."""
+    site = sandbox_proxy.InjectHandler.sites[HOST]
+    site.limit = sandbox_inject.Limit(["GET"], [("POST", "/token"), ("POST", LOGIN)])
+    return proxy
+
+
+@pytest.mark.parametrize(
+    ("line", "passes"),
+    [
+        ("GET /orders?id=1", True),
+        ("OPTIONS /orders", True),
+        ("POST /token?x=1", True),
+        ("HEAD /orders", False),
+        ("POST /orders", False),
+        ("POST /token/more", False),
+        ("POST /token%2Fmore", False),
+        ("POST //token", False),
+        ("PUT /token", False),
+        ("DELETE /orders", False),
+        ("get /orders", False),
+    ],
+)
+def test_only_what_a_limit_passes_reaches_the_site(
+    limited: tuple[int, Site, Path], line: str, passes: bool
+) -> None:
+    port, site, certificates = limited
+    answer = call(
+        port,
+        certificates,
+        f"{line} HTTP/1.1\r\nX-HTTP-Method-Override: DELETE\r\n"
+        "Cookie: a=b\r\nContent-Length: 0\r\n\r\n",
+    )
+    assert bool(site.requests) is passes
+    assert answer.startswith("HTTP/1.1 200" if passes else "HTTP/1.1 405")
+    if passes:
+        assert "Override" not in site.requests[0][0]
+        assert "\r\nCookie: a=b" in site.requests[0][0]
+
+
+def test_a_limited_sites_login_works(limited: tuple[int, Site, Path]) -> None:
+    port, site, certificates = limited
+    call(port, certificates, post(LOGIN, FORM))
+    assert parse_qs(site.requests[0][1])["password"] == [PASSWORD]
+
+
+@pytest.mark.parametrize(
+    "request_line",
+    [
+        f"CONNECT {HOST}:80 HTTP/1.1",
+        f"CONNECT {HOST}:22 HTTP/1.1",
+        f"CONNECT api.{HOST}:443 HTTP/1.1",
+        f"CONNECT a.b.{HOST}.:443 HTTP/1.1",
+        f"GET http://api.{HOST}/ HTTP/1.1",
+        f"POST http://{HOST}/orders HTTP/1.1",
+        f"POST http://{HOST.upper()}./orders HTTP/1.1",
+    ],
+)
+def test_nothing_goes_round_a_limit(
+    limited: tuple[int, Site, Path], request_line: str
+) -> None:
+    status = "405" if request_line.startswith("POST") else "403"
+    port, _, _ = limited
+    with (
+        mock.patch.object(
+            sandbox_proxy.socket, "create_connection", wraps=socket.create_connection
+        ) as made,
+        socket.socket() as sock,
+    ):
+        sock.connect(("127.0.0.1", port))
+        sock.settimeout(5)
+        sock.sendall(f"{request_line}\r\n\r\n".encode())
+        answer = sock.recv(65536).decode()
+    assert answer.startswith(f"HTTP/1.1 {status}")
+    assert "security.limits: " in answer
+    made.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "request_head",
+    [
+        # A lenient server ends a line, and the request, at a lone LF.
+        f"GET http://{HOST}/ HTTP/1.1\r\nX: a\n\nPOST /orders HTTP/1.1\nHost: {HOST}",
+        f"GET http://{HOST}/ HTTP/1.1\nX-HTTP-Method: DELETE",
+        f"GET http://{HOST}/ HTTP/1.1\r\nX-HTTP-Method-Override : DELETE",
+        f"GET http://{HOST}/ HTTP/1.1\r\nContent-Length: 1_0",
+    ],
+)
+def test_no_second_request_or_method_hides_in_a_plain_one(
+    limited: tuple[int, Site, Path], request_head: str
+) -> None:
+    port, _, _ = limited
+    with (
+        mock.patch.object(
+            sandbox_proxy.socket, "create_connection", wraps=socket.create_connection
+        ) as made,
+        socket.socket() as sock,
+    ):
+        sock.connect(("127.0.0.1", port))
+        sock.settimeout(5)
+        sock.sendall(f"{request_head}\r\n\r\n".encode())
+        answer = sock.recv(65536).decode()
+    assert answer.startswith("HTTP/1.1 400")
+    made.assert_not_called()
+
+
+def test_a_host_another_setting_names_is_under_the_limit_above_it() -> None:
+    limit = sandbox_inject.Limit(["GET"], [])
+    top = sandbox_proxy.Site("example.com", [], [], limit)
+    login = sandbox_proxy.Site("login.example.com", [], [])
+    own = sandbox_proxy.Site(
+        "api.example.com", [], [], sandbox_inject.Limit(["POST"], [])
+    )
+    sites = {site.host: site for site in (top, login, own)}
+    tools = {"tool.example.com": mock.Mock()}
+    with (
+        mock.patch.object(sandbox_proxy.InjectHandler, "sites", sites),
+        mock.patch.object(sandbox_proxy.ToolHandler, "tools", tools),
+    ):
+        for host in ("example.com", login.host, "tool.example.com"):
+            assert sandbox_proxy.limit_over(host) is limit
+        assert sandbox_proxy.limit_over("a.tool.example.com") is limit
+        assert sandbox_proxy.limit_over(own.host) is own.limit
+        assert sandbox_proxy.limit_over("example.org") is None
+
+
+def test_without_a_secret_answers_pass_as_they_are(
+    limited: tuple[int, Site, Path],
+) -> None:
+    port, site, certificates = limited
+    rules = sandbox_proxy.InjectHandler.sites[HOST]
+    rules.rules, rules.secrets = (), ()
+    call(
+        port,
+        certificates,
+        "GET / HTTP/1.1\r\nAccept-Encoding: br\r\nRange: bytes=0-1\r\n\r\n",
+    )
+    assert re.search(
+        "Accept-Encoding: br\r\n.*Range: bytes=0-1", site.requests[0][0], re.S
+    )
+
+
 def test_missing_secrets_stop_the_proxy_without_showing_any(tmp_path: Path) -> None:
     setup = tmp_path / "inject.json"
     with mock.patch.object(sandbox_proxy, "INJECT_SETUP", str(setup)):
         with pytest.raises(SystemExit):
             sandbox_proxy.inject_sites([HOST])
         secret = {"placeholder": "x", "value": "not-base32-made-up", "totp": True}
-        setup.write_text(json.dumps({"secrets": {"a": secret}, "rules": []}))
+        setup.write_text(
+            json.dumps({"secrets": {"a": secret}, "rules": [], "limits": {}})
+        )
         with pytest.raises(SystemExit) as stopped:
             sandbox_proxy.inject_sites([HOST])
     assert "made-up" not in str(stopped.value)

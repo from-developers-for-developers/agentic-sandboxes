@@ -91,6 +91,25 @@ class Secret:
         return self.text if self.totp is None else self.totp.code()
 
 
+class Limit:
+    """security.limits for one host: the methods that reach it, and single
+    exceptions, each a method at exactly one path."""
+
+    def __init__(
+        self, methods: Iterable[str], allowed: Iterable[tuple[str, str]]
+    ) -> None:
+        self.methods = tuple(methods)
+        self.allowed = tuple((method, unquote(path)) for method, path in allowed)
+
+    def passes(self, method: str, path: str) -> bool:
+        # OPTIONS: what a browser asks before some requests; it changes nothing.
+        return (
+            method == "OPTIONS"
+            or method in self.methods
+            or (method, unquote(path)) in self.allowed
+        )
+
+
 class Rule:
     """One address of security.inject and what goes into its requests."""
 

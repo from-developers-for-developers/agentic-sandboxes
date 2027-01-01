@@ -344,7 +344,7 @@ def write_all(
             private.write(api_token_folder(config) / str(number), secret + "\n")
     if tool_tokens is not None and config.tools:
         private.write(tools_file(config), tools_setup(config, tool_tokens))
-    if inject_secrets is not None and config.injected:
+    if inject_secrets is not None and config.site_hosts:
         private.write(inject_file(config), inject_setup(config, inject_secrets))
     if config.setup:
         _write(projectsetup.file(config), projectsetup.text(config, setup_image, busy))
@@ -429,11 +429,11 @@ def dockerfile(
         "/usr/local/bin/agbox-project-setup "
         "&& chmod 644 /usr/local/bin/agbox_mcplog.py /usr/local/bin/agbox_inject.py",
     ]
-    if config.injected:
+    if config.site_hosts:
         # certutil: browsers trust a certificate from a store of their own.
         lines += [
             "",
-            "# security.inject: for browsers to trust the proxy's certificate",
+            "# security.inject, limits: for browsers to trust the proxy's certificate",
             "RUN if command -v apt-get >/dev/null 2>&1; then apt-get update "
             "&& apt-get install -y --no-install-recommends libnss3-tools "
             "&& rm -rf /var/lib/apt/lists/*; else apk add --no-cache nss-tools; fi",
@@ -637,6 +637,7 @@ def inject_setup(config: Config, secrets: dict[str, str]) -> str:
                 for name, secret in secrets.items()
             },
             "rules": [asdict(rule) for rule in config.injected],
+            "limits": {host: asdict(limit) for host, limit in config.limited.items()},
         }
     )
 
@@ -1036,9 +1037,9 @@ def compose_yaml(
                 "read_only": True,
             }
         )
-    if config.injected:
+    if config.site_hosts:
         # As for config.tools; the sandbox holds placeholders here too.
-        environment["AGBOX_INJECT_HOSTS"] = " ".join(config.inject_hosts)
+        environment["AGBOX_INJECT_HOSTS"] = " ".join(config.site_hosts)
         environment.update(config.tool_environment)
         environment.update(placeholders or {})
         volumes.append(

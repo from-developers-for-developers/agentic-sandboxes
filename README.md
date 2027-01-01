@@ -184,6 +184,8 @@ security:
   inject:                     # secrets for a test login; the script holds placeholders
     - url: https://login.example.com/session
       fields: {password: "{staff-password}"}
+  limits:                     # sites only these methods reach: read-only smoke tests
+    www.example.com: {methods: [GET, HEAD]}
 ```
 
 Every setting is in [configuration.md](https://github.com/from-developers-for-developers/agentic-sandboxes/blob/main/documentation/configuration.md); git

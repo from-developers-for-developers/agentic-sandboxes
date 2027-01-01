@@ -65,6 +65,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "host_ports",
         "api_tokens",
         "inject",
+        "limits",
         "mcp_log",
         "mcp_log_mask",
         "hidden",
@@ -99,6 +100,7 @@ OWN = (
     *MACHINE,
     "security.api_tokens",
     "security.inject",
+    "security.limits",
     "auth",
     "git",
 )
@@ -202,6 +204,11 @@ TOOL_HEADERS_REFUSED = (
 INJECT_KEYS = ("url", "headers", "fields", "query", "methods")
 INJECT_VALUE = re.compile(r"\{([A-Za-z0-9_-]+)\}")
 INJECT_HEADER = re.compile(r"([ -z|~]*)\{([A-Za-z0-9_-]+)\}")
+# security.limits: what an entry holds, the methods without `methods`, and an
+# exception ("POST /login").
+LIMIT_KEYS = ("methods", "allow")
+LIMIT_METHODS = ("GET", "HEAD")
+LIMIT_ALLOWED = re.compile(r"([A-Z]+) (/[!-~]*)")
 # The sandbox's variable with a secret's placeholder; a prefix of its own, so
 # that no `auth` name makes one of agbox's variables.
 INJECT_VARIABLE = "AGBOX_SECRET_"
@@ -413,6 +420,17 @@ security:
   #       fields: {{password: "{{staff-password}}", otp: "{{staff-2fa}}"}}
   inject:{inject}
 
+  # Sites only some HTTP methods reach, by host name: for a smoke test of a
+  # production site, say, which then can't change it. agbox's proxy refuses
+  # every other request. Needs `outbound: strict`. For each host:
+  #   methods: [GET, HEAD]  (the default).
+  #   allow: ["POST /token"]  single exceptions, at exactly that path; those of
+  #          `inject` rules with `fields` (a login) need none.
+  # Its subdomains are refused unless they have an entry too. E.g.:
+  #   limits:
+  #     www.example.com: {{methods: [GET, HEAD]}}
+  limits:{limits}
+
   # Log the agent's calls to the remote MCP servers of `agent.mcp` (`type:
   # http`), on this machine, where the agent can't read or change the log;
   # `agbox mcp-log` shows it, and a start says which servers it can't cover:
@@ -543,6 +561,8 @@ security:
   #     - url: https://login.example.com/session
   #       fields: {{password: "{{staff-password}}"}}
   inject:{inject}
+  # Your own security.limits: a host here wins over the same one in agbox.yaml.
+  limits:{limits}
 """
 
 LOCAL_ONLY_HEADER = """\
@@ -653,6 +673,15 @@ class InjectRule:
         return [*headers, *self.fields.values(), *self.query.values()]
 
 
+@dataclass(frozen=True)
+class Limit:
+    """A host of security.limits: the methods that reach it, and the
+    exceptions, each a method and the one path it is for."""
+
+    methods: tuple[str, ...] = LIMIT_METHODS
+    allowed: tuple[tuple[str, str], ...] = ()
+
+
 def inject_variable(name: str) -> str:
     return INJECT_VARIABLE + name.replace("-", "_").upper()
 
@@ -696,6 +725,11 @@ class Config:
     inject: list[Any] = field(default_factory=list)
     local_inject: list[Any] = field(default_factory=list)
     injected: tuple[InjectRule, ...] = ()
+    # security.limits: agbox.yaml's and agbox.local.yaml's as written, and by
+    # host what the two and security.inject's logins come to.
+    limits: dict[str, Any] = field(default_factory=dict)
+    local_limits: dict[str, Any] = field(default_factory=dict)
+    limited: dict[str, Limit] = field(default_factory=dict)
     hidden: list[str] = field(default_factory=list)
     replace: dict[str, str] = field(default_factory=dict)
     host_values: dict[str, str] = field(default_factory=dict)
@@ -817,7 +851,7 @@ class Config:
         """What programs need for security.api_tokens and security.inject: the
         placeholders, and the certificates to trust. A 2FA secret told only by
         its value is known at the start (generate.inject_environment)."""
-        if not self.tools and not self.injected:
+        if not self.tools and not self.site_hosts:
             return {}
         names = [name for tool in self.tools.values() for name in tool.env]
         return {
@@ -839,6 +873,12 @@ class Config:
     @property
     def inject_hosts(self) -> list[str]:
         return list(dict.fromkeys(rule.host for rule in self.injected))
+
+    @property
+    def site_hosts(self) -> list[str]:
+        """The hosts whose HTTPS connections the proxy opens for
+        security.inject and security.limits."""
+        return list(dict.fromkeys([*self.inject_hosts, *self.limited]))
 
     def only_injected(self, name: str) -> bool:
         """Whether `auth: NAME` is security.inject's alone: then it is a
@@ -1432,6 +1472,8 @@ def load(
     local_api_tokens = _api_tokens(local, local_path, local=True)
     inject = _inject(data, path)
     local_inject = _inject(local, local_path)
+    injected = _injected(((inject, path), (local_inject, local_path)), auth)
+    limits, local_limits = _limits(data, path), _limits(local, local_path)
     identity = {
         **_git_identity(git, path),
         **_git_identity(local_git, local_path),
@@ -1468,7 +1510,10 @@ def load(
         tools=_tools(((api_tokens, path), (local_api_tokens, local_path)), auth),
         inject=inject,
         local_inject=local_inject,
-        injected=_injected(((inject, path), (local_inject, local_path)), auth),
+        injected=injected,
+        limits=limits,
+        local_limits=local_limits,
+        limited=_limited({**limits, **local_limits}, injected),
         hidden=hidden,
         replace=_str_map(data, "security.replace", path),
         host_values=_host_values(data, path),
@@ -1493,7 +1538,7 @@ def load(
     )
     if config.environment:
         _env_agents(config, path)
-    if config.tools or config.injected:
+    if config.tools or config.site_hosts:
         _tool_conflicts(config, path)
     if not config.cloned:
         _folder_of_repositories(config, path)
@@ -1753,6 +1798,7 @@ def render(
     mcp_log_mask: list[str] | None = None,
     api_tokens: dict[str, Any] | None = None,
     inject: list[Any] | None = None,
+    limits: dict[str, Any] | None = None,
     self_analysis: bool = True,
     upgrade: bool = True,
     copy: list[str] | None = None,
@@ -1786,6 +1832,7 @@ def render(
             host_ports="[" + ", ".join(str(p) for p in host_ports or []) + "]",
             api_tokens=_block(api_tokens or {}, 4, "{}"),
             inject=_block(inject or [], 4, "[]"),
+            limits=_block(limits or {}, 4, "{}"),
             mcp_log=mcp_log,
             mcp_log_mask="[" + ", ".join(scalar(n) for n in mcp_log_mask or []) + "]",
             replace=_block(replace or {}, 4, "{}"),
@@ -1808,6 +1855,7 @@ def render_local(
     shared: str | None = None,
     api_tokens: dict[str, Any] | None = None,
     inject: list[Any] | None = None,
+    limits: dict[str, Any] | None = None,
     own: bool = True,
 ) -> str:
     """agbox.local.yaml with your own settings, this machine's and the
@@ -1828,6 +1876,7 @@ def render_local(
     security = LOCAL_SECURITY.format(
         api_tokens=_block(api_tokens or {}, 4, "{}"),
         inject=_block(inject or [], 4, "[]"),
+        limits=_block(limits or {}, 4, "{}"),
     )
     if not own:
         return f"{LOCAL_ONLY_HEADER}\nagent:\n{mcp}{variables}{machine}{security}"
@@ -2839,6 +2888,71 @@ def _injected(
     return tuple(rules)
 
 
+def _limits(data: dict[str, Any], path: Path) -> dict[str, Any]:
+    """security.limits as written, each entry checked."""
+    value = data.get("security.limits")
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ConfigError(
+            f"{path}: `security.limits` must map host names to entries, e.g. "
+            "{www.example.com: {methods: [GET, HEAD]}}"
+        )
+    for host, entry in value.items():
+        where = f"{path}: security.limits: `{host}`"
+        _tool_host(host, where)
+        _limit(entry, where)
+    return value
+
+
+def _limit(entry: Any, where: str) -> Limit:
+    """One entry of security.limits."""
+    if not isinstance(entry, dict):
+        raise ConfigError(f"{where}: give it `methods: [GET, HEAD]`")
+    unknown = [str(key) for key in entry if key not in LIMIT_KEYS]
+    if unknown:
+        raise ConfigError(
+            f"{where}: unknown key(s) {', '.join(unknown)}; it takes "
+            f"{', '.join(LIMIT_KEYS)}"
+        )
+    methods = _tool_list(entry, "methods", where, LIMIT_METHODS)
+    if not methods or not set(methods) <= set(TOOL_METHODS):
+        raise ConfigError(f"{where}: methods: of {', '.join(TOOL_METHODS)}")
+    allowed = []
+    for text in _tool_list(entry, "allow", where, ()):
+        found = LIMIT_ALLOWED.fullmatch(text)
+        if (
+            found is None
+            or found[1] not in TOOL_METHODS
+            or re.search(r"[?#\\*]", found[2])
+            or {".", ".."} & set(unquote(found[2]).split("/"))
+        ):
+            raise ConfigError(
+                f"{where}: allow: {text!r} is not a method and one exact path, "
+                'without what follows `?` ("POST /login")'
+            )
+        allowed.append((found[1], found[2]))
+    return Limit(methods, tuple(allowed))
+
+
+def _limited(limits: dict[str, Any], rules: tuple[InjectRule, ...]) -> dict[str, Limit]:
+    """What security.limits comes to: with the addresses security.inject fills
+    fields at (a login sends a POST), which were named for it already."""
+    found = {}
+    for host, entry in limits.items():
+        limit = _limit(entry, f"security.limits: `{host}`")
+        logins = [
+            (method, rule.path)
+            for rule in rules
+            if rule.host == host and rule.fields
+            for method in rule.methods or ("POST",)
+        ]
+        found[host] = Limit(
+            limit.methods, tuple(dict.fromkeys([*limit.allowed, *logins]))
+        )
+    return found
+
+
 def _same_places(one: InjectRule, other: InjectRule) -> list[str]:
     """What both rules would fill in one request."""
     if one.host != other.host:
@@ -2866,6 +2980,11 @@ def inject_auth_names(*entries: list[Any] | None) -> set[str]:
     }
 
 
+def used_by(config: Config, host: str) -> str:
+    """The setting that has the proxy open a host of config.site_hosts."""
+    return "security.inject" if host in config.inject_hosts else "security.limits"
+
+
 def _tool_conflicts(config: Config, path: Path) -> None:
     """What can't go with security.api_tokens and security.inject.
 
@@ -2874,14 +2993,24 @@ def _tool_conflicts(config: Config, path: Path) -> None:
     the log. Nor the API of an agent of the folder's, which gets the agent's
     own login."""
     used = {
+        **dict.fromkeys(config.limited, "security.limits"),
         **dict.fromkeys(config.inject_hosts, "security.inject"),
         **dict.fromkeys(config.tools, "security.api_tokens"),
     }
-    for host in config.inject_hosts:
+    for host in config.site_hosts:
         if host in config.tools:
             raise ConfigError(
-                f"{path}: security.inject: `{host}` is in security.api_tokens too: "
-                "give its token there as `headers` of a rule here instead"
+                f"{path}: {used_by(config, host)}: `{host}` is in "
+                "security.api_tokens too: give its token as `headers` "
+                "of a security.inject rule instead"
+            )
+    for host, setting in used.items():
+        above = [name for name in config.limited if host.endswith("." + name)]
+        if above and host not in config.limited:
+            raise ConfigError(
+                f"{path}: {setting}: `{host}` is below `{above[0]}`, which "
+                "security.limits holds: give it an entry there too (and a token "
+                "of security.api_tokens as `headers` of a security.inject rule)"
             )
     for agent in config.agents:
         credential = AGENTS[agent].credential
@@ -2981,6 +3110,7 @@ def local_kept(text: str | None, path: Path) -> dict[str, Any]:
         "shared": LIVE if _live(flat, path) else None,
         "api_tokens": _api_tokens(flat, path, local=True),
         "inject": _inject(flat, path),
+        "limits": _limits(flat, path),
     }
     return {key: value for key, value in kept.items() if value}
 

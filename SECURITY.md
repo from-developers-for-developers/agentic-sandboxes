@@ -51,6 +51,9 @@ what the sandbox says it cannot. For example:
 - with `security.inject`, reading a secret, or having the proxy put it
   anywhere but where a rule names (but for what limitations.md says of a
   secret the site sends back);
+- with `security.limits`, a request with another method reaching the site
+  under a limited name, or a subdomain of it without a limit of its own (but
+  for what limitations.md says of it);
 - with `security.outbound: strict`, reading or changing the egress log from
   inside, or making a connection through the proxy that it leaves out (but
   for what limitations.md says of it);
@@ -125,7 +128,7 @@ adds it to the git requests of the repositories `git.access` gives it, and
 nothing else.
 
 **Command-line tools' tokens, when you ask for them.** For the hosts
-`security.api_tokens` lists, and no other (but `security.inject`'s and Codex's API, below), the proxy decrypts the sandbox's
+`security.api_tokens` lists, and no other (but `security.inject`'s, `security.limits`' and Codex's API, below), the proxy decrypts the sandbox's
 HTTPS requests to add your token, and sends them on over HTTPS. The
 certificate authority this takes is made in the sandbox at each start, trusted
 there alone, limited to those hosts, and its key is deleted before the agent
@@ -136,6 +139,11 @@ runs.
 your secret (a test login's password, a 2FA code) where a rule says, in place
 of the placeholder the sandbox holds. The session such a login gives is the
 agent's to use.
+
+**Read-only sites, when you ask for them.** For the hosts of
+`security.limits` the proxy decrypts the requests likewise, and refuses every
+method but those you list and the exceptions you name; no secret is needed
+for it.
 
 **The agent's token.** `agbox token set` (or `agbox token setup`) keeps the
 agent's token or API key in the macOS Keychain (elsewhere a
