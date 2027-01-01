@@ -27,7 +27,7 @@ from urllib.parse import unquote, urlsplit
 
 import yaml
 
-from . import sandbox_inject
+from . import sandbox_imap, sandbox_inject
 from .agents import AGENTS
 from .errors import ConfigError
 from .hidden import match as hidden_match
@@ -212,6 +212,10 @@ INJECT_MASTER = "master"
 # follows `~` is a regular expression).
 LIMIT_KEYS = ("methods", "paths", "allow")
 LIMIT_METHODS = ("GET", "HEAD")
+# An address of a mailbox, in security.inject and security.limits, where a
+# rule's fields are its login's, and a limit's paths are folders.
+MAIL_SCHEME = "imaps://"
+MAIL_FIELDS = ("user", "password")
 LIMIT_ALLOWED = re.compile(r"([A-Z]+) (~?/[!-~]*)")
 LIMIT_PATH = re.compile(r"~?/[!-~]*")
 # The sandbox's variable with a secret's placeholder; a prefix of its own, so
@@ -426,6 +430,10 @@ security:
   #   inject:
   #     - url: https://login.example.com/session
   #       fields: {{password: "{{staff-password}}", otp: "{{staff-2fa}}"}}
+  # A mailbox is an address too, imaps://HOST (on the outbound list with its
+  # port, HOST:993): the login's `password` and `user`, and only for reading:
+  #     - url: imaps://imap.example.com
+  #       fields: {{password: "{{test-mail}}"}}
   inject:{inject}
 
   # Sites only some HTTP methods reach, by host name: for a smoke test of a
@@ -437,6 +445,8 @@ security:
   #          `inject` rules with `fields` (a login) need none.
   # A path is exact; `*` is one part of it, `**` all below, and after `~` it
   # is a regular expression for the whole path ("~/orders/[0-9]+").
+  # For a mailbox of `inject`, `paths` are the only folders it opens, and
+  # `methods` [SEARCH, FETCH]: "imaps://imap.example.com": {{paths: [tests]}}
   # Its subdomains are refused unless they have an entry too. E.g.:
   #   limits:
   #     www.example.com: {{methods: [GET, HEAD]}}
@@ -679,6 +689,7 @@ class InjectRule:
     # passwords are made.
     fields: dict[str, tuple[str, ...]] = field(default_factory=dict)
     query: dict[str, str] = field(default_factory=dict)
+    mail: bool = False  # a mailbox's address (MAIL_SCHEME)
 
     @property
     def placed(self) -> list[str]:
@@ -709,6 +720,16 @@ class Limit:
     methods: tuple[str, ...] = LIMIT_METHODS
     allowed: tuple[tuple[str, str], ...] = ()
     paths: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Mailbox:
+    """A mailbox of security.inject: the `auth` names its login takes, by
+    field, and what security.limits leaves (no folders: every one)."""
+
+    fields: dict[str, str]
+    methods: tuple[str, ...] = sandbox_imap.READING
+    folders: tuple[str, ...] = ()
 
 
 def inject_variable(name: str) -> str:
@@ -754,6 +775,7 @@ class Config:
     inject: list[Any] = field(default_factory=list)
     local_inject: list[Any] = field(default_factory=list)
     injected: tuple[InjectRule, ...] = ()
+    mailboxes: dict[str, Mailbox] = field(default_factory=dict)  # by host
     # security.limits: agbox.yaml's and agbox.local.yaml's as written, and by
     # host what the two and security.inject's logins come to.
     limits: dict[str, Any] = field(default_factory=dict)
@@ -897,7 +919,9 @@ class Config:
     @property
     def inject_names(self) -> list[str]:
         """The `auth` names security.inject uses, each once."""
-        return list(dict.fromkeys(n for rule in self.injected for n in rule.names))
+        names = [n for rule in self.injected for n in rule.names]
+        names += [n for box in self.mailboxes.values() for n in box.fields.values()]
+        return list(dict.fromkeys(names))
 
     @property
     def placeholder_names(self) -> list[str]:
@@ -916,9 +940,9 @@ class Config:
 
     @property
     def site_hosts(self) -> list[str]:
-        """The hosts whose HTTPS connections the proxy opens for
-        security.inject and security.limits."""
-        return list(dict.fromkeys([*self.inject_hosts, *self.limited]))
+        """The hosts whose connections the proxy opens for security.inject
+        and security.limits."""
+        return list(dict.fromkeys([*self.inject_hosts, *self.limited, *self.mailboxes]))
 
     def only_injected(self, name: str) -> bool:
         """Whether `auth: NAME` is security.inject's alone: then it is a
@@ -1517,6 +1541,8 @@ def load(
         auth = {INJECT_MASTER: Auth(INJECT_MASTER, scope, where), **auth}
     injected = _injected(((inject, path), (local_inject, local_path)), auth)
     limits, local_limits = _limits(data, path), _limits(local, local_path)
+    mailboxes = _mailboxes({**limits, **local_limits}, injected, path)
+    injected = tuple(rule for rule in injected if not rule.mail)
     identity = {
         **_git_identity(git, path),
         **_git_identity(local_git, local_path),
@@ -1554,6 +1580,7 @@ def load(
         inject=inject,
         local_inject=local_inject,
         injected=injected,
+        mailboxes=mailboxes,
         limits=limits,
         local_limits=local_limits,
         limited=_limited({**limits, **local_limits}, injected),
@@ -2825,6 +2852,8 @@ def _inject_rule(entry: Any, where: str) -> InjectRule:
             f"{where}: unknown key(s) {', '.join(unknown)}; it takes "
             f"{', '.join(INJECT_KEYS)}"
         )
+    if str(entry.get("url")).startswith(MAIL_SCHEME):
+        return _mail_rule(entry, where)
     host, url_path = _inject_url(entry.get("url"), where)
     methods = _tool_list(entry, "methods", where, ())
     if ("methods" in entry and not methods) or not set(methods) <= set(TOOL_METHODS):
@@ -2867,6 +2896,36 @@ def _inject_rule(entry: Any, where: str) -> InjectRule:
             'to no site: write "{created}", or name your secret otherwise'
         )
     return rule
+
+
+def _mail_rule(entry: dict[str, Any], where: str) -> InjectRule:
+    """A rule whose address is a mailbox."""
+    host = entry["url"][len(MAIL_SCHEME) :].rstrip("/")
+    if not API_HOST.fullmatch(host) or host.rpartition(".")[2].isdigit():
+        raise ConfigError(
+            f"{where}: url: a mailbox is {MAIL_SCHEME}HOST, in lower case, without "
+            "a port or a folder (security.limits' `paths` give folders)"
+        )
+    places = _inject_places(entry, "fields", where)
+    if (
+        set(entry) != {"url", "fields"}
+        or "password" not in places
+        or not set(places) <= set(MAIL_FIELDS)
+    ):
+        raise ConfigError(
+            f"{where}: a mailbox takes `fields` alone: `password`, and `user` when "
+            "it is a secret too"
+        )
+    fields: dict[str, tuple[str, ...]] = {
+        name: (_inject_name(value, f"{where}: fields: {name}"),)
+        for name, value in places.items()
+    }
+    if {names[0] for names in fields.values()} & {
+        sandbox_inject.CREATED,
+        INJECT_MASTER,
+    }:
+        raise ConfigError(f"{where}: a mailbox logs in with a stored secret")
+    return InjectRule(host, "", fields=fields, mail=True)
 
 
 def _inject_name(value: Any, where: str) -> str:
@@ -2955,7 +3014,7 @@ def _injected(
                 if taken:
                     raise ConfigError(
                         f"{where}: {', '.join(taken)}: another rule already fills "
-                        f"it at https://{before.host}{before.path}"
+                        f"it at {before.host}{before.path}"
                     )
             rules.append(rule)
     return tuple(rules)
@@ -2973,9 +3032,50 @@ def _limits(data: dict[str, Any], path: Path) -> dict[str, Any]:
         )
     for host, entry in value.items():
         where = f"{path}: security.limits: `{host}`"
+        if str(host).startswith(MAIL_SCHEME):
+            _mail_limit(entry, where)
+            continue
         _tool_host(host, where)
         _limit(entry, where)
     return value
+
+
+def _mail_limit(entry: Any, where: str) -> Limit:
+    """One of a mailbox: its `paths` are folders, by their exact names."""
+    if not isinstance(entry, dict) or not set(entry) <= {"methods", "paths"}:
+        raise ConfigError(f"{where}: a mailbox takes `methods` and `paths` (folders)")
+    methods = _tool_list(entry, "methods", where, sandbox_imap.READING)
+    if not methods or not set(methods) <= set(sandbox_imap.READING):
+        raise ConfigError(
+            f"{where}: methods: of {', '.join(sandbox_imap.READING)}: a mailbox is "
+            "opened for reading alone"
+        )
+    paths = _tool_list(entry, "paths", where, ())
+    if "paths" in entry and not paths:
+        raise ConfigError(f"{where}: paths: at least one folder, or leave it out")
+    if any(re.search(r"[*%~]|^$", name) or not name.isprintable() for name in paths):
+        raise ConfigError(f"{where}: paths: folders by their exact names")
+    return Limit(methods, paths=paths)
+
+
+def _mailboxes(
+    limits: dict[str, Any], rules: tuple[InjectRule, ...], path: Path
+) -> dict[str, Mailbox]:
+    """The mailboxes of security.inject, each with its limit."""
+    found = {}
+    for rule in rules:
+        if rule.mail:
+            where = f"security.limits: `{MAIL_SCHEME}{rule.host}`"
+            limit = _mail_limit(limits.get(MAIL_SCHEME + rule.host, {}), where)
+            fields = {field: names[0] for field, names in rule.fields.items()}
+            found[rule.host] = Mailbox(fields, limit.methods, limit.paths)
+    for host in limits:
+        if host.startswith(MAIL_SCHEME) and host[len(MAIL_SCHEME) :] not in found:
+            raise ConfigError(
+                f"{path}: security.limits: `{host}` has no rule in security.inject: "
+                "agbox holds a mailbox to a limit only where it logs in"
+            )
+    return found
 
 
 def _limit(entry: Any, where: str) -> Limit:
@@ -3032,6 +3132,8 @@ def _limited(limits: dict[str, Any], rules: tuple[InjectRule, ...]) -> dict[str,
     fields at (a login sends a POST), which were named for it already."""
     found = {}
     for host, entry in limits.items():
+        if host.startswith(MAIL_SCHEME):
+            continue
         limit = _limit(entry, f"security.limits: `{host}`")
         logins = [
             # `=`: that address, whatever signs it has.
@@ -3050,7 +3152,7 @@ def _limited(limits: dict[str, Any], rules: tuple[InjectRule, ...]) -> dict[str,
 
 def _same_places(one: InjectRule, other: InjectRule) -> list[str]:
     """What both rules would fill in one request."""
-    if one.host != other.host:
+    if (one.host, one.mail) != (other.host, other.mail):
         return []
     if one.methods and other.methods and not set(one.methods) & set(other.methods):
         return []
@@ -3077,7 +3179,8 @@ def inject_auth_names(*entries: list[Any] | None) -> set[str]:
 
 def used_by(config: Config, host: str) -> str:
     """The setting that has the proxy open a host of config.site_hosts."""
-    return "security.inject" if host in config.inject_hosts else "security.limits"
+    injected = host in config.inject_hosts or host in config.mailboxes
+    return "security.inject" if injected else "security.limits"
 
 
 def _tool_conflicts(config: Config, path: Path) -> None:

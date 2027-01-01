@@ -182,13 +182,14 @@ def effective(config: Config) -> tuple[dict[str, str], dict[str, str]]:
     return allowed, denied
 
 
-def reaches(config: Config, host: str) -> bool:
-    """Whether a strict sandbox's proxy connects to `host` on port 443, as
+def reaches(config: Config, host: str, port: int = 443) -> bool:
+    """Whether a strict sandbox's proxy connects to `host` on that port, as
     sandbox_proxy.Rules.address decides it: a refusal anywhere wins."""
 
     def covers(entry: str) -> bool:
-        domain, _, port = entry.partition(":")
-        return port in ("", "443") and (host == domain or host.endswith("." + domain))
+        domain, _, listed = entry.partition(":")
+        ports = ("", "443") if port == 443 else (str(port),)  # noqa: PLR2004
+        return listed in ports and (host == domain or host.endswith("." + domain))
 
     allowed, denied = effective(config)
     return not any(map(covers, denied)) and any(map(covers, allowed))

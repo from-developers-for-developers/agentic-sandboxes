@@ -723,6 +723,7 @@ def test_the_proxy_runs_as_a_script_beside_the_module(tmp_path: Path) -> None:
     (tmp_path / "agbox-proxy").write_text(generate.PROXY_PY)
     (tmp_path / "agbox_mcplog.py").write_text(generate.MCPLOG_PY)
     (tmp_path / "agbox_inject.py").write_text(generate.INJECT_PY)
+    (tmp_path / "agbox_imap.py").write_text(generate.IMAP_PY)
     result = subprocess.run(
         ["python3", str(tmp_path / "agbox-proxy")],
         capture_output=True,

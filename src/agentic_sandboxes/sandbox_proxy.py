@@ -87,9 +87,11 @@ from typing import Union
 from urllib.parse import unquote
 
 try:
+    from . import sandbox_imap as imap
     from . import sandbox_inject as inject
     from . import sandbox_mcplog as mcplog
 except ImportError:  # in the sandbox: a script, with the modules beside it
+    import agbox_imap as imap  # type: ignore[import-not-found,no-redef]
     import agbox_inject as inject  # type: ignore[import-not-found,no-redef]
     import agbox_mcplog as mcplog  # type: ignore[import-not-found,no-redef]
 
@@ -536,6 +538,9 @@ class Handler(socketserver.BaseRequestHandler):
                 )
             return
         name = host.lower().rstrip(".")
+        if tunnel and port == imap.PORT and name in MailHandler.boxes:
+            self.with_token(name, MailHandler, rest, MailHandler.boxes[name])
+            return
         limit = limit_over(name)
         if limit is not None:
             status, problem = 403, ""
@@ -634,11 +639,11 @@ class Handler(socketserver.BaseRequestHandler):
         host: str,
         handler: type[TokenHandler],
         rest: bytes,
-        tool: Tool | Site | None = None,
+        tool: Tool | Site | imap.Mailbox | None = None,
     ) -> None:
         """End the tunnel's TLS here, for its request to get the host's token
-        (`tool`: security.api_tokens' entry, or security.inject's rules for the
-        host; None: the agent's API)."""
+        (`tool`: security.api_tokens' entry, or security.inject's rules or
+        mailbox for the host; None: the agent's API)."""
         client = self.request
         with contextlib.suppress(OSError):
             client.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -1091,6 +1096,7 @@ class TokenHandler(Handler):
     strict = False
     port_name = "agbox's credential port"
     via = "agent API"  # as the egress log names the port
+    port = HTTPS_PORT  # of the hosts it sends to
     # What may go through at all; `route` may narrow it. Never TRACE, which
     # would echo the token back, nor CONNECT or OPTIONS.
     methods = ("GET", "POST")  # type: tuple[str, ...]
@@ -1271,7 +1277,7 @@ class TokenHandler(Handler):
 
     def open_upstream(self, host: str) -> socket.socket:
         """A TLS connection to `host`, its certificate checked."""
-        raw = socket.create_connection((host, 443), timeout=15)
+        raw = socket.create_connection((host, self.port), timeout=15)
         try:
             tls = ssl.create_default_context().wrap_socket(raw, server_hostname=host)
         except BaseException:
@@ -1449,7 +1455,7 @@ class OpenedTls:
         sock: socket.socket,
         context: ssl.SSLContext,
         start: bytes,
-        tool: Tool | Site | None,
+        tool: Tool | Site | imap.Mailbox | None,
     ) -> None:
         self.tool = tool
         self.sock = sock
@@ -1758,6 +1764,40 @@ class InjectHandler(TokenHandler):
         return target, body
 
 
+class MailHandler(TokenHandler):
+    """A connection to a mailbox of security.inject (imaps://): see
+    sandbox_imap.py."""
+
+    port_name = "agbox's proxy with security.inject"
+    via = "inject"
+    port = imap.PORT
+    boxes = {}  # type: dict[str, imap.Mailbox]
+
+    def handle(self) -> None:
+        box = self.request.tool
+        try:
+            made = self.open_upstream(box.host)
+        except (OSError, ssl.SSLError) as error:
+            with contextlib.suppress(OSError):
+                text = f"* BYE agbox could not connect to {box.host} ({error})"
+                self.request.sendall(
+                    " ".join(text.split()).encode("ascii", "replace") + b"\r\n"
+                )
+            return
+        server = self.counted(made, box.host, self.port, self.via)
+        try:
+            imap.Session(
+                self.request,
+                server,
+                box,
+                lambda what: self.log_blocked(f"{box.host}:{self.port} ({what})"),
+            ).run()
+        except OSError:
+            pass  # either side is gone, or doesn't speak IMAP
+        finally:
+            server.close()
+
+
 class Login:
     """The agent's login as agbox on the user's machine last gave it: the
     token, then header lines that go with it (the account it is for). Read
@@ -2037,6 +2077,7 @@ def serve() -> None:
     injected = os.environ.get("AGBOX_INJECT_HOSTS", "").split()
     if injected:
         InjectHandler.sites = inject_sites(injected)
+        MailHandler.boxes = mailboxes()
         InjectHandler.rules = Handler.rules
         InjectHandler.strict = os.environ.get("AGBOX_OUTBOUND") == "strict"
     if opened or hosts or injected:
@@ -2207,6 +2248,8 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
         found = {}
         for host in hosts:
             rules = [rule for rule in setup["rules"] if rule["host"] == host]
+            if host in setup["mailboxes"] and not rules and host not in limits:
+                continue
             used = {
                 name
                 for rule in rules
@@ -2261,6 +2304,26 @@ def inject_sites(hosts: Iterable[str]) -> dict[str, Site]:
             "agbox: the setup of security.inject and security.limits is missing or "
             "unreadable"
         )
+    return found
+
+
+def mailboxes() -> dict[str, imap.Mailbox]:
+    """INJECT_SETUP's mailboxes; anything missing stops the proxy."""
+    try:
+        setup = json.loads(Path(INJECT_SETUP).read_text(encoding="utf-8"))
+        found = {}
+        for host, given in setup["mailboxes"].items():
+            fields = {}
+            for field, name in given["fields"].items():
+                secret = setup["secrets"][name]
+                fields[field] = inject.Secret(
+                    secret["placeholder"], secret["value"], secret["totp"]
+                )
+                if not secret["value"]:
+                    raise ValueError(host)
+            found[host] = imap.Mailbox(host, fields, given["methods"], given["folders"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        sys.exit("agbox: the mailboxes of security.inject are missing or unreadable")
     return found
 
 

@@ -869,6 +869,42 @@ on a real site for real: give it few rights and a password of its own.
 - WebSockets don't work on these hosts, and a login page that encrypts the
   password in the browser sends no placeholder to swap.
 
+#### A mailbox
+
+A test that waits for a mail (a sign-in link, a code) can read it without the
+mailbox's password. The address is `imaps://HOST`, and the fields are the
+login's, `password` and, when it is a secret too, `user`:
+
+```yaml
+auth:
+  test-mail:
+    token: "op://Dev/Gmail app password/password"
+security:
+  inject:
+    - url: imaps://imap.gmail.com
+      fields: {password: "{test-mail}"}
+  limits:
+    "imaps://imap.gmail.com": {paths: [agent-tests]}
+```
+
+The script connects to the host as always, on port 993, through the proxy in
+`HTTPS_PROXY` (with ImapFlow: `proxy: process.env.HTTPS_PROXY`), and logs in
+with the value of `AGBOX_SECRET_TEST_MAIL`. Allow the host with its port:
+`agbox allow imap.gmail.com:993`.
+
+- **Reading alone.** A mailbox is never changed, limit or not: mails are
+  searched and fetched, folders are opened read-only, and everything else
+  (moving, deleting, flags, drafts) is refused. Nothing can be sent.
+- **`paths` are the folders it opens**, by their exact names; the names of the
+  others aren't shown. Without them the agent can read the whole mailbox, and
+  with it every mail that resets a password or signs in somewhere. Have a
+  filter put the tests' mails in a folder, or use a mailbox made for tests.
+- **`methods`** is `[SEARCH, FETCH]`, or one of them.
+- Only the placeholder logs in there, with `LOGIN`, whatever else the client
+  could use. `IDLE` isn't offered: ask again every few seconds. What is
+  searched for is plain ASCII.
+- Google shows an app password in four groups: store it without the spaces.
+
 ### Read-only sites: smoke tests
 
 `security.limits` names sites that only some HTTP methods reach. agbox's proxy

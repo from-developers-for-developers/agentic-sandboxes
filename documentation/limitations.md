@@ -256,6 +256,11 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   next part: on a site that repeats what it is sent, and slowly, an agent
   could time its guesses. The secrets are in the
   proxy's memory, in the agent's container, under a user the agent can't read.
+- **A mailbox the agent can read is a key to other accounts.** With a rule for
+  `imaps://` in `security.inject` the agent gets neither the password nor a
+  way to change the mailbox, but it reads every mail in the folders
+  `security.limits` lists, or in all without a limit: links that reset a
+  password or sign in included. Instructions in a mail reach it too.
 - **A read-only site is as read-only as its `GET`s.** `security.limits` has
   the proxy refuse other methods, but for the exceptions you name, which take
   any body; a site that changes something on a `GET` still does, data can
