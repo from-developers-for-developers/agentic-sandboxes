@@ -116,19 +116,21 @@ changelog and in [limitations.md](limitations.md):
   hosts, whose key is deleted once it has signed the proxy's one certificate,
   before the agent runs. `api_tokens` need `outbound: strict`, or there is no
   start. So does `security.limits`: to a host it names only its methods,
-  `OPTIONS`, its exact exceptions and the addresses of `security.inject`'s
+  `OPTIONS` (at its `paths` alone, when it has any), its exceptions and the addresses of `security.inject`'s
   `fields` pass, over HTTPS and plain HTTP alike, with headers that name
   another method or address dropped; its other ports, and subdomains without
   a limit of their own, are refused (the git port's requests are
   `git.access`'s to give). So do the secrets of `security.inject`, on hosts under the same
   limits (none in `api_tokens` too): a field of a body or a parameter of the
   query is swapped only at exactly a rule's address, in the place it names and
-  where the whole value is the placeholder; a header only at and below its
+  where the whole value is the placeholder (a password is made only in a field
+  that says `{created}`, never for a name of `auth`, and its master goes to no
+  site and into no variable); a header only at and below its
   address, with the agent's credentials and cookies dropped; no header that
   names another address or method goes with a secret. Every answer of those
   hosts has the secrets starred out where they stand as they are or as a page,
   a URL or JSON writes them (never a 2FA code, nor one of under 6
-  characters). The sandbox's variables hold
+  characters, and of made passwords the last 200 used since the start). The sandbox's variables hold
   placeholders, under a prefix no variable of agbox's has. With
   `security.mcp_log` its port passes the listed servers' own URLs alone, so
   no call with a token goes past the log. With `outbound: strict` every

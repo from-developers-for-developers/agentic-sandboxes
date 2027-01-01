@@ -8,6 +8,10 @@ goes in only where the whole value is its placeholder: anywhere else the
 placeholder stays what it is, so it can't be posted somewhere the agent reads
 it back from. Headers are set whether the client sent them or not.
 
+A field may also take passwords made here (Creator): a placeholder that names
+none of the settings' secrets becomes a password calculated from a master
+secret and that name, the same each time, so that none needs to be kept.
+
 What a server answers is masked: a secret it repeats, as it is or as a page,
 a URL or JSON would write it, is starred out.
 
@@ -24,8 +28,9 @@ import html
 import json
 import re
 import struct
+import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 from urllib.parse import parse_qsl, quote, quote_plus, unquote, unquote_plus, urlsplit
 
@@ -36,6 +41,17 @@ CHUNK_LINE_LIMIT = 8192
 FORM = "application/x-www-form-urlencoded"
 # Shorter ones would star out ordinary words of a page.
 MASKED_LENGTH = 6
+# What stands for a secret in the sandbox, its name after it; and the names a
+# password is made for.
+PLACEHOLDER = "agbox:secret:"
+CREATED = "created"  # in a rule, for a password made here
+CREATED_NAME = re.compile(r"[A-Za-z0-9._-]{1,64}")
+# A master someone could guess would give away every password made from it.
+MASTER_LENGTH = 20
+# Made passwords remembered, to star them out of answers.
+CREATED_KEPT = 200
+UPPER, LOWER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+DIGITS, SIGNS = "0123456789", "!@#$"
 TOTP_SCHEME = "otpauth"
 TOTP_DIGITS = (6, 7, 8)
 TOTP_HASHES = {"SHA1": "sha1", "SHA256": "sha256", "SHA512": "sha512"}
@@ -90,23 +106,142 @@ class Secret:
     def value(self) -> str:
         return self.text if self.totp is None else self.totp.code()
 
+    def replaces(self, text: str) -> str | None:
+        """What goes in the place of `text`; None: it stays."""
+        return self.value() if text == self.placeholder else None
 
-class Limit:
-    """security.limits for one host: the methods that reach it, and single
-    exceptions, each a method at exactly one path."""
+
+def created_password(master: str, name: str) -> str:
+    """The password made for `name`: 20 characters, with one of each kind that
+    sites ask for first. Never change how: every account registered with one
+    would be locked out."""
+    digest = hmac.new(
+        master.encode("utf-8"),
+        b"agbox created password 1\0" + name.encode("utf-8"),
+        "sha256",
+    ).digest()
+    left = int.from_bytes(digest, "big")
+    found = ""
+    for signs in (UPPER, LOWER, DIGITS, SIGNS, *[UPPER + LOWER + DIGITS] * 16):
+        left, at = divmod(left, len(signs))
+        found += signs[at]
+    return found
+
+
+class Creator:
+    """Makes the passwords of names that aren't `taken` (the settings' own
+    secrets, in any case: a slip there must not pass for a new name), and
+    remembers the last ones, for the answers to be masked."""
+
+    def __init__(self, master: str, taken: Iterable[str]) -> None:
+        if len(master) < MASTER_LENGTH:
+            raise ValueError(
+                f"the master secret is shorter than {MASTER_LENGTH} characters"
+            )
+        self.master = master
+        self.taken = {name.lower() for name in taken}
+        self.made: dict[str, Secret] = {}
+        self.lock = threading.Lock()
+
+    def password(self, name: str) -> str | None:
+        """None: no password is made for this name."""
+        if not CREATED_NAME.fullmatch(name) or name.lower() in self.taken:
+            return None
+        return created_password(self.master, name)
+
+    def replaces(self, text: str) -> str | None:
+        if not text.startswith(PLACEHOLDER):
+            return None
+        password = self.password(text[len(PLACEHOLDER) :])
+        if password is not None:
+            with self.lock:
+                self.made.pop(password, None)
+                self.made[password] = Secret(text, password)
+                while len(self.made) > CREATED_KEPT:
+                    del self.made[next(iter(self.made))]
+        return password
+
+    def secrets(self) -> list[Secret]:
+        with self.lock:
+            return list(self.made.values())
+
+
+class Field:
+    """What may go into one field: some secrets, and passwords made."""
 
     def __init__(
-        self, methods: Iterable[str], allowed: Iterable[tuple[str, str]]
+        self, secrets: Iterable[Secret], creator: Creator | None = None
+    ) -> None:
+        self.sources: tuple[Secret | Creator, ...] = tuple(secrets)
+        if creator is not None:
+            self.sources += (creator,)
+
+    def replaces(self, text: str) -> str | None:
+        for source in self.sources:
+            value = source.replaces(text)
+            if value is not None:
+                return value
+        return None
+
+
+class Address:
+    """Paths of security.limits: one exactly; `*` for one part of a path and
+    `**` for everything below; or after `~` a regular expression, for the
+    whole path. ValueError (re.error) when it is none."""
+
+    def __init__(self, text: str) -> None:
+        self.exact = None if text[:1] == "~" or "*" in text else unquote(text)
+        if text[:1] == "=":  # an address named elsewhere: exact, `*` and all
+            self.exact = unquote(text[1:])
+        if text[:1] == "~":
+            self.pattern = re.compile(text[1:])
+        else:
+            self.pattern = re.compile("/".join(map(_part, text.split("/"))))
+
+    def matches(self, path: str) -> bool:
+        plain = unquote(path)
+        if self.exact is not None:
+            return plain == self.exact
+        # What a server may read as another path than this compares: dot
+        # segments (`..;` too), backslashes, a second round of escapes.
+        if re.search(r"(^|/)\.\.?(;|/|$)|[\\%\x00-\x1f\x7f]", plain):
+            return False
+        return self.pattern.fullmatch(plain) is not None
+
+
+def _part(text: str) -> str:
+    """One part of a path with wildcards, as a regular expression."""
+    if text == "**":
+        return ".*"
+    if "**" in text:
+        raise ValueError("`**` is a whole part of a path")
+    if text == "*":
+        return "[^/]+"
+    return "[^/]*".join(re.escape(unquote(piece)) for piece in text.split("*"))
+
+
+class Limit:
+    """security.limits for one host: the methods that reach it, at `paths`
+    alone when there are any, and exceptions, each a method at an address."""
+
+    def __init__(
+        self,
+        methods: Iterable[str],
+        allowed: Iterable[tuple[str, str]],
+        paths: Iterable[str] = (),
     ) -> None:
         self.methods = tuple(methods)
-        self.allowed = tuple((method, unquote(path)) for method, path in allowed)
+        self.allowed = tuple((method, Address(path)) for method, path in allowed)
+        self.paths = tuple(Address(path) for path in paths)
 
     def passes(self, method: str, path: str) -> bool:
+        listed = not self.paths or any(each.matches(path) for each in self.paths)
         # OPTIONS: what a browser asks before some requests; it changes nothing.
-        return (
-            method == "OPTIONS"
-            or method in self.methods
-            or (method, unquote(path)) in self.allowed
+        if listed and (method == "OPTIONS" or method in self.methods):
+            return True
+        return any(
+            method in (allowed, "OPTIONS") and address.matches(path)
+            for allowed, address in self.allowed
         )
 
 
@@ -118,7 +253,7 @@ class Rule:
         path: str,
         methods: Iterable[str] = (),
         headers: dict[str, tuple[str, Secret]] | None = None,
-        fields: dict[str, Secret] | None = None,
+        fields: dict[str, Field] | None = None,
         query: dict[str, Secret] | None = None,
     ) -> None:
         self.path = path
@@ -142,37 +277,44 @@ class Rule:
         return plain == below or plain.startswith(below + "/")
 
 
-def swap_pairs(text: str, wanted: dict[str, Secret]) -> tuple[str, int]:
-    """`name=value&…` with the placeholders of `wanted` swapped, and how many
-    were; every other pair stays as it was written."""
-    pairs, swapped = [], 0
+def swap_pairs(
+    text: str, wanted: Mapping[str, Secret | Field]
+) -> tuple[str, list[str]]:
+    """`name=value&…` with the placeholders of `wanted` swapped, and what went
+    in; every other pair stays as it was written."""
+    pairs, swapped = [], []
     for pair in text.split("&"):
         name, sep, value = pair.partition("=")
-        secret = wanted.get(unquote_plus(name)) if sep else None
-        if secret is not None and unquote_plus(value) == secret.placeholder:
-            pair = name + "=" + quote_plus(secret.value())
-            swapped += 1
+        place = wanted.get(unquote_plus(name)) if sep else None
+        secret = None if place is None else place.replaces(unquote_plus(value))
+        if secret is not None:
+            pair = name + "=" + quote_plus(secret)
+            swapped.append(secret)
         pairs.append(pair)
     return "&".join(pairs), swapped
 
 
-def swap_json(body: bytes, wanted: dict[str, Secret]) -> tuple[bytes, int]:
+def swap_json(
+    body: bytes, wanted: Mapping[str, Secret | Field]
+) -> tuple[bytes, list[str]]:
     """A JSON body with the placeholders of `wanted` (nested keys as `a.b`)
-    swapped, and how many were. Written anew only when one was; a body that
+    swapped, and what went in. Written anew only when one was; a body that
     isn't JSON, or gives a key twice, is left alone."""
     try:
         data = json.loads(body.decode("utf-8"), object_pairs_hook=_unique)
     except (ValueError, RecursionError):
-        return body, 0
-    swapped = 0
-    for name, secret in wanted.items():
+        return body, []
+    swapped = []
+    for name, place in wanted.items():
         *parents, last = name.split(".")
         holder = data
         for key in parents:
             holder = holder.get(key) if isinstance(holder, dict) else None
-        if isinstance(holder, dict) and holder.get(last) == secret.placeholder:
-            holder[last] = secret.value()
-            swapped += 1
+        value = holder.get(last) if isinstance(holder, dict) else None
+        secret = place.replaces(value) if isinstance(value, str) else None
+        if secret is not None:
+            holder[last] = secret
+            swapped.append(secret)
     return (json.dumps(data).encode("ascii") if swapped else body), swapped
 
 
@@ -184,8 +326,8 @@ def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def swap_body(
-    content_type: str, body: bytes, wanted: dict[str, Secret]
-) -> tuple[bytes, int]:
+    content_type: str, body: bytes, wanted: Mapping[str, Secret | Field]
+) -> tuple[bytes, list[str]]:
     """The body, its placeholders swapped as its type says."""
     kind = content_type.partition(";")[0].strip().lower()
     if kind == FORM:
@@ -194,14 +336,16 @@ def swap_body(
         return text.encode("latin-1"), swapped
     if kind == "application/json" or kind.endswith("+json"):
         return swap_json(body, wanted)
-    return body, 0
+    return body, []
 
 
-def swap_target(target: str, wanted: dict[str, Secret]) -> tuple[str, int]:
+def swap_target(
+    target: str, wanted: Mapping[str, Secret | Field]
+) -> tuple[str, list[str]]:
     """The request's target, the placeholders in its query swapped."""
     path, sep, query = target.partition("?")
     if not sep:
-        return target, 0
+        return target, []
     query, swapped = swap_pairs(query, wanted)
     return path + "?" + query, swapped
 

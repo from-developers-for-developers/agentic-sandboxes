@@ -795,7 +795,8 @@ hold the placeholders: the script types those. A name's `-` is `_` there.
 | `headers` | Headers set on every request at or below the address (`"Bearer {key}"`), whether the script sends them or not. |
 | `methods` | Only these, of `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`; all by default. |
 
-`"{name}"` is an entry of `auth`, always in quotes. `fields` and `query` are
+`"{name}"` is an entry of `auth`, always in quotes; a field takes a list of
+them too. The placeholder is `agbox:secret:NAME`. `fields` and `query` are
 swapped only at exactly that address, and only where the whole value is the
 placeholder. Anywhere else the placeholder stays one, so it can't be posted
 to a page the agent reads the secret back from.
@@ -804,6 +805,38 @@ to a page the agent reads the secret back from.
 current code. For a bare one (letters and digits), add `kind: totp` to its
 `auth` entry. Its placeholder is `000000`, as login pages take only digits.
 Each code works once on many sites: log in once and share the session.
+
+**New users.** A field that takes `"{created}"` gets a password made for it, so
+an agent can register as many test users as it needs and log in as each:
+
+```yaml
+auth:
+  master:                                       # optional, see below
+    token: "op://Dev/agbox master/password"
+security:
+  inject:
+    - url: https://staging.example.com/register
+      fields: {password: "{created}", password_confirm: "{created}"}
+    - url: https://staging.example.com/login
+      fields: {password: ["{staff-password}", "{created}"]}   # either kind
+```
+
+The script sends `agbox:secret:NAME`, with a name of its own choice for each
+user (up to 64 letters, digits, `.`, `_`, `-`). The proxy calculates the
+password from the master secret and that name, so the same name logs in again,
+whenever that is, and no password is stored. A name such as `Anna7` lets the
+placeholder itself pass a page's own rules (a capital, a digit, a sign); the
+password has all of them and 20 characters. `agbox auth show Anna7`, on your
+machine, prints it.
+
+- The master is the entry `master` of `auth`: a long random text (20
+  characters at least). Without one agbox makes one at the first start and
+  keeps it on this machine. Another master makes other passwords: the users
+  registered before can't log in.
+- A name that `auth` has is never made a password for; any other is, a
+  mistyped one too. The answer's `X-Agbox-Created` header says how many were.
+- The same name has the same password on every site: use other names for a
+  site you don't trust.
 
 **Finding the address and the fields.** Log in once in your own browser with
 its developer tools open: the request in the Network tab shows both. The
@@ -826,7 +859,8 @@ on a real site for real: give it few rights and a password of its own.
   sandbox doesn't start. A host is in `inject` or in `api_tokens`, not both.
 - The proxy reads every request to these hosts, and stars out a secret the
   site sends back (`***`), as it is or as a page, a URL or JSON writes it;
-  not one changed otherwise, one of under 6 characters, nor a 2FA code.
+  not one changed otherwise, one of under 6 characters, nor a 2FA code. Of
+  the passwords it made, the last 200 since the start.
 - `Range` headers don't pass to these hosts, nor, at a rule's address, those
   that name another address or method (`X-HTTP-Method-Override`).
 - Cookies pass, but for requests a rule sets a header on: those go with the
@@ -855,7 +889,27 @@ security:
 | Key | Default | What it does |
 | --- | --- | --- |
 | `methods` | `[GET, HEAD]` | The methods that go through. `OPTIONS` always does: browsers ask with it before some requests. |
-| `allow` | | Single exceptions: a method and one exact path, without what follows `?`. |
+| `paths` | the whole site | Only these paths are reached with `methods`. List what the pages load too (`/assets/**`). |
+| `allow` | | Exceptions, each a method and a path; they count beside `paths`. |
+
+Paths are compared whole, without what follows `?`, capitals and a last `/`
+included:
+
+| Path | Is |
+| --- | --- |
+| `/orders/new` | that one |
+| `/orders/*/preview` | `*` is one part: `/orders/5/preview`, not `/orders/5/6/preview` |
+| `/shop/**` | everything below `/shop/`, not `/shop` itself |
+| `~/orders/[0-9]+` | after `~`, a regular expression for the whole path; `.` is any character and `.*` goes past a `/` |
+
+```yaml
+    www.example.com:
+      paths: ["/shop/**", "/assets/**"]
+      allow: ["POST /shop/orders/*/preview", "POST ~/shop/orders/[0-9]+/check"]
+```
+
+With `*`, `**` and `~`, a path that a server could read as another one (`..`,
+a backslash, an escaped `%`) is refused.
 
 The address of a [`security.inject`](#secrets-in-requests-test-logins) rule
 with `fields` is allowed for its `methods` (`POST` without any), so a login

@@ -8,6 +8,8 @@ what agbox does not do yet, is in
 
 ## 2027-01-01
 
+- Added: a `security.inject` field set to `{created}` takes a password agbox makes for each new test user, calculated from one master secret, so the same name logs in again; `agbox auth show NAME` prints it. Of these, only the last 200 used are starred out of a site's answers. Placeholders are now `agbox:secret:NAME`. Every image is rebuilt once.
+- Added: `security.limits` takes `paths`, the only ones reached on a site, and paths there and in `allow` can hold `*`, `**` or, after `~`, a regular expression.
 - Added: `security.limits` lets only the HTTP methods you name (`GET` and `HEAD`) reach a site, with a `security.inject` login allowed, so an agent can smoke-test production without changing it. Not tried with a real browser yet; every image is rebuilt once. `7e58cec`
 - Added: `security.inject` puts secrets (a test login's password, a 2FA code) into requests to addresses you name, so a script holds placeholders only; the agent can still use the session it gets. Not tried with a real browser yet; every image is rebuilt once. `3d10a1d`
 - Changed: `agbox init`, after signing in to ChatGPT for Codex, and `agbox enable ssh` say not to sign in inside Codex or its app; `agbox token setup codex` signs in again.

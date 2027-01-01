@@ -450,6 +450,15 @@ def _inject_secrets(config: cfg.Config) -> dict[str, str]:
     for name in config.inject_names:
         entry = config.auth[name]
         secret = auth.injected(config, entry)
+        master = name == cfg.INJECT_MASTER
+        if secret is None and master:
+            secret = auth.new_master(entry)
+            print(
+                "agbox: made the master secret that security.inject makes new "
+                "passwords from, and stored it on this machine; without it, those "
+                "passwords are lost (to keep your own: `master` in `auth`)",
+                file=sys.stderr,
+            )
         if secret is None:
             asked = _ask_token(
                 entry,
@@ -458,9 +467,13 @@ def _inject_secrets(config: cfg.Config) -> dict[str, str]:
                 whole=config.only_injected(name),
             )
             secret = asked.partition(":")[2]
-        if entry.kind == cfg.KIND_TOTP or sandbox_inject.is_totp(secret):
+        totp = entry.kind == cfg.KIND_TOTP or sandbox_inject.is_totp(secret)
+        if master or totp:
             try:
-                sandbox_inject.Totp(secret)
+                if master:
+                    sandbox_inject.Creator(secret, ())
+                else:
+                    sandbox_inject.Totp(secret)
             except ValueError as error:
                 raise AgboxError(f"auth: `{name}`: {error}") from None
         secrets[name] = secret

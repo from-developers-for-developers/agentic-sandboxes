@@ -126,6 +126,7 @@ unreviewed (see
 | `agbox mcp-log` | The agent's calls to remote MCP servers, once `security.mcp_log` is `short` or `full`. |
 | `agbox token setup` | Get the agent's token with `claude setup-token` in a throwaway container and store it on this machine; `agbox token set` stores one you paste (or an Anthropic API key). For Codex, add `codex`: it signs in to ChatGPT, or takes an OpenAI API key. |
 | `agbox auth set NAME` | Store a token of `auth` (for git, an MCP server, `gh`) on this machine; also asked for at the first start. |
+| `agbox auth show NAME` | The password agbox made for a new test user (`security.inject`'s `{created}`). |
 | `agbox auth 1password set` | Read `op://` tokens with a 1Password service account, which reads only its own vaults, instead of through the 1Password app. |
 | `agbox my` | Your personal sandbox, for no project, from any folder, with Claude Code or Codex; files go through `~/.agbox/my/files`. Other commands work there too: `agbox my resume`. |
 | `agbox bash` | A shell in the running sandbox. |
