@@ -143,7 +143,10 @@ setting does:
   user's machine the agent may read, read-only at their own path). The same
   file holds the user's own settings (`auth`, `git`, `agent.mcp`,
   `security.api_tokens`: a token agbox's proxy adds to the HTTPS requests of a
-  tool such as `gh`, by host; its variable holds a placeholder). There is
+  tool such as `gh`, by host; its variable holds a placeholder; and
+  `security.inject`: secrets it puts into requests to an address, such as a
+  test login's form, where a script sent `AGBOX_SECRET_<NAME>`'s value; a
+  browser needs `HTTPS_PROXY` as its proxy). There is
   no other way to change the sandbox's Docker Compose.
 
 @PROPOSAL_FORMAT@

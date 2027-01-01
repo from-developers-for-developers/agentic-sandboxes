@@ -241,6 +241,18 @@ protect against, and what agbox does not do yet, so neither is a surprise.
   endpoint that makes one), would hand the agent a credential: give a token
   that can't make others. The proxy sees these hosts' requests in the clear;
   it keeps nothing of them but their size in the egress log.
+- **A login the proxy completes is the agent's to use.** With
+  `security.inject` the agent never gets the password or the 2FA secret, but
+  the session the site answers with is its own: it can do all that account
+  can, a change of password or of 2FA included if the site allows it. A
+  secret the site sends back is starred out only as it is or as a page, a URL
+  or JSON writes it; a site that changes it otherwise (encodes, splits,
+  compresses against the request) would show it, as would one of under 6
+  characters or a 2FA code. The stars are as many as the secret's characters,
+  and the end of a part of an answer that may begin a secret waits for the
+  next part: on a site that repeats what it is sent, and slowly, an agent
+  could time its guesses. The secrets are in the
+  proxy's memory, in the agent's container, under a user the agent can't read.
 - **Git reaches remotes over HTTPS only.** Every SSH remote is
   rewritten to HTTPS, so a host that serves a repository over SSH alone
   (a server of your own without HTTPS) can't be fetched from or pushed to in

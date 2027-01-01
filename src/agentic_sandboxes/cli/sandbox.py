@@ -33,6 +33,7 @@ from .. import (
     projects,
     projectsetup,
     proposal,
+    sandbox_inject,
     sandbox_project_setup,
     selfanalysis,
     sessionrequests,
@@ -125,7 +126,8 @@ def handed_over(config: cfg.Config, agent: Agent) -> dict[str, str | None]:
         whose = chatgptlogin.parse(login)
         given["agent"] = f"{whose.account} {whose.user}"
     tools = [config.auth[tool.auth] for tool in config.tools.values()]
-    for entry in [*access.used(config), *tools]:
+    secrets = [config.auth[name] for name in config.inject_names]
+    for entry in [*access.used(config), *tools, *secrets]:
         if entry.reference is not None:
             given[f"auth.{entry.name}"] = f"{entry.reference} {entry.user}"
         else:
@@ -231,6 +233,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
         git = _git(config, remotes)
         api_tokens = _api_tokens(config, agent.name)
         tool_tokens = _tool_tokens(config, remotes)
+        secrets = _inject_secrets(config)
     with progress.step("checking the sandbox image is up to date"):
         version = _version(config, agent)
         reason = _outdated(config, agent, version)
@@ -263,6 +266,7 @@ def prepare(config: cfg.Config, agent: Agent) -> Path:
             ssh_client_key=ssh_client_key(config),
             api_tokens=api_tokens,
             tool_tokens=tool_tokens,
+            inject_secrets=secrets,
             covered=covered,
             **_setup(config, agent),
         )
@@ -364,10 +368,12 @@ def _read_ahead(config: cfg.Config, agent: str) -> None:
         *config.api(agent).values(),
         *config.tools.values(),
     ]
+    hosts = [*(api.host for api in apis), *config.inject_hosts]
     if config.outbound != "strict" or all(
-        outbound.reaches(config, api.host) for api in apis
+        outbound.reaches(config, host) for host in hosts
     ):
         entries += [config.auth[api.auth] for api in apis]
+        entries += [config.auth[name] for name in config.inject_names]
     auth.read_ahead(entries)
 
 
@@ -420,7 +426,44 @@ def _tool_tokens(config: cfg.Config, remotes: list[gitrepos.Remote]) -> list[str
     return secrets
 
 
-def _ask_token(entry: cfg.Auth, hint: str, alone: bool = False) -> str:
+def _inject_secrets(config: cfg.Config) -> dict[str, str]:
+    """security.inject's secrets by their `auth` name; one not stored yet is
+    asked for in a terminal. Stops where the proxy couldn't put them in."""
+    if config.injected and config.outbound != "strict":
+        raise AgboxError(
+            "security.inject needs `outbound: strict`: with `open`, programs "
+            "connect past the proxy that puts the secrets in"
+        )
+    for host in config.inject_hosts:
+        if not outbound.reaches(config, host):
+            raise AgboxError(
+                f"security.inject has a rule for {host}, which is not on this "
+                f"sandbox's outbound list: run `agbox allow {host}` on this machine"
+            )
+    secrets = {}
+    for name in config.inject_names:
+        entry = config.auth[name]
+        secret = auth.injected(config, entry)
+        if secret is None:
+            asked = _ask_token(
+                entry,
+                auth.how_to_get(config, name),
+                alone=True,
+                whole=config.only_injected(name),
+            )
+            secret = asked.partition(":")[2]
+        if entry.kind == cfg.KIND_TOTP or sandbox_inject.is_totp(secret):
+            try:
+                sandbox_inject.Totp(secret)
+            except ValueError as error:
+                raise AgboxError(f"auth: `{name}`: {error}") from None
+        secrets[name] = secret
+    return secrets
+
+
+def _ask_token(
+    entry: cfg.Auth, hint: str, alone: bool = False, whole: bool = False
+) -> str:
     """A token entry's secret, asked for now in a terminal and stored."""
     from .auth import ask_secret
 
@@ -430,7 +473,7 @@ def _ask_token(entry: cfg.Auth, hint: str, alone: bool = False) -> str:
             f"`agbox auth set {entry.name}` on this machine"
         )
     print(f"agbox: auth `{entry.name}` has no token stored yet: {hint}")
-    secret = ask_secret(entry.name, alone=alone)
+    secret = ask_secret(entry.name, alone=alone, whole=whole)
     if secret is None:
         raise AgboxError(f"not started: no token for auth `{entry.name}`")
     credentials.store(entry.token_name, credentials.checked(secret))
@@ -446,8 +489,9 @@ def drop_token(config: cfg.Config, agent: Agent) -> None:
     git = generate.git_token_folder(config)
     api = generate.api_token_folder(config)
     tools = generate.tools_file(config)
+    inject = generate.inject_file(config)
     log = generate.mcp_log_setup_file(config)
-    if not any(p.exists() for p in (path, git, api, tools, log)):
+    if not any(p.exists() for p in (path, git, api, tools, inject, log)):
         return
     with startlock.tokens_unused(config) as unused:
         if not unused:
@@ -463,6 +507,7 @@ def drop_token(config: cfg.Config, agent: Agent) -> None:
             shutil.rmtree(git, ignore_errors=True)
             shutil.rmtree(api, ignore_errors=True)
             tools.unlink(missing_ok=True)
+            inject.unlink(missing_ok=True)
             log.unlink(missing_ok=True)
 
 

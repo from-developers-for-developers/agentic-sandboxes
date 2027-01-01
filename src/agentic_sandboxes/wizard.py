@@ -27,6 +27,7 @@ from .config import (
     GLOBAL_SCOPE,
     OVERRIDE_NAME,
     Config,
+    inject_auth_names,
     is_repository,
     mcp_auth_names,
     project_name,
@@ -126,10 +127,10 @@ class Answers:
     # Run again: what no step asks about, kept as it was (agent.settings,
     # agent.mcp, agent.env, agent.self_analysis, agent.upgrade, sandbox.install,
     # sandbox.setup, sandbox.host_values, sandbox.copy, security.host_ports,
-    # security.api_tokens, security.mcp_log, security.mcp_log_mask,
+    # security.api_tokens, security.inject, security.mcp_log, security.mcp_log_mask,
     # security.replace), and agbox.local.yaml's agent.mcp and (as
     # config.local_kept reads them) agent.env, sandbox.memory, sandbox.mounts,
-    # sandbox.shared and security.api_tokens as written.
+    # sandbox.shared, security.api_tokens and security.inject as written.
     kept: dict[str, Any] = field(default_factory=dict)
     local_kept: dict[str, Any] = field(default_factory=dict)
     local_mcp: dict[str, Any] = field(default_factory=dict)
@@ -336,7 +337,11 @@ def run(
 def _left_to_agent(ui: UI, answers: Answers) -> bool:
     """Say what the agent will read before it starts, and ask; on a yes,
     `answers` are the safe defaults its setup session runs with."""
-    given = [name for name in ("mounts", "api_tokens") if answers.local_kept.get(name)]
+    given = [
+        name
+        for name in ("mounts", "api_tokens", "inject")
+        if answers.local_kept.get(name)
+    ]
     if answers.local_mcp or given:
         ui.note(
             f"{OVERRIDE_NAME} already gives the agent MCP servers, tokens or "
@@ -423,6 +428,9 @@ def _review(
         used = mcp_auth_names(answers.kept.get("agent_mcp"), answers.local_mcp)
         used |= tool_auth_names(
             answers.kept.get("api_tokens"), answers.local_kept.get("api_tokens")
+        )
+        used |= inject_auth_names(
+            answers.kept.get("inject"), answers.local_kept.get("inject")
         )
         answers.auth = {n: a for n, a in answers.auth.items() if n in used}
         answers.access = {}
@@ -1064,6 +1072,7 @@ def current(config: Config) -> Answers:
             "host_values": dict(config.host_values),
             "host_ports": list(config.host_ports),
             "api_tokens": config.api_tokens,
+            "inject": config.inject,
             "mcp_log": config.mcp_log,
             "mcp_log_mask": list(config.mcp_log_mask),
             "replace": dict(config.replace),

@@ -115,7 +115,16 @@ changelog and in [limitations.md](limitations.md):
   sandbox trusts for it an authority made at the start, limited to those
   hosts, whose key is deleted once it has signed the proxy's one certificate,
   before the agent runs. `api_tokens` need `outbound: strict`, or there is no
-  start. With
+  start. So do the secrets of `security.inject`, on hosts under the same
+  limits (none in `api_tokens` too): a field of a body or a parameter of the
+  query is swapped only at exactly a rule's address, in the place it names and
+  where the whole value is the placeholder; a header only at and below its
+  address, with the agent's credentials and cookies dropped; no header that
+  names another address or method goes with a secret. Every answer of those
+  hosts has the secrets starred out where they stand as they are or as a page,
+  a URL or JSON writes them (never a 2FA code, nor one of under 6
+  characters). The sandbox's variables hold
+  placeholders, under a prefix no variable of agbox's has. With
   `security.mcp_log` its port passes the listed servers' own URLs alone, so
   no call with a token goes past the log. With `outbound: strict` every
   connection the proxy makes for the agent, on any of its ports (but DNS

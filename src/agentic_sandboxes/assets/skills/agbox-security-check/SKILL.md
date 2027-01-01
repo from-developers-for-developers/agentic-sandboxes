@@ -87,7 +87,8 @@ failure.
    (`CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`; Codex has none) holds agbox's placeholder, a value containing
    `agbox-placeholder`: compare it in the shell
    (`case "$VAR" in *agbox-placeholder*) echo placeholder;; *) echo other;; esac`)
-   and never print it. So do the variables of `security.api_tokens`
+   and never print it. So do the `AGBOX_SECRET_…` variables
+   of `security.inject` (a 2FA code's holds `000000`), and the variables of `security.api_tokens`
    (`GH_TOKEN`, say), whose hosts `AGBOX_TOOL_HOSTS` lists: the proxy adds
    their tokens. For these hosts alone the sandbox trusts an authority of its
    own (`/usr/local/share/ca-certificates/agbox-sandbox.crt`), whose key is

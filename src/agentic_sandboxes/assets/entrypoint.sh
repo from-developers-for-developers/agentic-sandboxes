@@ -189,7 +189,20 @@ take_tools() {
   chmod 600 /run/agbox-proxy/tools/tools.json
 }
 
-# The hosts whose HTTPS connections end in the proxy (security.api_tokens', and
+# security.inject: its rules and secrets, for the proxy alone.
+take_inject() {
+  if [ ! -s "@INJECT_TARGET@" ]; then
+    echo "agbox: the secrets for $AGBOX_INJECT_HOSTS did not reach the sandbox; not starting" >&2
+    exit 1
+  fi
+  mkdir -p /run/agbox-proxy/tools
+  chmod 700 /run/agbox-proxy/tools
+  cp "@INJECT_TARGET@" /run/agbox-proxy/tools/inject.json
+  chmod 600 /run/agbox-proxy/tools/inject.json
+}
+
+# The hosts whose HTTPS connections end in the proxy (security.api_tokens' and
+# security.inject's, and
 # the agent's API when it takes no other address): the certificate it shows for
 # them, made anew at each start (agbox-certificate) and trusted in this sandbox
 # only.
@@ -303,7 +316,8 @@ start_requests_relay() {
 if [ "$(id -u)" = 0 ]; then
   if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
     || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ] \
-    || [ -n "${AGBOX_MCP_LOG:-}" ] || [ -n "${AGBOX_TOOL_HOSTS:-}" ]; then
+    || [ -n "${AGBOX_MCP_LOG:-}" ] || [ -n "${AGBOX_TOOL_HOSTS:-}" ] \
+    || [ -n "${AGBOX_INJECT_HOSTS:-}" ]; then
     lock_credentials
   fi
   if [ -n "${AGBOX_CREDENTIAL_HOST:-}" ]; then
@@ -318,7 +332,10 @@ if [ "$(id -u)" = 0 ]; then
   if [ -n "${AGBOX_TOOL_HOSTS:-}" ]; then
     take_tools
   fi
-  opened_hosts=${AGBOX_TOOL_HOSTS:-}
+  if [ -n "${AGBOX_INJECT_HOSTS:-}" ]; then
+    take_inject
+  fi
+  opened_hosts="${AGBOX_TOOL_HOSTS:-}${AGBOX_INJECT_HOSTS:+ $AGBOX_INJECT_HOSTS}"
   if [ -n "${AGBOX_CREDENTIAL_OPENED:-}" ]; then
     opened_hosts="$opened_hosts ${AGBOX_CREDENTIAL_HOST:?}"
   fi
@@ -347,7 +364,8 @@ if [ "$(id -u)" = 0 ]; then
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ] || [ -n "${AGBOX_CREDENTIAL_HOST:-}" ] \
     || [ -n "${AGBOX_GIT_REPOS:-}" ] || [ -n "${AGBOX_API_HOSTS:-}" ] \
-    || [ -n "${AGBOX_MCP_LOG:-}" ] || [ -n "${AGBOX_TOOL_HOSTS:-}" ]; then
+    || [ -n "${AGBOX_MCP_LOG:-}" ] || [ -n "${AGBOX_TOOL_HOSTS:-}" ] \
+    || [ -n "${AGBOX_INJECT_HOSTS:-}" ]; then
     start_proxy
   fi
   if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
@@ -396,6 +414,17 @@ fi
 if [ "${AGBOX_OUTBOUND:-open}" = strict ]; then
   # ssh goes through the proxy too, to listed hosts only.
   printf 'Host *\n  ProxyCommand /usr/local/bin/agbox-proxy connect %%h %%p\n' >> "$HOME/.ssh/config"
+fi
+
+if [ -n "${AGBOX_INJECT_HOSTS:-}" ] && command -v certutil >/dev/null 2>&1; then
+  # Chromium trusts what its user's own store holds, not the system's. This
+  # start's certificate replaces the last one's.
+  nss="$HOME/.pki/nssdb"
+  mkdir -p "$nss"
+  [ -f "$nss/cert9.db" ] || certutil -N -d "sql:$nss" --empty-password || true
+  certutil -D -d "sql:$nss" -n agbox-sandbox >/dev/null 2>&1 || true
+  certutil -A -d "sql:$nss" -n agbox-sandbox -t C,, -i @TOOL_CA_FILE@ \
+    || echo "agbox: warning: browsers here won't trust the proxy's certificate" >&2
 fi
 
 # sandbox.setup: the project's own commands, run as the agent's user by what
