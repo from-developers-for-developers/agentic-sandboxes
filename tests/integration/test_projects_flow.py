@@ -7,7 +7,9 @@ test_workspace_flow.py runs it."""
 
 from __future__ import annotations
 
+import contextlib
 import os
+import shutil
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -81,7 +83,15 @@ class Volumes:
         binds = {f["target"]: f["source"] for f in fields if f["type"] == "bind"}
         clone = self.path(volume["source"])
         clone.mkdir(parents=True, exist_ok=True)
-        result = subprocess.run(
+        over = binds.get(f"{volume['target']}/.ww")
+        with _mounted(clone / ".ww", over):
+            result = self._run(args, binds, clone)
+        return result.returncode, (result.stdout + result.stderr).strip()
+
+    def _run(
+        self, args: list[str], binds: dict[str, str], clone: Path
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             ["sh", binds[workspace.HELPER_SCRIPT], args[-1]],
             env={
                 **os.environ,
@@ -95,7 +105,25 @@ class Volumes:
             text=True,
             check=False,
         )
-        return result.returncode, (result.stdout + result.stderr).strip()
+
+
+@contextlib.contextmanager
+def _mounted(target: Path, source: str | None) -> Iterator[None]:
+    """`source` in place of `target`, as a bind mount covers what is there."""
+    if source is None:
+        yield
+        return
+    aside = target.with_name(target.name + "-covered")
+    there = target.exists()
+    if there:
+        target.rename(aside)
+    target.symlink_to(source)
+    try:
+        yield
+    finally:
+        target.unlink()
+        if there:
+            aside.rename(target)
 
 
 @pytest.fixture
@@ -586,6 +614,104 @@ def test_an_archive_that_names_other_paths_is_not_followed(
     copied.store(changes, changes.found)
     assert (here / "fine").read_text() == "x\n"
     assert not (here.parent / "evil").exists()
+
+
+@pytest.fixture
+def ww_docs(tmp_path: Path, volumes: Volumes) -> tuple[cfg.Config, Path, Path]:
+    """A project with ww that copies `.ww/documents` in: (settings, the
+    documents here, where the sandbox sees them)."""
+    config = sandbox(tmp_path / "work")
+    root = config.root
+    (root / ".git" / "info" / "exclude").write_text(".ww/\n")
+    (root / "ww.json").write_text("{}\n")
+    (root / ".ww" / "documents").mkdir(parents=True)
+    (root / ".ww" / "documents" / "a.md").write_text("a\n")
+    (root / ".ww" / "tasks").mkdir()
+    edit_config(root, "  copy: []\n", "  copy: [.ww/documents/]\n")
+    git(root, "add", ".")
+    git(root, "commit", "-qm", "ww")
+    config = cfg.load(root)
+    return config, root / ".ww/documents", workspace.ww_store(config) / "documents"
+
+
+@pytest.mark.parametrize("running", [False, True])
+def test_copies_under_ww_go_where_the_sandbox_sees_them(
+    ww_docs: tuple[cfg.Config, Path, Path], volumes: Volumes, running: bool
+) -> None:
+    config, here, there = ww_docs
+    workspace_cli.fill(config, CLAUDE)
+    assert (there / "a.md").read_text() == "a\n"
+    # Nothing where the mount covers it, nor of ww's own state.
+    assert not (clone_of(volumes, config, None) / ".ww").exists()
+    assert sorted(p.name for p in there.parent.iterdir()) == ["documents"]
+    (there.parent / "tasks").mkdir()
+    (there.parent / "tasks" / "t.json").write_text("the sandbox's\n")
+    volumes.running = running
+    (here / "a.md").write_text("newer\n")
+    workspace_cli.fill(config, CLAUDE)
+    assert (there / "a.md").read_text() == "newer\n"
+    (here / "a.md").write_text("newest\n")
+    assert workspace_cli.push(config) == 0
+    assert (there / "a.md").read_text() == "newest\n"
+    assert (there.parent / "tasks" / "t.json").read_text() == "the sandbox's\n"
+
+
+def test_copies_an_older_agbox_left_under_the_mount_come_in(
+    ww_docs: tuple[cfg.Config, Path, Path],
+) -> None:
+    config, _, there = ww_docs
+    workspace_cli.fill(config, CLAUDE)
+    shutil.rmtree(there)  # remembered as copied in, and not there
+    workspace_cli.fill(config, CLAUDE)
+    assert (there / "a.md").read_text() == "a\n"
+
+
+def test_the_agent_s_changes_under_ww_are_kept_and_pulled(
+    ww_docs: tuple[cfg.Config, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, here, there = ww_docs
+    workspace_cli.fill(config, CLAUDE)
+    (there / "a.md").write_text("agent\n")
+    workspace_cli.fill(config, CLAUDE)
+    assert (there / "a.md").read_text() == "agent\n"
+    assert ".ww/documents was not copied in" in capsys.readouterr().err
+    pull(config, None)
+    assert (here / "a.md").read_text() == "agent\n"
+
+
+@pytest.mark.parametrize("entry", [".ww", ".ww/tasks", ".ww/Tasks/TASK-1"])
+def test_ww_s_own_state_is_never_copied(
+    ww_docs: tuple[cfg.Config, Path, Path], entry: str
+) -> None:
+    config, _, _ = ww_docs
+    edit_config(config.root, "  copy: [.ww/documents/]\n", f"  copy: [{entry}]\n")
+    config = cfg.load(config.root)
+    with pytest.raises(cfg.ConfigError, match="ww's own state"):
+        workspace_cli.fill(config, CLAUDE)
+    assert list(workspace.ww_store(config).iterdir()) == []
+
+
+def test_without_ww_its_folder_is_any_other(
+    ww_docs: tuple[cfg.Config, Path, Path], volumes: Volumes
+) -> None:
+    config, _, there = ww_docs
+    (config.root / "ww.json").unlink()
+    workspace_cli.fill(config, CLAUDE)
+    clone = clone_of(volumes, config, None)
+    assert (clone / ".ww" / "documents" / "a.md").read_text() == "a\n"
+    assert not there.exists()
+
+
+def test_an_entry_that_is_not_here_is_named(
+    ww_docs: tuple[cfg.Config, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    config, here, _ = ww_docs
+    shutil.rmtree(here)
+    workspace_cli.fill(config, CLAUDE)
+    assert (
+        f"`sandbox.copy`: .ww/documents was not copied in: no {here}"
+        in capsys.readouterr().err
+    )
 
 
 def test_without_a_terminal_nothing_is_stored(
