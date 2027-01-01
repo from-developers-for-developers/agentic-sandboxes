@@ -360,8 +360,8 @@ def test_the_shared_folder_crosses_live_through_the_helper_container(
     # A tool's folder in the clone, a link into the shared one: what it makes
     # and changes comes here, what it deletes stays here.
     agent(
-        f"rm sparse && mkdir -p tool && ln -s {cfg.SHARED}/tool {root}/.tool && cd {root}/.tool "
-        "&& echo one >state.1 && echo 1 >log"
+        f"rm sparse && mkdir -p tool && ln -s {cfg.SHARED}/tool {root}/.tool "
+        f"&& cd {root}/.tool && echo one >state.1 && echo 1 >log"
     )
     workspace_cli.exchange_for_session(config, CLAUDE)
     assert (here / "tool" / "state.1").read_text() == "one\n"
