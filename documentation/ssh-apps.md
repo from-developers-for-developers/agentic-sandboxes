@@ -33,9 +33,14 @@ agbox: SSH apps reach this folder as `agbox-my-app`
 ```
 
 In the app: Settings, Connections, turn on (or type) the host `agbox-my-app`,
-then choose the folder's path. The first connection builds the image and may
-take longer than the app waits: start it with `ssh agbox-my-app true` in a
-terminal, or connect again when it is done.
+then add the project by the folder's full path (the one `agbox enable ssh`
+prints) and start the chat in it. A chat started without a project opens in
+the sandbox's home folder, `/home/agent`: it is in the sandbox too, but not in
+your project, and files made there don't reach your folder.
+
+The first connection builds the image and may take longer than the app waits:
+start it with `ssh agbox-my-app true` in a terminal, or connect again when it
+is done.
 
 There is no mode to choose in a folder that uses Codex alone. The app starts
 the sandbox's own Codex as a server (`codex app-server`) and uses the login it
@@ -59,12 +64,11 @@ refused until you run `agbox enable ssh` again and choose.
   the agent can read it. No report says the app does that by itself, and
   `--gateway` couldn't tell: it recognises Claude's logins only.
 
-What is known so far: how Codex's server behaves was read in its source and
-tried with its program (0.180.0), outside a sandbox. The app itself was not
-tried yet. How it connects is known from that source, OpenAI's documentation
-and its users' reports, since its own source isn't public; only a try with it
-can show that it finds the sandbox's Codex, works with the login there, and
-does without its tunnel. An update of either could change it.
+What is known so far: the app was tried with a sandbox on a Mac (Codex 0.180.0
+in the sandbox): it connected, answered with the login there and ran commands
+in the project's folder. How Codex's server behaves was also read in its
+source. The app's own source isn't public, so an update of either could change
+how they work together.
 
 ## Three ways to use agbox
 
