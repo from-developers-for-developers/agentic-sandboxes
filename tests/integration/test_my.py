@@ -13,7 +13,7 @@ import pytest
 from agentic_sandboxes import approval, credentials, docker, personal, tui, workspace
 from agentic_sandboxes import config as cfg
 from agentic_sandboxes.agents import CLAUDE
-from agentic_sandboxes.cli import main, sandbox
+from agentic_sandboxes.cli import domains, main, sandbox
 from agentic_sandboxes.cli import workspace as workspace_cli
 from tests.helpers import ScriptedUI, project
 from tests.integration.test_projects_flow import Volumes
@@ -132,7 +132,7 @@ def test_later_it_asks_nothing_and_takes_any_command(started: mock.MagicMock) ->
     assert started.call_args.args[2] == CLAUDE.command + CLAUDE.resume
     assert my("--", "--model", "opus") == 0
     assert started.call_args.args[2] == [*CLAUDE.command, "--model", "opus"]
-    with mock.patch("agentic_sandboxes.cli.main.domains.show", return_value=0) as show:
+    with mock.patch.object(domains, "show", return_value=0) as show:
         assert my("domains") == 0
     assert show.call_args.args[0].root == personal.folder()
 
