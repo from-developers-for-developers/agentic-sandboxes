@@ -509,7 +509,7 @@ def _ask_token(
     secret = ask_secret(entry.name, alone=alone, whole=whole)
     if secret is None:
         raise AgboxError(f"not started: no token for auth `{entry.name}`")
-    credentials.store(entry.token_name, credentials.checked(secret))
+    credentials.store(entry.token_name, secret, spaces=whole)
     print(f"agbox: stored the token of `{entry.name}` on this machine")
     return secret
 

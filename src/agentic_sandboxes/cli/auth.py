@@ -63,20 +63,20 @@ def command(words: list[str], start: Path) -> int:
         else:
             print(f"agbox: no token of `{entry.name}` was stored")
         return 0
+    whole = config.only_injected(entry.name)
     if sys.stdin.isatty():
         print(
             f"agbox: the token of `{entry.name}`: {auth.how_to_get(config, entry.name)}"
         )
-        whole = config.only_injected(entry.name)
         alone = whole or auth.token_alone(config, entry.name, projects.remotes(config))
         secret = ask_secret(entry.name, alone=alone, whole=whole)
-    elif config.only_injected(entry.name):
+    elif whole:
         secret = whole_secret(sys.stdin.readline())
     else:  # "user:token", or a token alone
         secret = secret_line(sys.stdin.readline())
     if secret is None:
         raise AgboxError("nothing stored")
-    credentials.store(entry.token_name, credentials.checked(secret))
+    credentials.store(entry.token_name, secret, spaces=whole)
     print(f"agbox: stored the token of `{entry.name}` on this machine")
     return 0
 

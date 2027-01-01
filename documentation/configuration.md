@@ -865,7 +865,7 @@ on a real site for real: give it few rights and a password of its own.
   that name another address or method (`X-HTTP-Method-Override`).
 - Cookies pass, but for requests a rule sets a header on: those go with the
   rule's credential alone.
-- A secret is one line of letters, digits and signs, without spaces.
+- A secret is one line of letters without accents, digits, signs and spaces.
 - WebSockets don't work on these hosts, and a login page that encrypts the
   password in the browser sends no placeholder to swap.
 

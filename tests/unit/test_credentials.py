@@ -39,6 +39,13 @@ def test_a_token_is_one_line_without_spaces(token: str) -> None:
         credentials.checked(token)
 
 
+def test_a_password_may_hold_spaces_alone_besides() -> None:
+    assert credentials.checked(" two  words ", spaces=True) == "two  words"
+    for token in ("", "  ", "a\nb", "a\tb", "tök"):
+        with pytest.raises(AgboxError):
+            credentials.checked(token, spaces=True)
+
+
 def test_on_macos_the_keychain_keeps_it() -> None:
     calls: list[list[str]] = []
 

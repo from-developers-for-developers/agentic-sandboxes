@@ -8,6 +8,7 @@ what agbox does not do yet, is in
 
 ## 2027-01-01
 
+- Fixed: a secret of `security.inject` may hold spaces (a 2FA link from 1Password often does in its account's name), and one that can't be used is named in the error.
 - Added: `security.inject` takes a mailbox's address (`imaps://imap.gmail.com`), so a test's script reads a sign-in mail without the password; it is opened for reading alone, and `security.limits` can name the folders. Not tried with a real mailbox yet; every image is rebuilt once. `e8f27cc`
 - Added: a `security.inject` field set to `{created}` takes a password agbox calculates for each new test user, the same one each time; `agbox auth show NAME` prints it. Only the last 200 used are starred out of answers. Placeholders are now `agbox:secret:NAME`; every image is rebuilt once. `0ead155`
 - Added: `security.limits` takes `paths`, the only ones reached on a site, and paths there and in `allow` can hold `*`, `**` or, after `~`, a regular expression. `0ead155`
