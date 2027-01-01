@@ -8,7 +8,7 @@ what agbox does not do yet, is in
 
 ## 2027-01-01
 
-- Added: `security.inject` puts secrets into requests to addresses you name, so a browser test logs in with a password and a 2FA code the agent never sees: the script types placeholders, and agbox's proxy swaps them in the form or JSON field, query parameter or header a rule names. The agent can still use the session it gets. Not tried with a real browser yet. Every image is rebuilt once.
+- Added: `security.inject` puts secrets (a test login's password, a 2FA code) into requests to addresses you name, so a script holds placeholders only; the agent can still use the session it gets. Not tried with a real browser yet; every image is rebuilt once. `3d10a1d`
 - Changed: `agbox init`, after signing in to ChatGPT for Codex, and `agbox enable ssh` say not to sign in inside Codex or its app; `agbox token setup codex` signs in again.
 
 ## 2026-12-31
