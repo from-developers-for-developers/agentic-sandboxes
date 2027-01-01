@@ -251,6 +251,13 @@ and says so when the session ends, over 1 GiB in the sandbox's folder or 2 GiB
 in yours; `agbox pull` then asks about what is there.
 A sandbox of SSH apps has no agbox waiting: use `push` and `pull`.
 
+To see on your machine what a tool in the sandbox keeps in a folder git
+ignores (`.tool`), have the agent move that folder to `.agbox/shared/tool` and
+leave a link, `.tool -> .agbox/shared/tool`. Write the ignore line without a
+slash at its end (`.tool`): `.tool/` doesn't match a link, and git would list
+it. Look at your copy, don't edit it. Files the tool deletes stay in your copy
+and go in again at the next start.
+
 ## Giving the agent your newer work
 
 ```sh
@@ -270,22 +277,6 @@ During a session the agent's checkout is never touched: your new commits
 wait at `host/<branch>` for it, and a branch it doesn't have checked out is
 fast-forwarded when it can be. Your uncommitted changes wait for the next
 start, when they come in as above.
-
-## Folders of the sandbox's own
-
-What a tool keeps in the project and git ignores is in the clone's Docker
-volume alone. An entry of
-[`sandbox.folders`](configuration.md#folders-beside-the-clone-sandboxfolders)
-puts such a folder on your machine instead, in agbox's data
-(`~/.local/share/agbox/workspaces/<id>/folders/`): mounted over its place in
-the clone, writable, and never in your project.
-
-- It survives a rebuild, `agbox reset`, and Docker's own data being lost.
-- git in the clone ignores it, so nothing in it is committed.
-- Files the clone already held there stay underneath, covered; agbox says so
-  when it makes the folder.
-- A link or file the agent left in its place is moved aside (`NAME.aside-…`)
-  at each start, so the mount can't land elsewhere in the container.
 
 ## Added projects
 

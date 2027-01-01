@@ -1078,7 +1078,6 @@ def current(config: Config) -> Answers:
             "mcp_log_mask": list(config.mcp_log_mask),
             "replace": dict(config.replace),
             "copy": list(config.copy),
-            "folders": [folder.written for folder in config.extra_folders],
             "projects": _written_projects(config),
         },
         local_kept=local_kept(config.texts.get(OVERRIDE_NAME), config.override_file),

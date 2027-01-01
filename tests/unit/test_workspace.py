@@ -106,6 +106,18 @@ def test_the_clone_is_mounted_not_the_folder(root: Path) -> None:
     assert str(root / "secrets") in targets
 
 
+def test_a_project_with_ww_gets_nothing_by_itself(root: Path) -> None:
+    _, before = compose(root)
+    touch(root, "ww.yaml", "{}")
+    _, after = compose(root)
+    assert after == before
+
+
+def test_a_tool_s_variable_reaches_the_agent(root: Path) -> None:
+    edit_config(root, "  env: {}\n", "  env:\n    WW_SIDE: sandbox\n")
+    assert cfg.load(root).environment == {"WW_SIDE": "sandbox"}
+
+
 def test_the_transfers_stay_out_of_the_image_build(root: Path) -> None:
     config, _ = compose(root)
     ignored = (config.state_dir / ".dockerignore").read_text().split()

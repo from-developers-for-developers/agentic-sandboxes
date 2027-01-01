@@ -895,21 +895,6 @@ def compose_yaml(
             "target": proposal.MOUNT_TARGET,
         }
     )
-    # sandbox.folders: the sandbox's own, in agbox's data (the only folders of
-    # this machine a setting makes writable, each made by agbox), and the
-    # project's, read-only.
-    volumes += [
-        {
-            "type": "bind",
-            "source": str(workspace.kept_folder(config, entry)),
-            "target": f"{root}/{entry.at}",
-        }
-        for entry in config.extra_folders
-        if entry.source is None
-    ]
-    volumes += [
-        over(Path(at), str(source)) for source, at in workspace.shown_folders(config)[0]
-    ]
     # The clones' volumes: made by the workspace helper before every start;
     # without one the start fails rather than run on an empty volume.
     home_volumes: dict[str, dict] = {

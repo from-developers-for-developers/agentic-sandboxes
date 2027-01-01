@@ -22,7 +22,6 @@ from . import (
     auth,
     domains,
     egresslog,
-    folders,
     gitview,
     initialization,
     mcplog,
@@ -144,15 +143,13 @@ def main(argv: list[str] | None = None) -> int:
                 return mcplog.clear(config)
             return mcplog.show(config, args.server, args.last, args.json)
         if args.command == "reset":
-            return sandbox.reset(config, args.everything, args.yes, args.delete_folders)
+            return sandbox.reset(config, args.everything, args.yes)
         if args.command == "add-project":
             return projects_cli.add(
                 config, args.path, args.name, args.services, args.yes, terminal
             )
         if args.command == "projects":
             return projects_cli.show(config)
-        if args.command == "folders":
-            return folders.show(config, args.at)
         if args.command == "pull":
             return workspace_cli.pull(config, args.prune, args.yes)
         if args.command == "git":

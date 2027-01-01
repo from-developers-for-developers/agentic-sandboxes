@@ -235,7 +235,6 @@ the top level is refused with what to write instead.
 | `host_values` | `{}` | Values read on your machine at every start, usable in `install` as `$NAME`. |
 | `services` | `[]` | Compose services of the folder the agent may reach by name. |
 | `copy` | `[]` | Files and folders git doesn't hold, copied into the agent's clone at each start and with `agbox push`; `agbox pull` brings back what the agent changed in them, once you agree (see [isolated-workspace.md](isolated-workspace.md#files-git-doesnt-hold)); what `hidden` matches in them is left out, and a hidden entry refused. |
-| `folders` | `[]` | Folders beside the clone: the sandbox's own, kept on your machine, or a folder of the project, read-only (see [below](#folders-beside-the-clone-sandboxfolders)). |
 | `projects` | `[]` | Other projects this sandbox holds too, each a clone of its own at its own path with the same protections, and the compose services of each it may reach; see [projects.md](projects.md). `agbox add-project PATH` adds one. |
 | `memory` | empty | `agbox.local.yaml` only: the sandbox's memory limit (`16g`, `512m`); empty: three quarters of Docker's. |
 | `mounts` | `[]` | `agbox.local.yaml` only: folders of this machine the agent may read, each read-only at its own path (see [below](#folders-of-this-machine-sandboxmounts)). |
@@ -1262,39 +1261,6 @@ refused as `~/.ssh` and `/Users/me` are, on every disk.
 `hidden` doesn't apply in a mount: everything in it is readable by the
 agent. A change to the list, like any change to the file, is shown and
 approved before the next start.
-
-### Folders beside the clone: sandbox.folders
-
-In `agbox.yaml`, for the main project:
-
-```yaml
-sandbox:
-  folders:
-    - at: .cache            # the sandbox's own, writable
-    - at: /mnt/reports      # a folder of the project, read-only
-      from: build/reports
-```
-
-**Without `from`**, agbox makes the folder in its data on your machine and
-mounts it at `at` in the clone: for what a tool stores in the project and git
-ignores, so that it outlives the clone. It never comes into your project;
-`agbox folders` says where it is, and `agbox folders AT` prints that path
-alone. Refused: a path outside the project, in `.git` or `.agbox`, one of
-agbox's own files, one `hidden` matches, one that overlaps another entry,
-`sandbox.copy`, `security.replace` or the shared folder; and, at the start,
-one where git holds files, which the mount would cover.
-
-`agbox reset --all` asks about these folders apart, as they may hold the only
-copy; with `--yes` they stay, unless you add `--delete-folders`.
-
-**With `from`**, the agent reads that folder of the project as it is on your
-machine, files git ignores included, at `/mnt/NAME`. It can't write there. The
-approval says so. Refused at the start: a link, a git directory or a socket
-in it, and anything `hidden` or `replace` keeps from the agent. One that isn't
-on your machine is named and left out, and the sandbox starts.
-
-Changes here are shown and approved before the next start, like any other.
-agbox never reads or runs what is in either kind.
 
 ### Files both ways: sandbox.shared
 

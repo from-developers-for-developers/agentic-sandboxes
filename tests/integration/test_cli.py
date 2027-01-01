@@ -178,6 +178,31 @@ def test_reset_asks_first_then_removes_this_folders_things(
     assert not approval.store(config).exists()
 
 
+def test_state_an_older_agbox_kept_is_named_and_never_deleted(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from agentic_sandboxes import docker, workspace
+
+    config = cfg.load(root)
+    kept = workspace.folder(config) / "ww"
+    kept.mkdir(parents=True)
+    note = workspace.folder(config) / "copied.json"
+    note.write_text("{}")
+    assert workspace.left_state(config) is None  # empty: nothing to say
+    (kept / "state").write_text("x")
+    assert workspace.left_state(config) == kept
+    with (
+        mock.patch.object(docker, "require_docker"),
+        mock.patch.object(docker, "running_containers", return_value=[]),
+        mock.patch.object(docker, "remove", return_value=[]),
+        mock.patch.object(docker, "volumes_starting", return_value=[]),
+    ):
+        assert agbox(root, "reset", "--all", "--yes") == 0
+    assert (kept / "state").read_text() == "x"
+    assert not note.exists()
+    assert f"kept: {kept}" in capsys.readouterr().err
+
+
 def test_reset_says_what_it_could_not_remove(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

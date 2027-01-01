@@ -31,9 +31,6 @@ from . import sandbox_imap, sandbox_inject
 from .agents import AGENTS
 from .errors import ConfigError
 from .hidden import match as hidden_match
-from .sandboxfolders import SandboxFolder
-from .sandboxfolders import check as check_folders
-from .sandboxfolders import parse as parse_folders
 
 CONFIG_NAME = "agbox.yaml"
 OVERRIDE_NAME = "agbox.local.yaml"
@@ -58,7 +55,6 @@ GROUPS: dict[str, tuple[str, ...]] = {
         "host_values",
         "workspace",  # gone: refused with how to move on (GONE)
         "copy",
-        "folders",
         "shared",
         "projects",
         "memory",
@@ -363,18 +359,6 @@ sandbox:
   # never a hidden one (`replace` shows a stand-in). `agbox pull` shows what
   # the agent changed in them and asks before storing it here.
   copy:{copy}
-
-  # Folders the sandbox has beside its clone. `at` alone: one of its own,
-  # writable, kept on this machine in agbox's data (`agbox folders` says
-  # where), for what a tool stores in the project and git ignores; it
-  # outlives the clone and never comes into this folder. With `from`: a
-  # folder of this one, read-only, at /mnt/NAME; the agent reads all of it,
-  # what git ignores too. E.g.:
-  #   folders:
-  #     - at: .cache
-  #     - at: /mnt/reports
-  #       from: build/reports
-  folders:{folders}
 
   # Other projects this sandbox holds too, each a clone of its own
   # repository at its own path, with every protection this one gets; their
@@ -816,8 +800,6 @@ class Config:
     install: list[str] = field(default_factory=list)
     setup: list[str] = field(default_factory=list)  # sandbox.setup, see projectsetup
     copy: list[str] = field(default_factory=list)  # sandbox.copy, relative paths
-    # sandbox.folders, the main project's alone.
-    extra_folders: list[SandboxFolder] = field(default_factory=list)
     self_analysis: bool = True
     upgrade: bool = True
     # `agbox enable ssh` for this folder (one of SSH_MODES), or None.
@@ -1616,11 +1598,6 @@ def load(
         install=_str_list(data, "sandbox.install", path),
         setup=_str_list(data, "sandbox.setup", path),
         copy=_copy(data, path),
-        extra_folders=(
-            []
-            if added
-            else parse_folders(data.get("sandbox.folders"), f"{path}: sandbox.folders")
-        ),
         self_analysis=_bool(data, "agent.self_analysis", path, default=True),
         upgrade=_bool(data, "agent.upgrade", path, default=True),
         ssh=ssh_mode(root),
@@ -1640,36 +1617,7 @@ def load(
         folder.beside = [other for other in mounted if other != folder.root]
     _check_mounts(config, local_path)
     _check_shared(config, local_path)
-    _check_folders(config, path)
     return config
-
-
-def _check_folders(config: Config, path: Path) -> None:
-    """sandbox.folders against the other settings."""
-    where = f"{path}: sandbox.folders"
-    if not config.extra_folders:
-        return
-    if not config.cloned:
-        raise ConfigError(
-            f"{where}: a folder of repositories has no clone to put them in"
-        )
-    taken = [(entry, "sandbox.copy") for entry in config.copy]
-    taken += [
-        (str(PurePosixPath(target)), "security.replace") for target in config.replace
-    ]
-    taken.append((config.shared, "the shared folder"))
-    check_folders(
-        config.extra_folders,
-        where,
-        taken,
-        [*(folder.root for folder in config.folders), *config.mounts],
-    )
-    for folder in config.extra_folders:
-        rel = folder.source or folder.at
-        if hidden_match([], config.hidden, [rel])[1]:
-            raise ConfigError(
-                f"{where}: {rel} is hidden from the agent (security.hidden)"
-            )
 
 
 def _check_shared(config: Config, path: Path) -> None:
@@ -1924,7 +1872,6 @@ def render(
     self_analysis: bool = True,
     upgrade: bool = True,
     copy: list[str] | None = None,
-    folders: list[dict[str, str]] | None = None,
     projects: list[Any] | None = None,
     shared: bool = False,
 ) -> str:
@@ -1947,7 +1894,6 @@ def render(
             host_values=_block(host_values or {}, 4, "{}"),
             services="[" + ", ".join(scalar(s) for s in services or []) + "]",
             copy=_block(copy or [], 4, "[]"),
-            folders=_block(folders or [], 4, "[]"),
             projects=_block(projects or [], 4, "[]"),
             hidden="\n".join(f"    - {scalar(p)}" for p in hidden)
             if hidden

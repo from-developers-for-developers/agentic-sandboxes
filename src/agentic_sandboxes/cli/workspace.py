@@ -51,7 +51,6 @@ def fill(config: cfg.Config, agent: Agent) -> None:
     checkouts."""
     clones = workspace.clones(config)
     workspace.check_repositories(config)
-    made = workspace.make_folders(config)
     image = generate.image_name(config, agent)
     with startlock.workspace(config):
         busy = running(config)
@@ -68,9 +67,6 @@ def fill(config: cfg.Config, agent: Agent) -> None:
                 inbound = _git_in(clone, image, workspace.START, leave)
             copied.remember_sent(clone, inbound.copied)
             _send_shared(clone, image, there)
-            # Last, right before the sandbox mounts them.
-            if workspace.prepare_folders(clone, made):
-                _helper(clone, image, workspace.FOLDERS)
             for line in inbound.skipped:
                 print(
                     f"agbox: warning: {clone.label}remote {approval.shown(line)}",

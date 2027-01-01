@@ -48,7 +48,6 @@ from .config import (
 )
 from .errors import AgboxError
 from .rules import RULES_NAME
-from .sandboxfolders import SandboxFolder, overlap
 
 # Where the helper container finds what goes in and leaves what comes out.
 HELPER_DIR = "/run/agbox-workspace"
@@ -62,7 +61,6 @@ WORKSPACE_KEY = "workspace"
 START = "start"
 SYNC_GIT = "sync-git"
 SYNC_FILES = "sync-files"
-FOLDERS = "folders"
 EXPORT = "export"
 EXPORT_FILES = "export-files"
 MERGE_FILES = "merge-files"
@@ -81,9 +79,6 @@ BRANCH_FILE = "branch"
 HEAD_FILE = "head"
 COPY_DIR = "copy"
 COPY_LIST = "copy-list"
-# sandbox.folders in the clone, "new|kept <path>" a line (new: its folder on
-# this machine was made just now).
-FOLDERS_FILE = "folders"
 LIMIT_FILE = "limit"  # the most export-files may archive, in bytes
 SHARED_FILE = "shared"  # the shared folder's path (Config.shared)
 # What merge-files does, "<hash the clone's has, or -> <path>" a line, and
@@ -105,9 +100,6 @@ SANDBOX_NAMESPACE = "agbox"
 # rather than fetched.
 MAX_BUNDLE_BYTES = 4 * 2**30
 MAX_REPORT_BYTES = 64 * 1024
-
-# In folder(): what sandbox.folders keeps for the sandbox.
-KEPT_DIR = "folders"
 
 
 def volume_name(config: Config) -> str:
@@ -184,10 +176,9 @@ def clones(config: Config) -> list[Clone]:
 
 
 def folder(config: Config) -> Path:
-    """What the workspace keeps on this machine for the folder: the
-    sandbox's own folders (sandbox.folders) and what was copied in last. Kept
-    with agbox's data, not its cache, since `agbox reset` without --all must
-    keep it."""
+    """What agbox notes on this machine about the folder's clones (what was
+    copied in last). Kept with agbox's data, not its cache, since `agbox
+    reset` without --all must keep it."""
     return data_dir() / "workspaces" / config.state_dir.name
 
 
@@ -196,130 +187,13 @@ def transfer_dir(config: Config) -> Path:
     return config.state_dir / "workspace"
 
 
-def kept_folder(config: Config, entry: SandboxFolder) -> Path:
-    """Where a folder of the sandbox's own is on this machine."""
-    return folder(config) / KEPT_DIR / entry.store_name
-
-
-def kept_on_disk(config: Config) -> list[Path]:
-    """The sandbox's own folders there are, those of entries since taken out
-    of sandbox.folders too."""
-    where = folder(config) / KEPT_DIR
-    if where.is_symlink() or not where.is_dir():
-        return []
-    return sorted(where.iterdir())
-
-
-def make_folders(config: Config) -> list[SandboxFolder]:
-    """The sandbox's own folders, private, before it starts; those made just
-    now. Never through a link."""
-    made = []
-    for entry in config.extra_folders:
-        if entry.source is not None:
-            continue
-        path = kept_folder(config, entry)
-        new = not path.exists()
-        for step in (folder(config), path.parent, path):
-            if step.is_symlink():
-                raise ConfigError(
-                    f"{step} is a symbolic link; remove it and start again"
-                )
-            step.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if new:
-            made.append(entry)
-    return made
-
-
-def check_folders(config: Config, started_in: Path | None) -> list[str]:
-    """Refuse sandbox.folders that would cover files git holds, or show the
-    agent what it must not see; lines for you about those not there."""
-    kept = [entry for entry in config.extra_folders if entry.source is None]
-    if kept:
-        _, head = checked_out(config, started_in or config.root)
-        files = tracked(config.root, head)
-        for entry in kept:
-            inside = [f for f in files if overlap(f, entry.at)]
-            if inside:
-                more = len(inside) - MAX_NAMED
-                raise ConfigError(
-                    f"`sandbox.folders`: git holds files at {entry.at}, which the "
-                    "sandbox's own folder would cover, and the agent's git see as "
-                    f"deleted: {', '.join(inside[:MAX_NAMED])}"
-                    + (f" and {more} more" if more > 0 else "")
-                )
-    return shown_folders(config)[1]
-
-
-MAX_NAMED = 5
-
-
-def shown_folders(config: Config) -> tuple[list[tuple[Path, str]], list[str]]:
-    """The project's folders the sandbox gets to read (`from`), each checked
-    now: (folder here, path there), and a line for each that isn't here."""
-    found, missing = [], []
-    for entry in config.extra_folders:
-        if entry.source is None:
-            continue
-        source = config.root / entry.source
-        no_link_on_the_way(config.root, source, entry.source, "sandbox.folders")
-        if not os.path.lexists(source):
-            missing.append(
-                f"`sandbox.folders`: {entry.at} is not in the sandbox: no {source}"
-            )
-            continue
-        if not source.is_dir():
-            raise ConfigError(f"`sandbox.folders`: {source} is not a folder")
-        _check_shown(config, entry.source)
-        found.append((source, entry.at))
-    return found, missing
-
-
-def _check_shown(config: Config, source: str) -> None:
-    """All of a mounted folder is readable: nothing in it may be hidden or
-    replaced, a git directory (its config may hold a token) or a socket."""
-    where = f"`sandbox.folders`: from: {source}"
-
-    def failed(error: OSError) -> None:
-        raise ConfigError(f"{where}: can't be looked through ({error})")
-
-    files, folders = [], [source]
-    for dirpath, dirnames, filenames in os.walk(config.root / source, onerror=failed):
-        here = Path(dirpath)
-        rel = here.relative_to(config.root)
-        for name in (*dirnames, *filenames):
-            if name.casefold() == ".git":
-                raise ConfigError(f"{where} holds a git directory ({rel / name})")
-        folders += [(rel / name).as_posix() for name in dirnames]
-        for name in filenames:
-            files.append((rel / name).as_posix())
-            if (here / name).is_socket():
-                raise ConfigError(f"{where} holds a socket ({rel / name})")
-    covered_files, covered_dirs = hidden.match(files, config.hidden, folders, source)
-    covered = [*covered_files, *covered_dirs]
-    covered += [
-        path.relative_to(config.root).as_posix()
-        for path in replacements(config)
-        if config.root in path.parents
-        and overlap(path.relative_to(config.root).as_posix(), source)
-    ]
-    if covered:
-        raise ConfigError(
-            f"{where} would show the agent what `security.hidden` or "
-            f"`security.replace` keeps from it: {', '.join(covered[:MAX_NAMED])}"
-        )
-
-
-def prepare_folders(clone: Clone, made: list[SandboxFolder]) -> bool:
-    """Write what the helper (FOLDERS) needs to make room for the sandbox's
-    own folders in the clone; whether there are any."""
-    kept = [e for e in clone.folder.extra_folders if e.source is None]
-    if clone.name is not None or not kept:
-        return False
-    inbound = _fresh(clone.transfer / "in")
-    _fresh(clone.transfer / "out")
-    lines = [f"{'new' if entry in made else 'kept'} {entry.at}\n" for entry in kept]
-    _write(inbound / FOLDERS_FILE, "".join(lines))
-    return True
+def left_state(config: Config) -> Path | None:
+    """What agbox up to 0.1.0b37 kept of the sandbox's `.ww`, mounted over
+    the clone's: nothing uses it any more, and agbox never deletes it."""
+    path = folder(config) / "ww"
+    if path.is_symlink() or not path.is_dir() or not any(path.iterdir()):
+        return None
+    return path
 
 
 @dataclass(frozen=True)
@@ -862,9 +736,9 @@ def hidden_in(
 
 def mountpoints(config: Config, found: Covered) -> list[str]:
     """The paths the sandbox mounts over in the clone (hidden and replaced
-    ones, the rules file, its own folders), relative: Docker makes those it
-    doesn't find there as root's, and the helper gives them to the agent's
-    user, so git can write there later."""
+    ones, the rules file), relative: Docker makes those it doesn't find there
+    as root's, and the helper gives them to the agent's user, so git can write
+    there later."""
     rules = config.root / RULES_NAME
     ruled = not config.is_global and rules.is_file() and not rules.is_symlink()
     found_paths = {
@@ -872,7 +746,6 @@ def mountpoints(config: Config, found: Covered) -> list[str]:
         for path in (*found.paths(), rules)
         if config.root in path.parents and (path != rules or ruled)
     }
-    found_paths |= {e.at for e in config.extra_folders if e.source is None}
     return sorted(p for p in found_paths if "\n" not in p)
 
 
@@ -956,15 +829,13 @@ def listing(root: Path, source: Path) -> tuple[list[str], list[str]]:
     return files, folders
 
 
-def no_link_on_the_way(
-    root: Path, path: Path, entry: str, setting: str = "sandbox.copy"
-) -> None:
+def no_link_on_the_way(root: Path, path: Path, entry: str) -> None:
     for step in (path, *path.parents):
         if step == root:
             return
         if step.is_symlink():
             raise ConfigError(
-                f"`{setting}`: {entry} goes through a symbolic link "
+                f"`sandbox.copy`: {entry} goes through a symbolic link "
                 f"({step.relative_to(root)}); name the real file or folder"
             )
 

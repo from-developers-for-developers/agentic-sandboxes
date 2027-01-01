@@ -141,6 +141,31 @@ def test_live_crosses_both_ways_and_then_rests(sides: Sides) -> None:
     assert before == {p: p.stat().st_mtime_ns for p in before}
 
 
+def test_a_tool_s_folder_can_live_there_through_a_link(sides: Sides) -> None:
+    """A tool's own folder in the clone, a link into the shared folder: its
+    files come here as it works; one it deletes stays, and goes in again at
+    the next start, not during the session."""
+    config, here, there = sides
+    clone = there.parents[1]
+    (there / "tool" / "tasks").mkdir(parents=True)
+    (clone / ".tool").symlink_to(f"{cfg.SHARED}/tool")
+    (clone / ".tool" / "tasks" / "state.1").write_text("one")
+    (clone / ".tool" / "log").write_text("1\n")
+    exchange(config)
+    assert files(here) == {"tool/tasks/state.1": "one", "tool/log": "1\n"}
+    (clone / ".tool" / "tasks" / "state.2").write_text("two")
+    (clone / ".tool" / "tasks" / "state.1").unlink()
+    (clone / ".tool" / "log").write_text("1\n2\n")
+    for _ in range(3):
+        assert exchange(config) == []
+    both = {"tool/tasks/state.2": "two", "tool/log": "1\n2\n"}
+    assert files(there) == both
+    assert files(here) == {**both, "tool/tasks/state.1": "one"}
+    workspace_cli.fill(config, CLAUDE)
+    assert (clone / ".tool").is_symlink()
+    assert files(there) == {**both, "tool/tasks/state.1": "one"}
+
+
 def test_live_keeps_yours_where_both_changed(sides: Sides) -> None:
     config, here, there = sides
     (here / "a").write_text("mine")

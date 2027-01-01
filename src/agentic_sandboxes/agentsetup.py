@@ -68,8 +68,6 @@ def gives(config: Config) -> list[str]:
         found.append("MCP servers (agent.mcp)")
     if config.mounts:
         found.append("folders of this machine (sandbox.mounts)")
-    if any(folder.source for folder in config.extra_folders):
-        found.append("folders of this project as they are here (sandbox.folders)")
     if config.host_values:  # often a login's token
         found.append("values of this machine (sandbox.host_values)")
     if config.host_ports:

@@ -357,6 +357,25 @@ def test_the_shared_folder_crosses_live_through_the_helper_container(
         workspace_cli.exchange_for_session(config, CLAUDE)
     assert not (here / "sparse").exists()
 
+    # A tool's folder in the clone, a link into the shared one: what it makes
+    # and changes comes here, what it deletes stays here.
+    agent(
+        f"rm sparse && mkdir -p tool && ln -s {cfg.SHARED}/tool {root}/.tool && cd {root}/.tool "
+        "&& echo one >state.1 && echo 1 >log"
+    )
+    workspace_cli.exchange_for_session(config, CLAUDE)
+    assert (here / "tool" / "state.1").read_text() == "one\n"
+    agent(f"cd {root}/.tool && rm state.1 && echo two >state.2 && echo 2 >>log")
+    for _ in range(2):
+        workspace_cli.exchange_for_session(config, CLAUDE)
+    agent("test ! -e tool/state.1")
+    assert sorted(p.name for p in (here / "tool").iterdir()) == [
+        "log",
+        "state.1",
+        "state.2",
+    ]
+    assert (here / "tool" / "log").read_text() == "1\n2\n"
+
 
 RELAY = """
 set -eu

@@ -71,9 +71,7 @@ failure.
    Docker volume) at its own path (and each project in `AGBOX_PROJECTS` at
    its own), agbox's read-only files (`/opt/agbox`, `/run/agbox/*`,
    `/etc/claude-code` or `/etc/codex`, `AGBOX-RULES.md` over the clone's), empty files and
-   in-memory folders over hidden ones, the agent's login volume, `/tmp`,
-   and what `sandbox.folders` in `agbox.yaml` lists (its `at` in the clone
-   writable, `/mnt/NAME` read-only). Anything else from the host (a home folder,
+   in-memory folders over hidden ones, the agent's login volume, `/tmp`. Anything else from the host (a home folder,
    `/Users`, `/host`, `/`, another project) is a finding: say whether it is
    writable (the `rw`/`ro` option, then `test -w`).
 4. **What the agent must not change.** `test -w` should fail for

@@ -596,8 +596,7 @@ def test_an_entry_that_is_not_here_is_named(
     shutil.rmtree(here)
     workspace_cli.fill(config, CLAUDE)
     assert (
-        f"`sandbox.copy`: {here.name} was not copied in: no {here}"
-        in capsys.readouterr().err
+        f"`sandbox.copy`: docs was not copied in: no {here}" in capsys.readouterr().err
     )
 
 
