@@ -6,6 +6,10 @@ change landed, newest first. What the sandbox does not protect against, and
 what agbox does not do yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2027-01-01
+
+- Changed: `agbox init`, after signing in to ChatGPT for Codex, and `agbox enable ssh` say not to sign in inside Codex or its app; `agbox token setup codex` signs in again.
+
 ## 2026-12-31
 
 - Added: `agbox enable ssh` lets Codex's desktop app work in a sandbox; your ChatGPT login stays on your machine. Signing in from the app while connected could put that login in the sandbox. `705fda7`

@@ -20,7 +20,7 @@ from agentic_sandboxes import (
     wizard,
 )
 from agentic_sandboxes import config as cfg
-from agentic_sandboxes.agents import CLAUDE
+from agentic_sandboxes.agents import CLAUDE, CODEX
 from agentic_sandboxes.cli import initialization
 from agentic_sandboxes.errors import AgboxError
 from agentic_sandboxes.providers import Field, Item
@@ -215,8 +215,10 @@ def test_without_claude_here_init_offers_the_container(home: Path) -> None:
     from agentic_sandboxes.cli import token
 
     done: list[str] = []
+    notes: list[str] = []
     ui = ScriptedUI(True)  # sign in in a container
     ui.done = done.append  # type: ignore[method-assign]
+    ui.note = notes.append  # type: ignore[method-assign]
     kind = CLAUDE.credential.kinds[0] if CLAUDE.credential else None
     with (
         mock.patch("shutil.which", return_value=None),
@@ -229,6 +231,28 @@ def test_without_claude_here_init_offers_the_container(home: Path) -> None:
     assert setup.call_args.args[:2] == (CLAUDE, "img")
     pasted.assert_not_called()
     assert done == ["stored Claude Code's subscription token on this machine"]
+    assert notes == []
+
+
+def test_after_its_chatgpt_sign_in_init_says_not_to_sign_in_inside_codex(
+    home: Path,
+) -> None:
+    from agentic_sandboxes.cli import token
+
+    notes: list[str] = []
+    ui = ScriptedUI(True)  # sign in in a container
+    ui.note = notes.append  # type: ignore[method-assign]
+    assert CODEX.credential is not None
+    kind = next(k for k in CODEX.credential.kinds if k.login)
+    with (
+        mock.patch.object(Keychain, "available", return_value=False),
+        mock.patch.object(token, "ensure_image", return_value="img"),
+        mock.patch.object(token, "setup_here", return_value=kind),
+    ):
+        initialization._offer_token(ui, "codex")  # type: ignore[arg-type]
+    assert notes == [
+        "Codex is signed in through agbox: don't sign in inside Codex or its app."
+    ]
 
 
 def test_the_git_token_is_offered_with_what_to_make(home: Path, tmp_path: Path) -> None:

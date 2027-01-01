@@ -580,8 +580,19 @@ def test_ssh_is_enabled_without_asking_how(
     assert ssh.enable(cfg.load(root), None, interactive=False) == 0
     out = capsys.readouterr().out
     assert "Codex desktop app: Settings > Connections; host agbox-project" in out
+    assert "don't sign in to ChatGPT from the app for this host" in out
+    assert "`agbox token setup codex`" in out
     assert "Claude" not in out
     assert cfg.find(root).ssh == cfg.SSH_APP_LOGIN
+
+
+@pytest.mark.usefixtures("ssh_home")
+def test_ssh_warns_of_signing_in_only_for_an_app_that_sends_no_login(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    edit_config(root, "use: [codex]", "use: [claude]")
+    assert ssh.enable(cfg.load(root), cfg.SSH_APP_LOGIN, interactive=False) == 0
+    assert "ChatGPT" not in capsys.readouterr().out
 
 
 @pytest.mark.usefixtures("ssh_home")

@@ -61,7 +61,8 @@ refused until you run `agbox enable ssh` again and choose.
 - **The server runs until `agbox stop`**, in between connections too.
 - **Don't sign in from the app** while it is connected to a sandbox. Codex's
   server takes a login an app sends it, and would keep it in the sandbox, where
-  the agent can read it. No report says the app does that by itself, and
+  the agent can read it. To sign in again, run `agbox token setup codex` on
+  your machine; `agbox enable ssh` says so too. No report says the app does that by itself, and
   `--gateway` couldn't tell: it recognises Claude's logins only.
 
 What is known so far: the app was tried with a sandbox on a Mac (Codex 0.180.0

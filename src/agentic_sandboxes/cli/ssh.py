@@ -74,6 +74,11 @@ def enable(config: cfg.Config, mode: str | None, interactive: bool) -> int:
             f"agbox: {agent.title} desktop app: Settings > Connections; host "
             f"{name}, folder {config.root}"
         )
+        print(
+            "agbox: note: don't sign in to ChatGPT from the app for this host: "
+            "that could put the login in the sandbox. To sign in again: "
+            f"`agbox token setup {agent.name}`"
+        )
     print(
         "agbox: the first connection builds the image and starts the sandbox; "
         "`agbox stop` stops it"

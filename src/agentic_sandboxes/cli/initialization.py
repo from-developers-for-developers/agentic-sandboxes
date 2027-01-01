@@ -682,6 +682,11 @@ def _offer_token(ui: tui.Terminal, agent_name: str) -> None:
             ui.note(later)
             return
         ui.done(f"stored {agent.title}'s {kind.title} on this machine")
+        if kind.login:
+            ui.note(
+                f"{agent.title} is signed in through agbox: don't sign in inside "
+                f"{agent.title} or its app."
+            )
         return
     text = getpass.getpass(
         f"   › Paste {agent.title}'s token or API key (not shown; empty: later): "
