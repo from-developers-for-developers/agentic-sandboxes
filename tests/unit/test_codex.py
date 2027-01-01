@@ -675,9 +675,20 @@ def test_a_renewed_login_doesn_t_make_a_sandbox_out_of_date(root: Path) -> None:
     assert sshconnect.settings_fingerprint(config, CODEX) != before
 
 
-def test_a_connections_program_ends_when_ssh_hangs_up(tmp_path: Path) -> None:
+@pytest.mark.parametrize("starting", [False, True])
+def test_a_connections_program_ends_when_ssh_hangs_up(starting: bool) -> None:
+    early = (  # ssh hangs up before Popen has said which program it started
+        "import os, signal, subprocess\n"
+        "start = subprocess.Popen\n"
+        "def popen(command):\n"
+        "    process = start(command)\n"
+        "    print(process.pid, flush=True)\n"
+        "    os.kill(os.getpid(), signal.SIGHUP)\n"
+        "    return process\n"
+        "subprocess.Popen = popen\n"
+    )
     script = (
-        "from agentic_sandboxes.cli import sshconnect\n"
+        (early if starting else "") + "from agentic_sandboxes.cli import sshconnect\n"
         "with sshconnect._until_the_end(None):\n"
         "    sshconnect._wait_for(['sh', '-c', 'echo $$; exec sleep 60'])\n"
     )
@@ -686,7 +697,8 @@ def test_a_connections_program_ends_when_ssh_hangs_up(tmp_path: Path) -> None:
     )
     assert process.stdout is not None
     child = int(process.stdout.readline())
-    process.send_signal(signal.SIGHUP)
+    if not starting:
+        process.send_signal(signal.SIGHUP)
     assert process.wait(timeout=20) == 128 + signal.SIGHUP
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
